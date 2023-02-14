@@ -22,7 +22,7 @@ end
 @testitem "Fourier Transform" begin
     f_old16 = "path/to/data"
     scaninfo = ScanInfo(f_old16, :ONLINE)
-    n_grid = scaninfo.twix[:n_frequency]
+    n_grid = scaninfo[:n_frequency]
 
     sliceinfo = first(scaninfo)
     slice = open(f_old16) do io
