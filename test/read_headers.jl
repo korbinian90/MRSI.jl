@@ -1,8 +1,9 @@
 using TestItemRunner
 @testitem "read_headers" begin
     f_old16 = "path/to/data"
-    scaninfo = ScanInfo(f_old16, :ONLINE)
-    @test length(scaninfo[1]) == 8 # n_circles
-    @test size(scaninfo[1][1]) == (26, 1) # ()
-    @test scaninfo[1][1][1] isa MRSI.ScanHeaderVD
+    headers, info = read_scan_info(f_old16, :ONLINE)
+
+    @test length(headers) == 208 # n_adcs in scan
+    @test info[:n_fid] == 840
+    @test headers[1] isa MRSI.ScanHeaderVD
 end
