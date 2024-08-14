@@ -1,7 +1,124 @@
 import Pkg
 Pkg.activate(@__DIR__)
 
-using Revise, MRSI, LinearAlgebra, MriResearchTools, Mmap, FFTW, Statistics
+using Revise, MRSI, LinearAlgebra, MriResearchTools, Mmap, FFTW, Statistics, ImageFiltering
+#
+
+# combined = niread("path/to/data").raw
+# uncombined = niread("path/to/data").raw
+
+invivo_datfile = "path/to/data"
+scan_info = read_scan_info(invivo_datfile)
+info = scan_info[:ONLINE]
+csi = reconstruct(scan_info[:ONLINE])
+refscan = reconstruct(scan_info[:PATREFSCAN])
+
+outfolder = "path/to/data"
+mkpath(outfolder)
+# refscan = reconstruct(scan_info[:PATREFSCAN])
+
+brain_mask = MRSI.brain_mask_from_csi(csi, refscan, scan_info[:ONLINE])
+savenii(brain_mask, "brain_mask.nii.gz", outfolder)
+
+combined = coil_combine(csi, refscan; ref_point_for_combine)
+savenii(combined, "combined.nii.gz", outfolder)
+
+MRSI.lipid_suppression!(csi, brain_mask, scan_info[:ONLINE]; save=(savenii, outfolder))
+
+combined = coil_combine(csi, refscan; ref_point_for_combine)
+savenii(combined, "combined_reg.nii.gz", outfolder)
+
+##
+data = uncombined[:,:,:,:,2]
+@time brainmask = MRSI.brain_mask_from_csi(data, refscan, info)
+@time lipid_mask = MRSI.lipid_mask_from_mrsi_pipeline(data, brainmask, info)
+
+savenii(brainmask, "brain_mask.nii.gz", outfolder)
+savenii(lipid_mask, "lipid_mask.nii.gz", outfolder)
+
+##
+res = info[:fov_readout] / info[:n_frequency] # y
+res = info[:fov_phase] / info[:n_frequency] # x
+
+
+##
+data = uncombined[:,:,:,:,2]
+fat_range_ppm=[1.8, 0.5]
+threshold=0.3
+dims = 4
+spectrum = abs.(fftshift(fft(data, dims), dims))
+# savenii(spectrum, "spec.nii.gz", outfolder)
+fat_range = MRSI.ppm_to_vecsize_point.(Ref(info), fat_range_ppm)
+ftspectramax = maximum(selectdim(spectrum, dims, fat_range[1]:fat_range[2]); dims)
+savenii(ftspectramax, "ftspectramax.nii.gz", outfolder)
+
+lipid_mask = ftspectramax .>= threshold * @show maximum(ftspectramax);
+savenii(lipid_mask, "lipid_mask_1.nii.gz", outfolder)
+tumor_mask = MRSI.shrink(brain_mask, 1)
+savenii(tumor_mask, "tumor_mask.nii.gz", outfolder)
+corner_mask = MRSI.grow(brain_mask, 6)
+savenii(corner_mask, "corner_mask.nii.gz", outfolder)
+fat_allowed_ring_mask = corner_mask .& .!tumor_mask
+savenii(fat_allowed_ring_mask, "fat_allowed_ring_mask.nii", outfolder)
+
+final_lipid_mask = lipid_mask .& fat_allowed_ring_mask
+savenii(final_lipid_mask, "final_lipid_mask.nii.gz", outfolder)
+
+##
+outfolder = "path/to/data"
+mkpath(outfolder)
+data = uncombined[:,:,:,:,1]
+fat_range_ppm=[1.8, 0.5]
+threshold=0.3
+shrink_mm=3
+grow_mm=21
+dims = 4
+inplane_res = info[:fov_readout] / info[:n_frequency]
+
+spectrum = abs.(fftshift(fft(data, dims), dims))
+fat_range = MRSI.ppm_to_vecsize_point.(Ref(info), fat_range_ppm)
+ftspectramax = maximum(selectdim(spectrum, dims, fat_range[1]:fat_range[2]); dims)
+savenii(ftspectramax, "ftspectramax.nii", outfolder)
+
+lipid_mask = ftspectramax .>= threshold * maximum(ftspectramax)
+savenii(lipid_mask, "lipid_mask_1.nii", outfolder)
+
+savenii(brainmask, "brainmask.nii", outfolder)
+shrinked_brain = MRSI.shrink2D(brainmask, shrink_mm / inplane_res)
+savenii(shrinked_brain, "shrinked_brain.nii", outfolder)
+corner_mask = MRSI.grow2D(brainmask, grow_mm / inplane_res)
+savenii(corner_mask, "corner_mask.nii", outfolder)
+fat_allowed_ring = corner_mask .& .!shrinked_brain
+savenii(fat_allowed_ring, "fat_allowed_ring.nii", outfolder)
+
+final_lipid_mask = lipid_mask .& fat_allowed_ring
+savenii(final_lipid_mask, "final_lipid_mask.nii", outfolder)
+
+##
+r = grow_mm / inplane_res
+grow = ones(size(brainmask))
+for slice in axes(brainmask, 3)
+    grow[:,:,slice] = imfilter(brainmask[:,:,slice], Kernel.gaussian((r, r)))
+end
+savenii(grow, "grow.nii", outfolder)
+savenii(grow .> 0.11, "grow_mask.nii", outfolder)
+##
+r = 5
+mask = niread("path/to/data")
+savenii(imfilter(mask, Kernel.gaussian((r, r, r))), "water_mask_smoothed.nii.gz", "path/to/data")
+
+##
+r = 100
+x = zeros(200, 200, 200)
+x[1:50,:,:] .= 1
+savenii(x, "x.nii.gz", "path/to/data")
+for slice in axes(x, 3)
+    x[:,:,slice] = imfilter(x[:,:,slice], Kernel.gaussian((r, r)))
+end
+savenii(x, "x_smoothed.nii.gz", "path/to/data")
+
+
+##
 
 invivo_datfile = "path/to/data"
 
@@ -13,18 +130,21 @@ scan_info = read_scan_info(invivo_datfile)
 info = scan_info[:ONLINE]
 
 csi = reconstruct(scan_info[:ONLINE])
-# io = open("path/to/data", "r")
-# csi = mmap(io, Array{ComplexF32,5}, (info[:n_frequency], info[:n_frequency], info[:n_part], info[:n_fid], info[:n_channels]))
-refscan = reconstruct(scan_info[:PATREFSCAN])
 
-brain_mask = MRSI.brain_mask_from_csi(csi, refscan, scan_info[:ONLINE])
-combined = coil_combine(csi, refscan; ref_point_for_combine)
-savenii(comb)
+savenii(csi[:,:,:,:,1:2], "csi.nii", outfolder)
+##
+outfolder = "path/to/data"
+cha = 1
+csi_cha = niread(joinpath(outfolder, "csi.nii")).raw[:,:,:,:,cha]
 
+brain = sum(abs.(csi_cha[:,:,:,90:110]); dims=4)
+savenii(brain, "brain.nii", outfolder)
 
-MRSI.lipid_suppression!(csi, brain_mask, scan_info[:ONLINE]; type=lipid_decon, kw...)
+combined = niread(joinpath(outfolder, "combined.nii.gz")).raw
+brain_c = sum(abs.(combined[:,:,:,90:110]); dims=4)
+savenii(brain_c, "brain_c.nii", outfolder)
 
-combined = coil_combine(csi, refscan; ref_point_for_combine)
+##
 
 ##
 
@@ -181,10 +301,6 @@ for channel in 1:4:32
     savenii(combined_mask, "lipid_mask_combined_$channel.nii.gz", "path/to/data", header)
 end
 
-https://niivue.github.io/niivue-vscode/?images=https://korbinian90.github.io/Shared_Data/lipid_mask_easy2_1.nii.gz,https://korbinian90.github.io/Shared_Data/lipid_mask_easy2_5.nii.gz,https://korbinian90.github.io/Shared_Data/lipid_mask_easy2_9.nii.gz,https://korbinian90.github.io/Shared_Data/lipid_mask_easy2_13.nii.gz
-https://niivue.github.io/niivue-vscode/?images=https://korbinian90.github.io/Shared_Data/lipid_mask_combined_1.nii.gz,https://korbinian90.github.io/Shared_Data/lipid_mask_combined_5.nii.gz,https://korbinian90.github.io/Shared_Data/lipid_mask_combined_9.nii.gz,https://korbinian90.github.io/Shared_Data/lipid_mask_combined_13.nii.gz
-
-https://niivue.github.io/niivue-vscode/?images=https://korbinian90.github.io/Shared_Data/lipid_mask_easy2_1.nii.gz,https://korbinian90.github.io/Shared_Data/lipid_mask_easy2_5.nii.gz,https://korbinian90.github.io/Shared_Data/lipid_mask_easy2_9.nii.gz,https://korbinian90.github.io/Shared_Data/lipid_mask_easy2_13.nii.gz,https://korbinian90.github.io/Shared_Data/lipid_mask_combined_1.nii.gz,https://korbinian90.github.io/Shared_Data/lipid_mask_combined_5.nii.gz,https://korbinian90.github.io/Shared_Data/lipid_mask_combined_9.nii.gz,https://korbinian90.github.io/Shared_Data/lipid_mask_combined_13.nii.gz
 # datfile = "path/to/data"
 # datfile = "path/to/data"
 datfile = "path/to/data"

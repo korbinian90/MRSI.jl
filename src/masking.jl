@@ -5,7 +5,7 @@ function brain_mask_from_csi(csi, water, info)
     water_mask = intensity_mask(water)
     combined_mask = (water_mask .& .!lipid_mask)
     smoothed_mask = imfilter(combined_mask, Kernel.gaussian((3, 3, 3))) .> 0.5
-    return lipid_mask, water_mask, combined_mask, smoothed_mask
+    return smoothed_mask
 end
 
 function intensity_mask(dat_file)
