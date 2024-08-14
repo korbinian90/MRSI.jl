@@ -17,11 +17,11 @@ outfolder = "path/to/data"
 mkpath(outfolder)
 # refscan = reconstruct(scan_info[:PATREFSCAN])
 
-brain_mask = MRSI.brain_mask_from_csi(csi, refscan, scan_info[:ONLINE])
-savenii(brain_mask, "brain_mask.nii.gz", outfolder)
-
 combined = coil_combine(csi, refscan; ref_point_for_combine)
 savenii(combined, "combined.nii.gz", outfolder)
+
+brain_mask = MRSI.brain_mask_from_csi(combined, refscan, scan_info[:ONLINE])
+savenii(brain_mask, "brain_mask.nii.gz", outfolder)
 
 MRSI.lipid_suppression!(csi, brain_mask, scan_info[:ONLINE]; save=(savenii, outfolder))
 
