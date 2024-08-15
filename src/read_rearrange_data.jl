@@ -1,11 +1,11 @@
-function read_data(c::Circle, datatype, noise_matrix_cholesky=nothing)
+function read_data(c::Circle, datatype, noise_matrix_cholesky=nothing; reco_channels=1:c[:n_channels], kw...)
     data = zeros(datatype, c[:n_points_on_circle], c[:n_fid], c[:n_channels])
     open(c[:filename]) do io
         for (TI, heads) in enumerate(c.headers) # c.headers [TI][adc][average]
             data[:, TI:c[:n_TI]:end, :] .= read_reshape_one_TI(io, heads, c, noise_matrix_cholesky)
         end
     end
-    return data
+    return data[:, :, reco_channels]
 end
 
 function read_reshape_one_TI(io, heads, info, noise_matrix_cholesky=nothing)

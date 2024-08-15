@@ -1,10 +1,16 @@
 using Statistics, ImageFiltering
 
-function brain_mask_from_csi(csi, water, info)
-    lipid_mask = lipid_mask_from_mrsi(csi, info)
+function brain_mask_from_csi(csi, water, info; save=nothing)
+    lipid_mask = lipid_mask_from_mrsi(csi, info; save)
     water_mask = intensity_mask(water)
     combined_mask = (water_mask .& .!lipid_mask)
     smoothed_mask = imfilter(combined_mask, Kernel.gaussian((3, 3, 3))) .> 0.5
+    if !isnothing(save)
+        save[1](smoothed_mask, "smoothed_mask.nii", save[2])
+        save[1](combined_mask, "combined_mask.nii", save[2])
+        save[1](lipid_mask, "lipid_combined_mask.nii", save[2])
+        save[1](water_mask, "water_mask.nii", save[2])
+    end
     return smoothed_mask
 end
 

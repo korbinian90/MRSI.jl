@@ -36,7 +36,7 @@ function reconstruct(file::AbstractString; combine=true, ref_point_for_combine=5
     csi = reconstruct(scan_info[:ONLINE]; kw...)
     refscan = reconstruct(scan_info[:PATREFSCAN]; kw...)
 
-    if !isnothing(lipid_decon)
+    if !isnothing(lipid_decon) # TODO perform inside coil_combine for improved performance with low RAM?
         brain_mask = brain_mask_from_csi(csi, refscan, scan_info[:ONLINE])
         lipid_suppression!(csi, brain_mask, scan_info[:ONLINE]; type=lipid_decon, kw...)
     end
@@ -58,7 +58,7 @@ function reconstruct(file::AbstractString; combine=true, ref_point_for_combine=5
 end
 
 function reconstruct(info::Dict; datatype=ComplexF32, mmap=true, do_hamming_filter_z=false, kw...)
-    csi = mmaped_image(info, datatype, mmap)
+    csi = mmaped_image(info, datatype, mmap; kw...)
     circle_array = sort_into_circles(info[:headers], info)
 
     p = Progress(sum(length.(circle_array))) # Progress bar
@@ -83,7 +83,7 @@ end
 
 # Returns [n_freq, n_phase, n_points, n_channels]
 function reconstruct(c::Circle; datatype=ComplexF32, noise_matrix_cholesky=nothing, ice=false, do_fov_shift=true, do_freq_cor=true, do_dens_comp=true, do_hamming_filter=true, conj_in_beginning=true, gradient_delay_us=[0, 0, 0], kw...)
-    kdata = read_data(c, datatype, noise_matrix_cholesky)
+    kdata = read_data(c, datatype, noise_matrix_cholesky; kw...)
 
     if do_fov_shift
         fov_shift!(kdata, c, gradient_delay_us)

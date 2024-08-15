@@ -2,6 +2,14 @@ import Pkg
 Pkg.activate(@__DIR__)
 
 using Revise, MRSI, LinearAlgebra, MriResearchTools, Mmap, FFTW, Statistics, ImageFiltering
+using Statistics
+relative_diff(A, B) = mean(abs.(A .- B)) / median(abs.(B))
+maximum_diff(A, B) = maximum(abs.(A .- B)) / median(abs.(B))
+
+function show_diff(A, B)
+    @show relative_diff(A, B)
+    @show maximum_diff(A, B)
+end
 #
 
 # combined = niread("path/to/data").raw
@@ -10,23 +18,37 @@ using Revise, MRSI, LinearAlgebra, MriResearchTools, Mmap, FFTW, Statistics, Ima
 invivo_datfile = "path/to/data"
 scan_info = read_scan_info(invivo_datfile)
 info = scan_info[:ONLINE]
-csi = reconstruct(scan_info[:ONLINE])
-refscan = reconstruct(scan_info[:PATREFSCAN])
+reco_channels = 1:2
+csi = reconstruct(scan_info[:ONLINE]; reco_channels)
+refscan = reconstruct(scan_info[:PATREFSCAN]; reco_channels)
 
 outfolder = "path/to/data"
 mkpath(outfolder)
 # refscan = reconstruct(scan_info[:PATREFSCAN])
 
+ref_point_for_combine = 5
 combined = coil_combine(csi, refscan; ref_point_for_combine)
 savenii(combined, "combined.nii.gz", outfolder)
-
-brain_mask = MRSI.brain_mask_from_csi(combined, refscan, scan_info[:ONLINE])
+#
+brain_mask = MRSI.brain_mask_from_csi(combined, refscan, scan_info[:ONLINE]; save=(savenii, outfolder))
 savenii(brain_mask, "brain_mask.nii.gz", outfolder)
+##
+csi_reg = MRSI.lipid_suppression!(csi, brain_mask, scan_info[:ONLINE]; save=(savenii, outfolder), L2_beta=1e10)
 
-MRSI.lipid_suppression!(csi, brain_mask, scan_info[:ONLINE]; save=(savenii, outfolder))
+combined_reg = coil_combine(csi_reg, refscan; ref_point_for_combine)
+savenii(combined_reg, "combined_reg.nii.gz", outfolder)
 
-combined = coil_combine(csi, refscan; ref_point_for_combine)
-savenii(combined, "combined_reg.nii.gz", outfolder)
+#
+range = MRSI.ppm_to_vecsize_point.(Ref(info), [4.2, 0]) |> x -> x[1]:x[2]
+combined_spec = real.(fftshift(fft(combined, 4), 4))[:,:,:,range]
+savenii(combined_spec, "combined_spec.nii.gz", outfolder)
+combined_reg_spec = real.(fftshift(fft(combined_reg, 4), 4))[:,:,:,range]
+savenii(combined_reg_spec, "combined_reg_spec.nii.gz", outfolder)
+
+#
+valid = isfinite.(combined_reg) .& (combined_reg .!= 0)
+show_diff(combined[valid], combined_reg[valid])
+savenii(combined_spec .- combined_reg_spec, "spec_diff.nii.gz", outfolder)
 
 ##
 data = uncombined[:,:,:,:,2]
