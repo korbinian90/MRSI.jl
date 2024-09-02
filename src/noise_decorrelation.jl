@@ -1,5 +1,5 @@
-function noise_decorrelation(scan_info)
-    noise = read_noise(scan_info[:NOISADJSCAN])
+function noise_decorrelation(scan_info, channel_mixing_matrix)
+    noise = read_noise(scan_info[:NOISADJSCAN]) * channel_mixing_matrix
 
     noise_correlation = calculate_noise_correlation(noise)
 
