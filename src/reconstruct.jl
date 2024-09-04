@@ -20,15 +20,23 @@ Reconstruction without coil combination.
 `type` can be `:ONLINE` or `:PATREFSCAN`
 `info` is a `Dict` containing scan information.
 """
-function reconstruct(file::AbstractString; combine=true, ref_point_for_combine=5, do_noise_decorrelation=true, zero_fill=false, lipid_decon=nothing, old_headers=false, do_hamming_filter_z=true, n_compressed_coils=0, kw...)
+function reconstruct(file::AbstractString; combine=true, ref_point_for_combine=5, do_noise_decorrelation=true, zero_fill=false, lipid_decon=nothing, old_headers=false, do_hamming_filter_z=true, n_compressed_coils=:auto, kw...)
     kw = Dict{Symbol,Any}(kw...) # required to modify kw
-
     scan_info = read_scan_info(file, old_headers)
+    
+    if scan_info[:ONLINE][:n_compressed_coils] == 0 || n_compressed_coils == 0
+        n_compressed_coils = scan_info[:ONLINE][:n_channels]
+    end
+    if n_compressed_coils != :auto
+        for (_, d) in scan_info
+            d[:n_compressed_coils] = n_compressed_coils
+        end
+    end
 
-    kw[:channel_mixing_matrix] = if 0 < n_compressed_coils <= scan_info[:ONLINE][:n_channels]
-        calculate_coil_compression_matrix(scan_info[:PATREFSCAN], n_compressed_coils)
+    kw[:channel_mixing_matrix] = if 0 < scan_info[:ONLINE][:n_compressed_coils] < scan_info[:ONLINE][:n_channels]
+        calculate_coil_compression_matrix(scan_info[:RTFEEDBACK])
     else
-        I
+        I(scan_info[:ONLINE][:n_channels])
     end
 
     if do_noise_decorrelation
@@ -64,8 +72,8 @@ function reconstruct(file::AbstractString; combine=true, ref_point_for_combine=5
     return csi
 end
 
-function reconstruct(info::Dict; datatype=ComplexF32, mmap=true, do_hamming_filter_z=false, n_compressed_coils=info[:n_channels], kw...)
-    csi = mmaped_image(info, n_compressed_coils, datatype, mmap)
+function reconstruct(info::Dict; datatype=ComplexF32, mmap=true, do_hamming_filter_z=false, kw...)
+    csi = mmaped_image(info, datatype, mmap)
     circle_array = sort_into_circles(info[:headers], info)
 
     p = Progress(sum(length.(circle_array))) # Progress bar
@@ -89,7 +97,7 @@ function reconstruct(info::Dict; datatype=ComplexF32, mmap=true, do_hamming_filt
 end
 
 # Returns [n_freq, n_phase, n_points, n_channels]
-function reconstruct(c::Circle; datatype=ComplexF32, channel_mixing_matrix=I, ice=false, do_fov_shift=true, do_freq_cor=true, do_dens_comp=true, do_hamming_filter=true, conj_in_beginning=true, gradient_delay_us=[0, 0, 0], kw...)
+function reconstruct(c::Circle; datatype=ComplexF32, channel_mixing_matrix=I(c[:n_channels]), ice=false, do_fov_shift=true, do_freq_cor=true, do_dens_comp=true, do_hamming_filter=true, conj_in_beginning=true, gradient_delay_us=[0, 0, 0], kw...)
     kdata = read_data(c, datatype, channel_mixing_matrix)
 
     if do_fov_shift

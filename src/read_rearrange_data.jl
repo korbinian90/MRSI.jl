@@ -1,5 +1,5 @@
 function read_data(c::Circle, datatype, channel_mixing_matrix)
-    data = zeros(datatype, c[:n_points_on_circle], c[:n_fid], size(channel_mixing_matrix, 2))
+    data = zeros(datatype, c[:n_points_on_circle], c[:n_fid], c[:n_compressed_coils])
     open(c[:filename]) do io
         for (TI, heads) in enumerate(c.headers) # c.headers [TI][adc][average]
             data[:, TI:c[:n_TI]:end, :] .= read_reshape_one_TI(io, heads, c, channel_mixing_matrix)
@@ -13,8 +13,7 @@ function read_reshape_one_TI(io, heads, info, channel_mixing_matrix)
     data = @view data[1:info[:n_useful_adc_points], :]
     data *= channel_mixing_matrix
 
-    n_compressed_coils = size(channel_mixing_matrix, 2)
-    data = reshape(data, info[:n_points_on_circle], :, n_compressed_coils)
+    data = reshape(data, info[:n_points_on_circle], :, info[:n_compressed_coils])
     return data
 end
 

@@ -10,7 +10,7 @@ function read_scan_info(filename, old_headers=false)
     n_channels = get_n_channels(filename)
     headers = read_scan_headers(filename, n_channels)
 
-    for type in [:ONLINE, :PATREFSCAN, :NOISADJSCAN]
+    for type in [:ONLINE, :PATREFSCAN, :NOISADJSCAN, :RTFEEDBACK]
         scan_info[type] = info = extract_twix(filename, type)
         info[:headers] = headers[type]
         info[:filename] = filename
@@ -44,6 +44,7 @@ function create_dict_from_twix(twix, type)
         :dwelltime => round(twix["MeasYaps"]["sRXSPEC"]["alDwellTime"][1] / 1e4) * 1e4, # TODO: This might not be the currently used place
         :n_fid => get_n_fid(twix, type),
         :vec_size => twix["MeasYaps"]["sSpecPara"]["lVectorSize"],
+        :n_compressed_coils => twix["Meas"]["alICEProgramPara"][10],
     )
 end
 
@@ -68,6 +69,7 @@ function calculate_twix_info!(info)
     info[:max_n_circles] = info[:n_frequency] ÷ 2
     info[:max_r] = max_r(info[:n_frequency], info[:fov_readout])
     info[:circles_per_part] = calculate_n_circles_per_part(info[:n_part], info[:max_n_circles])
+    info[:n_compressed_coils] = max(1, min(info[:n_compressed_coils], info[:n_channels]))
 end
 
 get_n_channels(filename) = extract_twix(filename, :ONLINE)[:n_channels]
