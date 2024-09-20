@@ -34,7 +34,7 @@ function reconstruct(file::AbstractString; combine=true, ref_point_for_combine=5
     end
 
     kw[:channel_mixing_matrix] = if 0 < scan_info[:ONLINE][:n_compressed_coils] < scan_info[:ONLINE][:n_channels]
-        calculate_coil_compression_matrix(scan_info[:RTFEEDBACK])
+        calculate_coil_compression_matrix(scan_info[:PATREFANDIMASCAN])
     else
         I(scan_info[:ONLINE][:n_channels])
     end
