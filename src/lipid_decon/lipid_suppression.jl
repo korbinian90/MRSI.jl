@@ -3,12 +3,13 @@ function lipid_suppression!(csi::AbstractArray{T,4}, brain_mask, info; type=:L2,
     if !isnothing(save)
         save[1](lipid_mask, "lipid_mask_$channel.nii", save[2])
     end
-    lipid_basis = generate_lipid_basis(csi, lipid_mask)
-    @show size(lipid_basis)
+
     scale = 1.1047e+09/norm(csi)
+    lipid_basis = generate_lipid_basis(csi, lipid_mask) .* scale
+    
     for slice in axes(csi, 3)
         csi_slice = csi[:,:,slice,:] .* scale
-        csi[:, :, slice, :] = lipid_suppression_slice(csi_slice, brain_mask[:, :, slice], lipid_basis, type, L2_beta, L1_n_loops, args...) / scale
+        csi[:, :, slice, :] = lipid_suppression_slice(csi_slice, brain_mask[:, :, slice], lipid_basis, type, L2_beta, L1_n_loops, args...) ./ scale
     end
     return csi
 end
