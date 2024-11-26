@@ -1,5 +1,5 @@
 function lipid_mask_from_mrsi(data, info; fat_range_ppm=[1.8, 0.5], threshold=0.2)
-    lipid, all = calculate_spectrum_max_values(data, info; fat_range_ppm, save)
+    lipid, all = calculate_spectrum_max_values(data, info; fat_range_ppm)
     ratio = lipid ./ all    
     cut_to_ellipse!(ratio)
     mask = ratio .> threshold
