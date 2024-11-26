@@ -24,7 +24,7 @@ function reconstruct(file::AbstractString; combine=true, ref_point_for_combine=5
     kw = Dict{Symbol,Any}(kw...) # required to modify kw
     scan_info = read_scan_info(file, old_headers)
     
-    if scan_info[:ONLINE][:n_compressed_coils] == 0 || n_compressed_coils == 0
+    if scan_info[:ONLINE][:n_compressed_coils] == 0 || n_compressed_coils == 0 || !haskey(scan_info, :PATREFANDIMASCAN)
         n_compressed_coils = scan_info[:ONLINE][:n_channels]
     end
     if n_compressed_coils != :auto
@@ -32,7 +32,7 @@ function reconstruct(file::AbstractString; combine=true, ref_point_for_combine=5
             d[:n_compressed_coils] = n_compressed_coils
         end
     end
-
+    
     kw[:channel_mixing_matrix] = if 0 < scan_info[:ONLINE][:n_compressed_coils] < scan_info[:ONLINE][:n_channels]
         calculate_coil_compression_matrix(scan_info[:PATREFANDIMASCAN])
     else
