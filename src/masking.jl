@@ -29,7 +29,7 @@ function mask_mrsi(weight::AbstractArray; factor=1, threshold=nothing)
     # remove small holes
     mask = imfilter(mask, Kernel.gaussian((1.5, 1.5, 1.5))) .> 0.5
 
-    return mask
+    return mask[:,:,:]
 end
 
 function determine_threshold(weight)

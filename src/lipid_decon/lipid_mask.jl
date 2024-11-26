@@ -1,39 +1,67 @@
-function lipid_mask_from_mrsi(data, info; fat_range_ppm=[1.8, 0.5], threshold=0.2)
+function lipid_mask_from_mrsi(data, info; fat_range_ppm=[1.8, 0.5], threshold=0.2, save=nothing)
+    lipid, all = calculate_spectrum_max_values(data, info; fat_range_ppm, save)
+    ratio = lipid ./ all    
+    cut_to_ellipse!(ratio)
+    mask = ratio .> threshold
+    return mask[:,:,:]
+end
+
+function lipid_mask_per_channel_simple(csi, info; fat_range_ppm=[1.8, 0.5])
+    lipid, all = calculate_spectrum_max_values(csi, info; fat_range_ppm)
+
+    lipid_mask1 = (lipid ./ all) .> 0.9
+    lipid_mask2 = lipid .> (0.8 * mean(lipid[lipid_mask1]))
+    combined_mask = lipid_mask1 .& lipid_mask2
+
+    return combined_mask
+end
+
+function calculate_spectrum_max_values(data, info; fat_range_ppm=[1.8, 0.5], save=nothing)
     dims = 4
     spectrum = abs.(fftshift(fft(data, dims), dims))
     fat_range = ppm_to_vecsize_point.(Ref(info), fat_range_ppm)
-    fat = maximum(selectdim(spectrum, dims, fat_range[1]:fat_range[2]); dims)
+    lipid = maximum(selectdim(spectrum, dims, fat_range[1]:fat_range[2]); dims)
+    lipid = dropdims(lipid; dims)
     all = maximum(spectrum; dims)
-    ratio = fat ./ all
-    ratio = ratio[:,:,:]
-    cut_to_ellipse!(ratio)
-    mask = ratio .> threshold
-    return mask
+    all = dropdims(all; dims)
+    return lipid, all
 end
 
 # Problem: requires brain mask
-function lipid_mask_from_mrsi_pipeline(csi, brain_mask; fat_range_ppm=[1.8, 0.5], threshold=0.1)
+function lipid_mask_from_mrsi_pipeline(data, brain_mask, info; fat_range_ppm=[1.8, 0.5], threshold=0.3, shrink_mm=3, grow_mm=21, save=nothing)
     dims = 4
-    spectrum = fftshift(fft(csi, dims), dims)
+    inplane_res = info[:fov_readout] / info[:n_frequency]
 
-    f_range = size(csi, 4)
-    f_range_start = ceil(f_range * 0.82)
-    f_range_end = ceil(f_range * 0.96)
+    spectrum = abs.(fftshift(fft(data, dims), dims))
+    fat_range = ppm_to_vecsize_point.(Ref(info), fat_range_ppm)
+    ftspectramax = maximum(selectdim(spectrum, dims, fat_range[1]:fat_range[2]); dims)
+    
+    lipid_mask = ftspectramax .>= threshold * maximum(ftspectramax)
+    
+    shrinked_brain = shrink2D(brain_mask, shrink_mm / inplane_res)
+    corner_mask = grow2D(brain_mask, grow_mm / inplane_res)
+    fat_allowed_ring = corner_mask .& .!shrinked_brain
 
-    for I in eachindex(spectrum)
-        ftspectramax[I] = max(spectrum[I, f_range_start:f_range_end])
+    lipid_mask = lipid_mask .& fat_allowed_ring
+
+    return lipid_mask[:,:,:]
+end
+
+function grow2D(mask, r)
+    # 0.11 was found in tests to grow the mask by one sigma, which is r
+    grow_mask = falses(size(mask))
+    for slice in axes(mask, 3)
+        grow_mask[:,:,slice] = imfilter(mask[:,:,slice], Kernel.gaussian((r, r))) .> 0.11
     end
+    return grow_mask
+end
 
-    lipid_mask = ftspectramax .>= 0.3 * maximum(ftspectramax)
-
-    tumor_mask = imerode(brain_mask, strel_disk(1))
-    lipid_mask = lipid_mask .- tumor_mask .= 1
-
-    corner_mask = .!imdilate(brain_mask, strel_disk(6))
-    lipid_mask = lipid_mask .- corner_mask .= 1
-
-    lipid_mask_total = lipid_mask_total + lipid_mask
-    return lipid_mask_total
+function shrink2D(mask, r)
+    shrink_mask = falses(size(mask))
+    for slice in axes(mask, 3)
+        shrink_mask[:,:,slice] = imfilter(mask[:,:,slice], Kernel.gaussian((r, r))) .> 0.7
+    end
+    return shrink_mask
 end
 
 function strel_disk(r)
