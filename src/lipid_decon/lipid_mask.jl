@@ -1,4 +1,4 @@
-function lipid_mask_from_mrsi(data, info; fat_range_ppm=[1.8, 0.5], threshold=0.2, save=nothing)
+function lipid_mask_from_mrsi(data, info; fat_range_ppm=[1.8, 0.5], threshold=0.2)
     lipid, all = calculate_spectrum_max_values(data, info; fat_range_ppm, save)
     ratio = lipid ./ all    
     cut_to_ellipse!(ratio)
@@ -16,7 +16,7 @@ function lipid_mask_per_channel_simple(csi, info; fat_range_ppm=[1.8, 0.5])
     return combined_mask
 end
 
-function calculate_spectrum_max_values(data, info; fat_range_ppm=[1.8, 0.5], save=nothing)
+function calculate_spectrum_max_values(data, info; fat_range_ppm=[1.8, 0.5])
     dims = 4
     spectrum = abs.(fftshift(fft(data, dims), dims))
     fat_range = ppm_to_vecsize_point.(Ref(info), fat_range_ppm)
@@ -28,7 +28,7 @@ function calculate_spectrum_max_values(data, info; fat_range_ppm=[1.8, 0.5], sav
 end
 
 # Problem: requires brain mask
-function lipid_mask_from_mrsi_pipeline(data, brain_mask, info; fat_range_ppm=[1.8, 0.5], threshold=0.3, shrink_mm=3, grow_mm=21, save=nothing)
+function lipid_mask_from_mrsi_pipeline(data, brain_mask, info; fat_range_ppm=[1.8, 0.5], threshold=0.3, shrink_mm=3, grow_mm=21)
     dims = 4
     inplane_res = info[:fov_readout] / info[:n_frequency]
 
