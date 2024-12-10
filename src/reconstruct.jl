@@ -24,7 +24,7 @@ function reconstruct(file::AbstractString; combine=true, ref_point_for_combine=5
     kw = Dict{Symbol,Any}(kw...) # required to modify kw
     scan_info = read_scan_info(file, old_headers)
     
-    kw[:channel_mixing_matrix] = coil_compression_and_noise_decorrelation(scan_info, n_compressed_coils, do_noise_decorrelation, old_headers, kw)
+    kw[:channel_mixing_matrix] = coil_compression_and_noise_decorrelation(scan_info, n_compressed_coils, do_noise_decorrelation, old_headers)
 
     csi = reconstruct(scan_info[:ONLINE]; kw...)
     refscan = reconstruct(scan_info[:PATREFSCAN]; kw...)
@@ -38,7 +38,7 @@ function reconstruct(file::AbstractString; combine=true, ref_point_for_combine=5
         csi = coil_combine(csi, refscan; ref_point_for_combine)
     end
 
-    if do_hamming_filter_z && size(csi, 3) > 1 && (!haskey(kw, :ice) || !kw[:ice])
+    if do_hamming_filter_z && size(csi, 3) > 1
         csi = hamming_filter_z(csi)
     end
 
@@ -98,7 +98,7 @@ function reconstruct(c::Circle; datatype=ComplexF32, channel_mixing_matrix=I(c[:
     return csi
 end
 
-function coil_compression_and_noise_decorrelation(scan_info, n_compressed_coils, do_noise_decorrelation, old_headers, kw)
+function coil_compression_and_noise_decorrelation(scan_info, n_compressed_coils=:auto, do_noise_decorrelation=true, old_headers=false)
     if scan_info[:ONLINE][:n_compressed_coils] == 0 || n_compressed_coils == 0 || !haskey(scan_info, :PATREFANDIMASCAN)
         n_compressed_coils = scan_info[:ONLINE][:n_channels]
     end
@@ -108,7 +108,7 @@ function coil_compression_and_noise_decorrelation(scan_info, n_compressed_coils,
         end
     end
     
-    kw[:channel_mixing_matrix] = if 0 < scan_info[:ONLINE][:n_compressed_coils] < scan_info[:ONLINE][:n_channels]
+    channel_mixing_matrix = if 0 < n_compressed_coils < scan_info[:ONLINE][:n_channels]
         calculate_coil_compression_matrix(scan_info[:PATREFANDIMASCAN])
     else
         I(scan_info[:ONLINE][:n_channels])
@@ -118,8 +118,10 @@ function coil_compression_and_noise_decorrelation(scan_info, n_compressed_coils,
         if old_headers
             @warn "noise decorrelation currently not working with old headers"
         else
-            noise_matrix_cholesky = noise_decorrelation(scan_info, kw[:channel_mixing_matrix])
-            kw[:channel_mixing_matrix] /= noise_matrix_cholesky
+            noise_matrix_cholesky = noise_decorrelation(scan_info, channel_mixing_matrix)
+            channel_mixing_matrix /= noise_matrix_cholesky
         end
     end
+
+    return channel_mixing_matrix
 end
