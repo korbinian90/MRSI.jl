@@ -19,6 +19,7 @@ end
 function calculate_spectrum_max_values(data, info; fat_range_ppm=[1.8, 0.5])
     dims = 4
     spectrum = abs.(fftshift(fft(data, dims), dims))
+    spectrum = sum(spectrum; dims=5) # combine multi-channel data
     fat_range = ppm_to_vecsize_point.(Ref(info), fat_range_ppm)
     lipid = maximum(selectdim(spectrum, dims, fat_range[1]:fat_range[2]); dims)
     lipid = dropdims(lipid; dims)
