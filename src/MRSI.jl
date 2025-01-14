@@ -1,6 +1,6 @@
 module MRSI
 
-using FFTW, Mmap, Rotations, LinearAlgebra, PaddedViews, ProgressMeter, Memoization
+using FFTW, Mmap, Rotations, LinearAlgebra, PaddedViews, ProgressMeter, Memoization, ImageFiltering
 
 include("headers.jl")
 include("scaninfo.jl")
@@ -15,9 +15,12 @@ include("hamming_filter.jl")
 include("frequency_offset_correction.jl")
 include("fourier_transform.jl")
 include("coil_combination.jl")
+include("coil_compression.jl")
 include("noise_decorrelation.jl")
 include("mmap.jl")
+include("masking.jl")
 include("reconstruct.jl")
+include("lipid_decon/lipid_suppression.jl")
 include("lipid_decon/lipid_suppression_L2.jl")
 include("lipid_decon/lipid_suppression_L1.jl")
 include("lipid_decon/lipid_mask.jl")

@@ -20,33 +20,26 @@ Reconstruction without coil combination.
 `type` can be `:ONLINE` or `:PATREFSCAN`
 `info` is a `Dict` containing scan information.
 """
-function reconstruct(file::AbstractString; combine=true, ref_point_for_combine=5, do_noise_decorrelation=true, zero_fill=false, lipid_decon=nothing, old_headers=false, do_hamming_filter_z=true, kw...)
+function reconstruct(file::AbstractString; combine=true, ref_point_for_combine=5, do_noise_decorrelation=true, zero_fill=false, lipid_decon=nothing, old_headers=false, do_hamming_filter_z=true, n_compressed_coils=:from_dat, kw...)
     kw = Dict{Symbol,Any}(kw...) # required to modify kw
-
     scan_info = read_scan_info(file, old_headers)
-
-    if do_noise_decorrelation
-        if old_headers
-            @warn "noise decorrelation currently not working with old headers"
-        else
-            kw[:noise_matrix_cholesky] = noise_decorrelation(scan_info)
-        end
-    end
+    
+    kw[:channel_mixing_matrix] = coil_compression_and_noise_decorrelation(scan_info, n_compressed_coils, do_noise_decorrelation, old_headers)
 
     csi = reconstruct(scan_info[:ONLINE]; kw...)
+    refscan = reconstruct(scan_info[:PATREFSCAN]; kw...)
+
+    if !isnothing(lipid_decon) # TODO perform inside coil_combine for improved performance with low RAM?
+        brain_mask = brain_mask_from_csi(csi, refscan, scan_info[:ONLINE])
+        lipid_suppression!(csi, brain_mask, scan_info[:ONLINE]; type=lipid_decon, kw...)
+    end
 
     if combine == true
-        refscan = reconstruct(scan_info[:PATREFSCAN]; kw...)
         csi = coil_combine(csi, refscan; ref_point_for_combine)
     end
 
-    if do_hamming_filter_z && size(csi, 3) > 1 && (!haskey(kw, :ice) || !kw[:ice])
+    if do_hamming_filter_z && size(csi, 3) > 1
         csi = hamming_filter_z(csi)
-    end
-
-    if !isnothing(lipid_decon)
-        mask, lipid_mask = get_masks(csi, scan_info[:ONLINE]; kw...)
-        lipid_suppression!(csi, mask, lipid_mask; type=lipid_decon, kw...)
     end
 
     if zero_fill
@@ -82,8 +75,8 @@ function reconstruct(info::Dict; datatype=ComplexF32, mmap=true, do_hamming_filt
 end
 
 # Returns [n_freq, n_phase, n_points, n_channels]
-function reconstruct(c::Circle; datatype=ComplexF32, noise_matrix_cholesky=nothing, ice=false, do_fov_shift=true, do_freq_cor=true, do_dens_comp=true, do_hamming_filter=true, conj_in_beginning=true, gradient_delay_us=[0, 0, 0], kw...)
-    kdata = read_data(c, datatype, noise_matrix_cholesky)
+function reconstruct(c::Circle; datatype=ComplexF32, channel_mixing_matrix=I(c[:n_channels]), ice=false, do_fov_shift=true, do_freq_cor=true, do_dens_comp=true, do_hamming_filter=true, conj_in_beginning=true, gradient_delay_us=[0, 0, 0], kw...)
+    kdata = read_data(c, datatype, channel_mixing_matrix)
 
     if do_fov_shift
         fov_shift!(kdata, c, gradient_delay_us)
@@ -103,4 +96,32 @@ function reconstruct(c::Circle; datatype=ComplexF32, noise_matrix_cholesky=nothi
     csi = reverse(csi; dims=1) # LR flip
 
     return csi
+end
+
+function coil_compression_and_noise_decorrelation(scan_info, n_compressed_coils=:from_dat, do_noise_decorrelation=true, old_headers=false)
+    if scan_info[:ONLINE][:n_compressed_coils] == 0 || n_compressed_coils == 0 || !haskey(scan_info, :PATREFANDIMASCAN)
+        n_compressed_coils = scan_info[:ONLINE][:n_channels]
+    end
+    if n_compressed_coils != :from_dat
+        for (_, d) in scan_info
+            d[:n_compressed_coils] = n_compressed_coils
+        end
+    end
+    
+    channel_mixing_matrix = if 0 < scan_info[:ONLINE][:n_compressed_coils] < scan_info[:ONLINE][:n_channels]
+        calculate_coil_compression_matrix(scan_info[:PATREFANDIMASCAN])
+    else
+        I(scan_info[:ONLINE][:n_channels])
+    end
+
+    if do_noise_decorrelation
+        if old_headers
+            @warn "noise decorrelation currently not working with old headers"
+        else
+            noise_matrix_cholesky = noise_decorrelation(scan_info, channel_mixing_matrix)
+            channel_mixing_matrix /= noise_matrix_cholesky
+        end
+    end
+
+    return channel_mixing_matrix
 end

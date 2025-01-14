@@ -58,6 +58,8 @@ function scan_info(mask)
         return :ONLINE
     elseif mask[1]
         return :ACQEND
+    elseif mask[2]
+        return :RTFEEDBACK
     end
     return :OTHER
 end
