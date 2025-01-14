@@ -54,6 +54,8 @@ function scan_info(mask)
         return :PATREFANDIMASCAN
     elseif mask[23]
         return :PATREFSCAN
+    elseif mask[22]
+        return :PHASCOR
     elseif mask[4]
         return :ONLINE
     elseif mask[1]
