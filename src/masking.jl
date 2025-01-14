@@ -1,9 +1,14 @@
 using Statistics, ImageFiltering
 
 function brain_mask_from_csi(csi, water, info)
-    lipid_mask = lipid_mask_from_mrsi(csi, info)
     water_mask = intensity_mask(water)
-    combined_mask = water_mask .& .!lipid_mask
+
+    if size(csi, 2) >= 64
+        lipid_mask = lipid_mask_from_mrsi(csi, info)
+        combined_mask = water_mask .& .!lipid_mask
+    else
+        combined_mask = water_mask
+    end
     smoothed_mask = imfilter(combined_mask, Kernel.gaussian((3, 3, 3))) .> 0.5
     return smoothed_mask
 end
