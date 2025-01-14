@@ -20,7 +20,7 @@ Reconstruction without coil combination.
 `type` can be `:ONLINE` or `:PATREFSCAN`
 `info` is a `Dict` containing scan information.
 """
-function reconstruct(file::AbstractString; combine=true, ref_point_for_combine=5, do_noise_decorrelation=true, zero_fill=false, lipid_decon=nothing, old_headers=false, do_hamming_filter_z=true, n_compressed_coils=:auto, kw...)
+function reconstruct(file::AbstractString; combine=true, ref_point_for_combine=5, do_noise_decorrelation=true, zero_fill=false, lipid_decon=nothing, old_headers=false, do_hamming_filter_z=true, n_compressed_coils=:from_dat, kw...)
     kw = Dict{Symbol,Any}(kw...) # required to modify kw
     scan_info = read_scan_info(file, old_headers)
     
@@ -98,11 +98,11 @@ function reconstruct(c::Circle; datatype=ComplexF32, channel_mixing_matrix=I(c[:
     return csi
 end
 
-function coil_compression_and_noise_decorrelation(scan_info, n_compressed_coils=:auto, do_noise_decorrelation=true, old_headers=false)
+function coil_compression_and_noise_decorrelation(scan_info, n_compressed_coils=:from_dat, do_noise_decorrelation=true, old_headers=false)
     if scan_info[:ONLINE][:n_compressed_coils] == 0 || n_compressed_coils == 0 || !haskey(scan_info, :PATREFANDIMASCAN)
         n_compressed_coils = scan_info[:ONLINE][:n_channels]
     end
-    if n_compressed_coils != :auto
+    if n_compressed_coils != :from_dat
         for (_, d) in scan_info
             d[:n_compressed_coils] = n_compressed_coils
         end
