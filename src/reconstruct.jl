@@ -29,27 +29,7 @@ function reconstruct(file::AbstractString; combine=true, ref_point_for_combine=5
 
     csi_list = []
     for i_rep = 1:scan_info[:ONLINE][:n_rep]
-        kw[:rep] = i_rep
-        csi = reconstruct(scan_info[:ONLINE]; kw...)
-        refscan = reconstruct(scan_info[:PATREFSCAN]; kw...)
-
-        if !isnothing(lipid_decon) # TODO perform inside coil_combine for improved performance with low RAM?
-            brain_mask = brain_mask_from_csi(csi, refscan, scan_info[:ONLINE])
-            lipid_suppression!(csi, brain_mask, scan_info[:ONLINE]; type=lipid_decon, kw...)
-        end
-
-        if combine == true
-            csi = coil_combine(csi, refscan; ref_point_for_combine)
-        end
-
-        if do_hamming_filter_z && size(csi, 3) > 1
-            csi = hamming_filter_z(csi)
-        end
-
-        if zero_fill
-            filled_size = (size(csi)[1:3]..., scan_info[:ONLINE][:vec_size], size(csi, 5))
-            csi = PaddedView(0, csi, filled_size)
-        end
+        csi = reconstruct_repetition(scan_info, i_rep; lipid_decon, combine, ref_point_for_combine, do_hamming_filter_z, zero_fill, kw...)
         push!(csi_list, csi)
     end
 
@@ -58,6 +38,30 @@ function reconstruct(file::AbstractString; combine=true, ref_point_for_combine=5
     else
         return csi_list
     end
+end
+
+function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=true, ref_point_for_combine=5, do_hamming_filter_z=true, zero_fill=false, kw...)
+    csi = reconstruct(scan_info[:ONLINE]; i_rep, kw...)
+    refscan = reconstruct(scan_info[:PATREFSCAN]; i_rep, kw...)
+
+    if !isnothing(lipid_decon) # TODO perform inside coil_combine for improved performance with low RAM?
+        brain_mask = brain_mask_from_csi(csi, refscan, scan_info[:ONLINE])
+        lipid_suppression!(csi, brain_mask, scan_info[:ONLINE]; type=lipid_decon, kw...)
+    end
+
+    if combine == true
+        csi = coil_combine(csi, refscan; ref_point_for_combine)
+    end
+
+    if do_hamming_filter_z && size(csi, 3) > 1
+        csi = hamming_filter_z(csi)
+    end
+
+    if zero_fill
+        filled_size = (size(csi)[1:3]..., scan_info[:ONLINE][:vec_size], size(csi, 5))
+        csi = PaddedView(0, csi, filled_size)
+    end
+    return csi
 end
 
 function reconstruct(info::Dict; datatype=ComplexF32, mmap=true, do_hamming_filter_z=false, i_rep=1, kw...)
