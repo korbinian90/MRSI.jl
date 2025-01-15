@@ -9,6 +9,7 @@ Set `combine` to `false`|`true` to force coil combination (including normalizati
 Set `ice` to `true` to use calculated radii for density compensation instead of reading them from the headers.
 Set `old_headers` to `true` for older dat files with part and circle stored in LIN
 Set `lipid_decon` to `:L1` or `:L2` to perform lipid decontamination.
+Set `n_compressed_coils` to `:from_dat` or the number of compressed coils. `0` to disable coil compression. 
 Set `gradient_delay` to [[x1,y1], [x2,y2], [x3,y3]] to apply a gradient delay correction
 For lipid decontamination, pass the filenames of Float32 raw files via `lipid_mask` and `brain_mask`.
 Alternatively, use `lipid_mask=:from_spectrum`. If nothing is provided, a full mask is used.
@@ -26,33 +27,42 @@ function reconstruct(file::AbstractString; combine=true, ref_point_for_combine=5
     
     kw[:channel_mixing_matrix] = coil_compression_and_noise_decorrelation(scan_info, n_compressed_coils, do_noise_decorrelation, old_headers)
 
-    csi = reconstruct(scan_info[:ONLINE]; kw...)
-    refscan = reconstruct(scan_info[:PATREFSCAN]; kw...)
+    csi_list = []
+    for i_rep = 1:scan_info[:ONLINE][:n_rep]
+        kw[:rep] = i_rep
+        csi = reconstruct(scan_info[:ONLINE]; kw...)
+        refscan = reconstruct(scan_info[:PATREFSCAN]; kw...)
 
-    if !isnothing(lipid_decon) # TODO perform inside coil_combine for improved performance with low RAM?
-        brain_mask = brain_mask_from_csi(csi, refscan, scan_info[:ONLINE])
-        lipid_suppression!(csi, brain_mask, scan_info[:ONLINE]; type=lipid_decon, kw...)
+        if !isnothing(lipid_decon) # TODO perform inside coil_combine for improved performance with low RAM?
+            brain_mask = brain_mask_from_csi(csi, refscan, scan_info[:ONLINE])
+            lipid_suppression!(csi, brain_mask, scan_info[:ONLINE]; type=lipid_decon, kw...)
+        end
+
+        if combine == true
+            csi = coil_combine(csi, refscan; ref_point_for_combine)
+        end
+
+        if do_hamming_filter_z && size(csi, 3) > 1
+            csi = hamming_filter_z(csi)
+        end
+
+        if zero_fill
+            filled_size = (size(csi)[1:3]..., scan_info[:ONLINE][:vec_size], size(csi, 5))
+            csi = PaddedView(0, csi, filled_size)
+        end
+        push!(csi_list, csi)
     end
 
-    if combine == true
-        csi = coil_combine(csi, refscan; ref_point_for_combine)
+    if length(csi_list) == 1
+        return csi_list[1]
+    else
+        return csi_list
     end
-
-    if do_hamming_filter_z && size(csi, 3) > 1
-        csi = hamming_filter_z(csi)
-    end
-
-    if zero_fill
-        filled_size = (size(csi)[1:3]..., scan_info[:ONLINE][:vec_size], size(csi, 5))
-        csi = PaddedView(0, csi, filled_size)
-    end
-
-    return csi
 end
 
-function reconstruct(info::Dict; datatype=ComplexF32, mmap=true, do_hamming_filter_z=false, kw...)
+function reconstruct(info::Dict; datatype=ComplexF32, mmap=true, do_hamming_filter_z=false, i_rep=1, kw...)
     csi = mmaped_image(info, datatype, mmap)
-    circle_array = sort_into_circles(info[:headers], info)
+    circle_array = sort_into_circles(info[:headers], info, i_rep)
 
     p = Progress(sum(length.(circle_array))) # Progress bar
     for part in circle_array

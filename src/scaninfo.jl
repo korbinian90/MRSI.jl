@@ -22,6 +22,7 @@ function read_scan_info(filename, old_headers=false)
         ## Info obtained after having seen all headers (not possible in ICE)
         info[:radii] = read_radii(info)
         info[:max_n_points_on_circle] = get_max_points_on_circle(info)
+        info[:n_rep] = info[:headers][end][:REP]
         ##
     end
     return scan_info
@@ -143,6 +144,8 @@ function Base.getindex(h::ScanHeaderVD, s::Symbol)
         h.dims[LIN]
     elseif s == :SEG
         h.dims[SEG] - 1 # -n/2 : n/2
+    elseif s == :REP
+        h.dims[REP]
     end
 end
 
