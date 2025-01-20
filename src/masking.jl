@@ -9,7 +9,10 @@ function brain_mask_from_csi(csi, water, info)
     else
         combined_mask = water_mask
     end
-    smoothed_mask = imfilter(combined_mask, Kernel.gaussian((3, 3, 3))) .> 0.5
+    smoothed_mask = imfilter(combined_mask, Kernel.gaussian((3, 3, 1.5))) .> 0.5
+    if sum(smoothed_mask) == 0
+        smoothed_mask .= true
+    end
     return smoothed_mask
 end
 
