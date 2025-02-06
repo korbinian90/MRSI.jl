@@ -27,12 +27,19 @@ function read_adc(io::IO, (start, adc_length), channels)
     adc = zeros(ComplexF32, adc_length, channels)
     seek(io, start)
     read!(io, adc)
-    return @view adc[5:adc_length, :]
+    return @view adc[5:adc_length, :] # TODO check in ICE
 end
 
 # flat headers, output: [kxt,cha]
-function read_noise(info)
+function read_flat(info)
     open(info[:filename], "r") do io
         vcat((MRSI.read_adc(io, head.data_position, info[:n_channels]) for head in info[:headers])...)
-    end    
+    end
+end
+
+# flat headers, output: array of [kxt,cha]
+function read_direct(info)
+    open(info[:filename], "r") do io
+        return [MRSI.read_adc(io, head.data_position, info[:n_channels]) for head in info[:headers]]
+    end
 end
