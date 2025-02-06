@@ -13,6 +13,17 @@ function fit_frequency(data)
     return coeffs[2]
 end
 
+function fit_frequency_plain(data)
+    freq_cor = unwrap_1D(angle.(data))
+    return slope(freq_cor)
+end
+
+function slope(y)
+    n = length(y)
+    x = 1:n
+    return (n * sum(x.*y) - sum(x) * sum(y)) / (n * sum(x.^2) - sum(x)^2)
+end
+
 freq_drift_to_Hz(freq, dwelltime) = freq / 2pi / (dwelltime / 1e9)
 
 function unwrap_1D(x)
