@@ -1,7 +1,26 @@
 function freq_fit_Hz(scan_info::Dict)
     data = MRSI.read_direct(scan_info[:PHASCOR])
-    freq_drift = fit_frequency.(data)
-    return freq_drift_to_Hz.(freq_drift)
+    return spec_max_freq(data)
+end
+
+function zerofilling(d, len=16384)
+    filled = zeros(eltype(d), len)
+    filled[1:size(d, 1)] = d
+    return filled
+end
+
+function spec_max_freq(data; dwelltime=90000, len=16384)
+    filled = zerofilling(data, len)
+    spec = fftshift(fft(filled))
+    ind = findmax(abs.(spec))[2]
+    mid = (length(spec) / 2)
+    freq = (ind - mid) / (dwelltime / 1e9) / length(spec)
+    return -freq
+end
+
+function spec_max_freq(data::AbstractArray{T,2}; dwelltime=90000, zerofactor=100) where {T}
+    fit = [spec_max_freq(data[:,cha]; dwelltime, zerofactor) for cha in axes(data,2)]
+    return median(fit)
 end
 
 function fit_frequency(data)
