@@ -1,7 +1,7 @@
 function freq_fit_Hz(scan_info::Dict)
     data = MRSI.read_direct(scan_info[:PHASCOR])
     freq_drift = fit_frequency.(data)
-    return freq_drift_to_Hz.(freq_drift, scan_info[:ONLINE][:dwelltime])
+    return freq_drift_to_Hz.(freq_drift)
 end
 
 function fit_frequency(data)
@@ -24,7 +24,7 @@ function slope(y)
     return (n * sum(x.*y) - sum(x) * sum(y)) / (n * sum(x.^2) - sum(x)^2)
 end
 
-freq_drift_to_Hz(freq, dwelltime) = freq / 2pi / (dwelltime / 1e9)
+freq_drift_to_Hz(freq, dwelltime=90000) = -freq / (2pi) / (dwelltime / 1e9)
 
 function unwrap_1D(x)
     y = copy(x)
