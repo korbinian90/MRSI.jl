@@ -9,6 +9,5 @@ function lipid_decontamination_L2(csi, lipid_basis, mask, beta)
         end
     end
 
-    csi .*= mask
     return csi
 end
