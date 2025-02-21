@@ -29,7 +29,7 @@ function calculate_spectrum_max_values(data, info; fat_range_ppm=[1.65, 0.35])
 end
 
 # Problem: requires brain mask
-function lipid_mask_from_mrsi_pipeline(data, brain_mask, info; fat_range_ppm=[1.65, 0.35], threshold=0.3, shrink_mm=3, grow_mm=21)
+function lipid_mask_from_mrsi_pipeline(data, brain_mask, info; fat_range_ppm=[1.65, 0.35], threshold=0.3, shrink_mm=5.8, grow_mm=19.693)
     dims = 4
     inplane_res = info[:fov_readout] / info[:n_frequency]
 
