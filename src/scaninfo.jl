@@ -20,7 +20,9 @@ function read_scan_info(filename, old_headers=false)
         end
 
         ## Info obtained after having seen all headers (not possible in ICE)
-        info[:radii] = read_radii(info)
+        if (type != :NOISADJSCAN)
+            info[:radii] = read_radii(info)
+        end
         info[:max_n_points_on_circle] = get_max_points_on_circle(info)
         info[:n_rep] = info[:headers][end][:REP]
         ##
