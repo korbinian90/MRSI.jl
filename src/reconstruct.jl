@@ -89,7 +89,7 @@ function reconstruct(info::Dict; datatype=ComplexF32, mmap=true, do_hamming_filt
 end
 
 # Returns [n_freq, n_phase, n_points, n_channels]
-function reconstruct(c::Circle; datatype=ComplexF32, channel_mixing_matrix=I(c[:n_channels]), ice=false, do_fov_shift=true, do_freq_cor=true, do_dens_comp=true, do_hamming_filter=true, conj_in_beginning=true, gradient_delay_us=[0, 0, 0], kw...)
+function reconstruct(c::Circle; datatype=ComplexF32, channel_mixing_matrix=I(c[:n_channels]), ice=false, do_fov_shift=true, do_freq_cor=true, do_dens_comp=true, do_hamming_filter=true, conj_in_beginning=true, gradient_delay_us=[0, 0, 0], frequency_offset_correction_fill_factor=2, kw...)
     kdata = read_data(c, datatype, channel_mixing_matrix)
 
     if do_fov_shift
@@ -99,7 +99,7 @@ function reconstruct(c::Circle; datatype=ComplexF32, channel_mixing_matrix=I(c[:
         kdata = conj.(kdata)
     end
     if do_freq_cor
-        frequency_offset_correction!(kdata, c)
+        frequency_offset_correction!(kdata, c; fill_factor=frequency_offset_correction_fill_factor)
     end
     if do_dens_comp
         density_compensation!(kdata, c; do_hamming_filter, ice)
