@@ -32,11 +32,11 @@ function store!(c::Circle, h::ScanHeaderVD)
     push!(c.headers[h[:TI]][h[:adc]], h)
 end
 
-function sort_into_circles(headers, info, i_rep=1)
-    headers_sorted_into_circles = initialize_header_storage(info)
-    for head in headers
+function sort_into_circles(dat_info, i_rep=1)
+    headers_sorted_into_circles = initialize_header_storage(dat_info)
+    for head in dat_info[:headers]
         if head[:REP] == i_rep
-            store!(headers_sorted_into_circles, head, info)
+            store!(headers_sorted_into_circles, head, dat_info)
         end
     end
     return headers_sorted_into_circles

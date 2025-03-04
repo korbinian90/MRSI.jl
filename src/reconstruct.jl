@@ -66,7 +66,7 @@ end
 
 function reconstruct(info::Dict; datatype=ComplexF32, mmap=true, do_hamming_filter_z=false, i_rep=1, kw...)
     csi = mmaped_image(info, datatype, mmap)
-    circle_array = sort_into_circles(info[:headers], info, i_rep)
+    circle_array = sort_into_circles(info, i_rep)
 
     p = Progress(sum(length.(circle_array))) # Progress bar
     for part in circle_array
