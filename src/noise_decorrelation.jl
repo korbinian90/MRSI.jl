@@ -1,3 +1,26 @@
+function coil_compression_and_noise_decorrelation(scan_info, n_compressed_coils=:from_dat, do_noise_decorrelation=true, old_headers=false)
+    if n_compressed_coils == :from_dat
+        n_compressed_coils = scan_info[:ONLINE][:n_compressed_coils]
+    end
+
+    channel_mixing_matrix = if 0 < n_compressed_coils < scan_info[:ONLINE][:n_channels]
+        calculate_coil_compression_matrix(scan_info[:PATREFANDIMASCAN])
+    else
+        I(scan_info[:ONLINE][:n_channels])
+    end
+
+    if do_noise_decorrelation
+        if old_headers
+            @warn "noise decorrelation currently not working with old headers"
+        else
+            noise_matrix_cholesky = noise_decorrelation(scan_info, channel_mixing_matrix)
+            channel_mixing_matrix /= noise_matrix_cholesky
+        end
+    end
+
+    return channel_mixing_matrix
+end
+
 function noise_decorrelation(scan_info, channel_mixing_matrix)
     noise = read_flat(scan_info[:NOISADJSCAN]) * channel_mixing_matrix
 
