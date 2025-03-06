@@ -15,7 +15,7 @@ function frequency_offset_correction!(data, info; dim=2, fill_factor=2)
 end
 
 function calculate_frequency(info, fill_factor=2)
-    vecsize = info[:n_fid] * fill_factor
+    vecsize = round(Int, info[:n_fid] * fill_factor)
     return ((0:vecsize-1) ./ vecsize .+ 0.5 * (1 / vecsize - 1)) ./ info[:n_points_on_circle] .* info[:n_TI]
 end
 

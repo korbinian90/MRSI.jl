@@ -1,10 +1,18 @@
+# Create a global lock for file I/O operations
+const io_lock = Base.ReentrantLock()
+
 function read_data(c::Circle, channel_mixing_matrix=I, datatype=ComplexF32)
     data = zeros(datatype, c[:n_points_on_circle], c[:n_fid], get_n_compressed_coils(c.info, channel_mixing_matrix))
-    open(c[:filename]) do io
-        for (TI, heads) in enumerate(c.headers) # c.headers [TI][adc][average]
-            data[:, TI:c[:n_TI]:end, :] .= read_reshape_one_TI(io, heads, c, channel_mixing_matrix)
+    
+    # Acquire the lock before file operations
+    Base.lock(io_lock) do
+        open(c[:filename]) do io
+            for (TI, heads) in enumerate(c.headers) # c.headers [TI][adc][average]
+                data[:, TI:c[:n_TI]:end, :] .= read_reshape_one_TI(io, heads, c, channel_mixing_matrix)
+            end
         end
     end
+    
     return data
 end
 

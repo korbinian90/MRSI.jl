@@ -53,6 +53,7 @@ function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=t
 
     if combine == true
         csi = coil_combine(csi, refscan; ref_point_for_combine)
+        GC.gc() # Might delete the temporary mmap file
     end
 
     if do_hamming_filter_z && size(csi, 3) > 1
@@ -70,12 +71,16 @@ function reconstruct(info::ScanInfo; datatype=ComplexF32, mmap=true, do_hamming_
     csi = mmaped_image(info, datatype, mmap)
     circle_array = sort_into_circles(info, i_rep)
 
+    slice_lock = ReentrantLock()
+
     p = Progress(sum(length.(circle_array))) # Progress bar
     for part in circle_array
         for circle in part
 
             rec = reconstruct(circle; datatype, kw...)
-            selectdim(csi, 3, circle[:part]) .+= rec
+            Base.lock(slice_lock) do
+                selectdim(csi, 3, circle[:part]) .+= rec
+            end
 
             next!(p) # Progress bar
         end
@@ -109,7 +114,7 @@ function reconstruct(c::Circle; datatype=ComplexF32, channel_mixing_matrix=I(c[:
 
     csi = fourier_transform(kdata, c, gradient_delay_us)
 
-    csi = reverse(csi; dims=1) # LR flip
+    reverse!(csi; dims=1) # LR flip
 
     return csi
 end
