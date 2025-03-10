@@ -16,8 +16,9 @@ function Base.getindex(info::MeasurementInfo, key::Symbol)
     end
 end
 function Base.haskey(info::MeasurementInfo, key::Symbol)
-    return haskey(info.scanInfos, key) || haskey(first(info.scanInfos).general, key)
+    return haskey(info.scanInfos, key) || haskey(first(info.scanInfos)[2].general, key)
 end
+Base.setindex!(info::MeasurementInfo, value, key::Symbol) = first(info.scanInfos)[2].general[key] = value
 
 struct ScanInfo
     general

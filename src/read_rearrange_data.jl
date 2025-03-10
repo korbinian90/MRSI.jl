@@ -29,7 +29,7 @@ function get_n_compressed_coils(info, channel_mixing_matrix)
     if channel_mixing_matrix == I
         return info[:n_channels]
     end
-    return size(channel_mixing_matrix, 2) # TODO test
+    return size(channel_mixing_matrix, 2)
 end
 
 # headers [adc][average]
