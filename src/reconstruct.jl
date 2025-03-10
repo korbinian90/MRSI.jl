@@ -68,7 +68,8 @@ function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=t
 end
 
 function reconstruct(info::ScanInfo; datatype=ComplexF32, mmap=true, do_hamming_filter_z=false, i_rep=1, kw...)
-    csi = mmaped_image(info, datatype, mmap)
+    sz = (info[:n_frequency], info[:n_frequency], info[:n_part], info[:n_fid], get_channel_size(info, kw))
+    csi = mmaped_image(sz, datatype, mmap)
     circle_array = sort_into_circles(info, i_rep)
 
     slice_lock = ReentrantLock()
@@ -117,4 +118,11 @@ function reconstruct(c::Circle; datatype=ComplexF32, channel_mixing_matrix=I(c[:
     reverse!(csi; dims=1) # LR flip
 
     return csi
+end
+
+function get_channel_size(info::ScanInfo, kw)
+    if haskey(kw, :channel_mixing_matrix) && kw[:channel_mixing_matrix] != I
+        return size(kw[:channel_mixing_matrix], 2)
+    end
+    return info[:n_channels]
 end

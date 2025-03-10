@@ -1,9 +1,9 @@
 function coil_compression_and_noise_decorrelation(scan_info, n_compressed_coils=:from_dat, do_noise_decorrelation=true, old_headers=false)
-    if n_compressed_coils == :from_dat
-        n_compressed_coils = scan_info[:ONLINE][:n_compressed_coils]
+    if n_compressed_coils isa Number
+        scan_info[:n_compressed_coils] = n_compressed_coils
     end
 
-    channel_mixing_matrix = if 0 < n_compressed_coils < scan_info[:ONLINE][:n_channels]
+    channel_mixing_matrix = if 0 < scan_info[:n_compressed_coils] < scan_info[:ONLINE][:n_channels]
         calculate_coil_compression_matrix(scan_info[:PATREFANDIMASCAN])
     else
         I(scan_info[:ONLINE][:n_channels])

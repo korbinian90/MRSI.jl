@@ -1,9 +1,7 @@
 # A memory mapped object behaves as normal objects stored in RAM, however, 
 # it is dynamically stored to disk when the RAM limit is reached.
 # This allows working with extremely large objects as if they would fit in memory
-function mmaped_image(info, datatype, arg)
-    sz = (info[:n_frequency], info[:n_frequency], info[:n_part], info[:n_fid], info[:n_compressed_coils])
-
+function mmaped_image(sz, datatype, arg)
     if arg == false # no mmap
         return zeros(datatype, sz)
     end
