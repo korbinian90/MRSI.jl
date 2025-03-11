@@ -1,10 +1,14 @@
-function density_compensation!(data, info; do_hamming_filter=true, ice=false)
+function density_compensation!(data, info; do_hamming_filter=true, do_hamming_filter_z=true, ice=false)
     areas = calculate_effective_area_per_circle(get_radii(info; ice))
 
     dcf = areas[info[:circle]] * number_of_points_correction(info; ice)
 
     if do_hamming_filter
         dcf *= hamming_filter(radius_normalized(info))
+    end
+
+    if do_hamming_filter_z && info[:n_part] > 1
+        dcf *= hamming_filter_kernel_z(info[:n_part])[info[:part]]
     end
 
     data .*= dcf
