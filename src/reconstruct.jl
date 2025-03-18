@@ -118,3 +118,21 @@ function get_channel_size(info::ScanInfo, kw)
     end
     return info[:n_channels]
 end
+
+function reconstruct_all(file::AbstractString; options...)
+    scan_info = read_scan_info(file)
+    options = Dict{Symbol, Any}(options...)
+    do_noise_decorrelation = !haskey(options, :do_noise_decorrelation) || options[:do_noise_decorrelation]
+    n_compressed_coils = if haskey(options, :n_compressed_coils)
+        options[:n_compressed_coils]
+    else
+        scan_info[:n_compressed_coils]
+    end
+    options[:channel_mixing_matrix] = MRSI.coil_compression_and_noise_decorrelation(scan_info, n_compressed_coils, do_noise_decorrelation)
+
+    csi = reconstruct(scan_info[:ONLINE]; options...)
+    refscan = reconstruct(scan_info[:PATREFSCAN]; options...)
+    combined = reconstruct(file; options...) * 1e5
+
+    return csi, refscan, combined
+end
