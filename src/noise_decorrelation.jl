@@ -35,7 +35,7 @@ function calculate_noise_correlation(data, start_at_point=19)
     start_at_point = min(max(start_at_point, 1), size(data, 1)) # between 1 and size(data, 1)
     data = @view data[start_at_point:end, :]
 
-    correlation = 1 / size(data, 1) * (data' * data)
+    correlation = (1 / size(data, 1)) * (data' * data)
 
     return correlation
 end
