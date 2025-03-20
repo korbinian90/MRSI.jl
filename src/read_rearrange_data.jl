@@ -46,15 +46,21 @@ function read_adc(io::IO, (start, adc_length), channels)
 end
 
 # flat headers, output: [kxt,cha]
-function read_flat(info)
+function read_flat(info::ScanInfo)
     open(info[:filename], "r") do io
-        vcat((MRSI.read_adc(io, head.data_position, info[:n_channels]) for head in info[:headers])...)
+        vcat((read_adc(io, head.data_position, info[:n_channels]) for head in info[:headers])...)
     end
 end
 
 # flat headers, output: array of [kxt,cha]
-function read_direct(info)
+function read_direct(info::ScanInfo)
     open(info[:filename], "r") do io
-        return [MRSI.read_adc(io, head.data_position, info[:n_channels]) for head in info[:headers]]
+        return [read_adc(io, head.data_position, info[:n_channels]) for head in info[:headers]]
     end
+end
+
+function read_circles_flat(info::ScanInfo)
+    circles = sort_into_circles(info);
+    reshape2D(d) = reshape(d, (size(d,1) * size(d,2), size(d,3)))
+    return vcat((reshape2D(read_data(c)) for cs in circles for c in cs)...)
 end

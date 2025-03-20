@@ -103,6 +103,8 @@ end
 function get_n_fid(twix, type)
     n_fid = if type == :PATREFSCAN
         twix["Meas"]["alICEProgramPara"][8]
+    elseif type == :PATREFANDIMASCAN
+        5
     else
         twix["Meas"]["alICEProgramPara"][7]
     end
