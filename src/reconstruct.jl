@@ -42,12 +42,14 @@ function reconstruct(file::AbstractString; combine=true, ref_point_for_combine=5
     end
 end
 
-function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=true, ref_point_for_combine=5, zero_fill=false, kw...)
+function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=true, ref_point_for_combine=5, zero_fill=false, brain_mask=nothing, kw...)
     csi = reconstruct(scan_info[:ONLINE]; i_rep, kw...)
     refscan = reconstruct(scan_info[:PATREFSCAN]; i_rep, kw...)
 
     if !isnothing(lipid_decon) # TODO perform inside coil_combine for improved performance with low RAM?
-        brain_mask = brain_mask_from_csi(csi, refscan, scan_info[:ONLINE])
+        if isnothing(brain_mask)
+            brain_mask = brain_mask_from_csi(csi, refscan, scan_info[:ONLINE])
+        end
         lipid_suppression!(csi, brain_mask, scan_info[:ONLINE]; type=lipid_decon, kw...)
     end
 
