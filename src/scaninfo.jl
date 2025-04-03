@@ -78,6 +78,7 @@ function create_general_dict_from_twix(twix)
         :oversampling_factor => twix["Dicom"]["flReadoutOSFactor"],
         :fov_readout => twix["MeasYaps"]["sSpecPara"]["sVoI"]["dReadoutFOV"],
         :fov_phase => twix["MeasYaps"]["sSpecPara"]["sVoI"]["dPhaseFOV"],
+        :fov_slice => twix["MeasYaps"]["sSliceArray"]["asSlice"][1]["dThickness"],
         :n_channels => length(twix["MeasYaps"]["sCoilSelectMeas"]["aRxCoilSelectData"][1]["asList"]),
         :n_part => twix["MeasYaps"]["sKSpace"]["lPartitions"],
         :n_frequency => twix["MeasYaps"]["sKSpace"]["lBaseResolution"],
