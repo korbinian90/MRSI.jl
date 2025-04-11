@@ -109,8 +109,6 @@ function reconstruct(c::Circle; datatype=ComplexF32, channel_mixing_matrix=I(c[:
 
     csi = fourier_transform(kdata, c, gradient_delay_us)
 
-    reverse!(csi; dims=1) # LR flip
-
     return csi
 end
 
