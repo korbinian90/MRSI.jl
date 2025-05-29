@@ -8,7 +8,7 @@ end
 function scaling(coil_weight)
     scale = 1 ./ sum(abs.(coil_weight) .^ 2; dims=5)
     scale[.!isfinite.(scale)] .= 0
-    return scale
+    return dropdims(scale; dims=5)
 end
 
 function combine(data, weight)

@@ -91,7 +91,7 @@ function reconstruct(info::ScanInfo; datatype=ComplexF32, mmap=true, i_rep=1, kw
 end
 
 # Returns [n_freq, n_phase, n_points, n_channels]
-function reconstruct(c::Circle; datatype=ComplexF32, channel_mixing_matrix=I(c[:n_channels]), ice=false, do_fov_shift=true, do_freq_cor=true, do_dens_comp=true, do_hamming_filter=true, do_hamming_filter_z=true, conj_in_beginning=true, gradient_delay_us=[0, 0, 0], frequency_offset_correction_fill_factor=2, kw...)
+function reconstruct(c::Circle; datatype=ComplexF32, channel_mixing_matrix=I(c[:n_channels]), ice=false, do_fov_shift=true, do_freq_cor=true, do_dens_comp=true, do_hamming_filter=true, do_hamming_filter_z=true, conj_in_beginning=true, gradient_delay_us=[12.42+10.27im, 12.38+10.75im, 10.14+8.99im], frequency_offset_correction_fill_factor=2, kw...)
     kdata = read_data(c, channel_mixing_matrix, datatype)
 
     if do_fov_shift
@@ -130,8 +130,22 @@ function reconstruct_all(file::AbstractString; options...)
     end
     options[:channel_mixing_matrix] = MRSI.coil_compression_and_noise_decorrelation(scan_info, n_compressed_coils, do_noise_decorrelation)
 
-    csi = reconstruct(scan_info[:ONLINE]; options...)
-    refscan = reconstruct(scan_info[:PATREFSCAN]; options...)
+    csi_list = []
+    refscan_list = []
+    for i_rep in 1:scan_info[:ONLINE][:n_rep]
+        csi = reconstruct(scan_info[:ONLINE]; i_rep, options...)
+        refscan = reconstruct(scan_info[:PATREFSCAN]; i_rep, options...)
+        push!(csi_list, csi)
+        push!(refscan_list, refscan)
+    end
+    if length(csi_list) == 1
+        csi = csi_list[1]
+        refscan = refscan_list[1]
+    else
+        csi = csi_list
+        refscan = refscan_list
+    end
+
     combined = reconstruct(file; options...) * 1e5
 
     return csi, refscan, combined
