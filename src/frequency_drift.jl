@@ -1,3 +1,14 @@
+struct FrequencyDrift
+    positions::Vector{Int}
+    drift::Vector{Float64}
+end
+
+function get_frequency_drift_with_positions(scan_info::MeasurementInfo)
+    drift = freq_fit_Hz(scan_info)
+    positions = [first(h.data_position) for h in scan_info[:PHASCOR][:headers]]
+    return FrequencyDrift(positions, drift)
+end
+
 function freq_fit_Hz(scan_info::MeasurementInfo)
     data = MRSI.read_direct(scan_info[:PHASCOR])
     return spec_max_freq.(data)
@@ -55,4 +66,30 @@ function unwrap_1D(x)
         y[i] = y[i - 1] + rem2pi(y[i] - y[i - 1], RoundNearest)
     end
     return y
+end
+
+function frequency_drift_correction!(adc, frequency_drift, head, info)
+    n_TI = head[:n_TI]
+    n_points_on_circle = get_n_points_on_circle(head, info[:oversampling_factor])
+    dwelltime = info[:dwelltime]
+    adc_dwelltime = dwelltime * n_TI / n_points_on_circle
+    time = (0:(size(adc,1) - 1)) .* adc_dwelltime
+
+    freq_drift = get_frequency_drift_for_adc(frequency_drift, head)
+
+    correction = exp.((-im * 2pi * freq_drift) .* time)
+
+    adc .*= correction
+end
+
+function get_frequency_drift_for_adc(frequency_drift, head)
+    positions = frequency_drift.positions
+    adc_pos = first(head.data_position)
+    
+    idx = findlast(p -> p <= adc_pos, positions) # TODO time and maybe replace with binary search
+    if isnothing(idx)
+        error("No frequency drift data available for this ADC position: $adc_pos")
+    end
+    
+    return frequency_drift.drift[idx]
 end

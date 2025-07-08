@@ -21,9 +21,14 @@ Reconstruction without coil combination.
 `type` can be `:ONLINE` or `:PATREFSCAN`
 `info` is a `Dict` containing scan information.
 """
-function reconstruct(file::AbstractString; combine=true, ref_point_for_combine=5, do_noise_decorrelation=true, zero_fill=false, lipid_decon=nothing, old_headers=false, do_hamming_filter_z=true, n_compressed_coils=:from_dat, kw...)
+function reconstruct(file::AbstractString; combine=true, ref_point_for_combine=5, do_noise_decorrelation=true, zero_fill=false, lipid_decon=nothing, old_headers=false, do_hamming_filter_z=true, n_compressed_coils=:from_dat, do_frequency_drift_correction=true, kw...)
     kw = Dict{Symbol,Any}(kw...) # required to modify kw
     scan_info = read_scan_info(file, old_headers)
+
+    if do_frequency_drift_correction && haskey(scan_info, :PHASCOR)
+        kw[:frequency_drift] = get_frequency_drift_with_positions(scan_info)
+
+    end
 
     if !haskey(kw, :channel_mixing_matrix)
         kw[:channel_mixing_matrix] = coil_compression_and_noise_decorrelation(scan_info, n_compressed_coils, do_noise_decorrelation, old_headers)
@@ -91,8 +96,8 @@ function reconstruct(info::ScanInfo; datatype=ComplexF32, mmap=true, i_rep=1, kw
 end
 
 # Returns [n_freq, n_phase, n_points, n_channels]
-function reconstruct(c::Circle; datatype=ComplexF32, channel_mixing_matrix=I(c[:n_channels]), ice=false, do_fov_shift=true, do_freq_cor=true, do_dens_comp=true, do_hamming_filter=true, do_hamming_filter_z=true, conj_in_beginning=true, gradient_delay_us=[12.42+10.27im, 12.38+10.75im, 10.14+8.99im], frequency_offset_correction_fill_factor=2, kw...)
-    kdata = read_data(c, channel_mixing_matrix, datatype)
+function reconstruct(c::Circle; datatype=ComplexF32, channel_mixing_matrix=I(c[:n_channels]), ice=false, do_fov_shift=true, do_freq_cor=true, do_dens_comp=true, do_hamming_filter=true, do_hamming_filter_z=true, conj_in_beginning=true, gradient_delay_us=[12.42+10.27im, 12.38+10.75im, 10.14+8.99im], frequency_offset_correction_fill_factor=2, frequency_drift=nothing, kw...)
+    kdata = read_data(c, channel_mixing_matrix, frequency_drift, datatype)
 
     if do_fov_shift
         fov_shift!(kdata, c, gradient_delay_us)

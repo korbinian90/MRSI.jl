@@ -2,14 +2,14 @@
 const io_lock = Base.ReentrantLock()
 
 # output: [n_points_on_circle, n_fid, n_channels]
-function read_data(c::Circle, channel_mixing_matrix=I, datatype=ComplexF32)
+function read_data(c::Circle, channel_mixing_matrix=I, frequency_drift=nothing, datatype=ComplexF32)
     data = zeros(datatype, c[:n_points_on_circle], c[:n_fid], get_n_compressed_coils(c.info, channel_mixing_matrix))
     
     # Acquire the lock before file operations (faster to allow only one thread to access the file at a time)
     Base.lock(io_lock) do
         open(c[:filename]) do io
             for (TI, heads) in enumerate(c.headers) # c.headers [TI][adc][average]
-                data[:, TI:c[:n_TI]:end, :] .= read_reshape_one_TI(io, heads, c, channel_mixing_matrix)
+                data[:, TI:c[:n_TI]:end, :] .= read_reshape_one_TI(io, heads, c, channel_mixing_matrix, frequency_drift)
             end
         end
     end
@@ -17,8 +17,8 @@ function read_data(c::Circle, channel_mixing_matrix=I, datatype=ComplexF32)
     return data
 end
 
-function read_reshape_one_TI(io, heads, info, channel_mixing_matrix)    
-    data = read_one_TI(io, heads, info[:n_channels])
+function read_reshape_one_TI(io, heads, info, channel_mixing_matrix, frequency_drift)    
+    data = read_one_TI(io, heads, info, frequency_drift)
     data = @view data[1:info[:n_useful_adc_points], :]
     data *= channel_mixing_matrix
 
@@ -34,10 +34,18 @@ function get_n_compressed_coils(info, channel_mixing_matrix)
 end
 
 # headers [adc][average]
-read_one_TI(io, headers, n_channels) = vcat(read_adc_average.(io, headers, n_channels)...)
+read_one_TI(io, headers, info, frequency_drift) = vcat(read_adc_average.(io, headers, Ref(info), Ref(frequency_drift))...)
 
 # headers [average]
-read_adc_average(io, headers, n_channels) = sum(read_adc(io, head.data_position, n_channels) for head in headers) ./ length(headers)
+read_adc_average(io, headers, info, frequency_drift) = sum(read_adc_with_frequency_drift_correction(io, head, info, frequency_drift) for head in headers) ./ length(headers)
+
+function read_adc_with_frequency_drift_correction(io, head, info, frequency_drift)
+    adc = read_adc(io, head.data_position, info[:n_channels])
+    if !isnothing(frequency_drift)
+        frequency_drift_correction!(adc, frequency_drift, head, info)
+    end
+    return adc
+end
 
 function read_adc(io::IO, (start, adc_length), channels)
     adc = zeros(ComplexF32, adc_length, channels)
