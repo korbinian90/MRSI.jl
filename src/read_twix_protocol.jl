@@ -8,12 +8,12 @@ function read_twix_protocol(filename; scan=1)
 
         n_entries = 1 * read(io, UInt32)
         for _ in 1:n_entries
-            name = join([read(io, Char) for _ in 1:10])
+            name = String(read(io, 10))
             name = parse_entry_name(name)
             seek(io, position(io) + length(name) - 9)
             len = read(io, UInt32)
 
-            buffer = join([read(io, Char) for _ in 1:len])
+            buffer = String(read(io, len))
             buffer = delete_empty_lines(buffer)
 
             protocol[name] = parse_buffer(buffer)
@@ -31,14 +31,14 @@ function delete_empty_lines(buffer)
 end
 
 function parse_buffer(buffer)
-    regex = r"### ASCCONV BEGIN[^\n]*\n(.*)\s### ASCCONV END ###"s # s required to match newlines for capture group
+    regex = r"### ASCCONV BEGIN[^\n]*\n(.*?)\s### ASCCONV END ###"sm # s for newlines, m for multiline, ? for non-greedy
     ascconv = eachmatch(regex, buffer) # extract ascconv parts
     xprot = replace(buffer, regex => "") # remove ascconv parts
 
     prot = parse_xprot(xprot)
 
     for asc in ascconv
-        parse_ascconv!(prot, asc.match)
+        parse_ascconv!(prot, asc.captures[1]) # use the captured group, not the full match
     end
 
     return prot
