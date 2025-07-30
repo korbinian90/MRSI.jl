@@ -8,7 +8,7 @@ function read_data(c::Circle, channel_mixing_matrix=I, frequency_drift=nothing, 
     # Acquire the lock before file operations (faster to allow only one thread to access the file at a time)
     Base.lock(io_lock) do
         open(c[:filename]) do io
-            for (TI, heads) in enumerate(c.headers) # c.headers [TI][adc][average]
+            for (TI, heads) in enumerate(c.headers) # c.headers [TI][average][adc]
                 data[:, TI:c[:n_TI]:end, :] .= read_reshape_one_TI(io, heads, c, channel_mixing_matrix, frequency_drift)
             end
         end
@@ -33,19 +33,22 @@ function get_n_compressed_coils(info, channel_mixing_matrix)
     return size(channel_mixing_matrix, 2)
 end
 
-# headers [adc][average]
-read_one_TI(io, headers, info, frequency_drift) = vcat(read_adc_average.(io, headers, Ref(info), Ref(frequency_drift))...)
+# headers [average][adc]
+read_one_TI(io, headers, info, frequency_drift) = sum(read_all_adcs_with_frequency_drift_correction.(io, headers, Ref(info), Ref(frequency_drift))) ./ length(headers)
 
-# headers [average]
-read_adc_average(io, headers, info, frequency_drift) = sum(read_adc_with_frequency_drift_correction(io, head, info, frequency_drift) for head in headers) ./ length(headers)
+# headers [adc]
+function read_all_adcs_with_frequency_drift_correction(io, headers, info, frequency_drift)
+    data = read_all_adcs(io, headers, info)
 
-function read_adc_with_frequency_drift_correction(io, head, info, frequency_drift)
-    adc = read_adc(io, head.data_position, info[:n_channels])
     if !isnothing(frequency_drift)
-        frequency_drift_correction!(adc, frequency_drift, head, info)
+        frequency_drift_correction!(data, frequency_drift, first(headers), info)
     end
-    return adc
+
+    return data
 end
+
+# headers [adc]
+read_all_adcs(io, headers, info) = vcat((read_adc(io, head.data_position, info[:n_channels]) for head in headers)...)
 
 function read_adc(io::IO, (start, adc_length), channels)
     adc = zeros(ComplexF32, adc_length, channels)

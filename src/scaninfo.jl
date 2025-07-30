@@ -153,7 +153,7 @@ end
 
 # Headers for one circle (adcs accumulated)
 mutable struct Circle
-    headers # [TI][adc]
+    headers # [TI][average][adc]
     info
 end
 Circle(info) = Circle(nothing, info)
@@ -195,6 +195,8 @@ function Base.getindex(h::ScanHeaderVD, s::Symbol)
         h.dims[SEG] - 1 # -n/2 : n/2
     elseif s == :REP
         h.dims[REP]
+    elseif s == :ave
+        h.dims[SET]
     end
 end
 

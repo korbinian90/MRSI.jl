@@ -18,7 +18,7 @@ function get_circle(header_array, header, info)
     header_array[part_from_one(header, info)][header[:circle]]
 end
 
-# store headers as [TI][adc][average]
+# store headers as [TI][average][adc]
 function store!(c::Circle, h::ScanHeaderVD)
     if isnothing(c.headers)
         c.headers = [[ScanHeaderVD[]]]
@@ -26,10 +26,10 @@ function store!(c::Circle, h::ScanHeaderVD)
     while length(c.headers) < h[:TI]
         push!(c.headers, [ScanHeaderVD[]])
     end
-    while length(c.headers[h[:TI]]) < h[:adc]
+    while length(c.headers[h[:TI]]) < h[:ave]
         push!(c.headers[h[:TI]], ScanHeaderVD[])
     end
-    push!(c.headers[h[:TI]][h[:adc]], h)
+    push!(c.headers[h[:TI]][h[:ave]], h)
 end
 
 function sort_into_circles(dat_info, i_rep=1)
