@@ -9,7 +9,7 @@ function read_data(c::Circle, channel_mixing_matrix=I, frequency_drift=nothing, 
     Base.lock(io_lock) do
         open(c[:filename]) do io
             for (TI, heads) in enumerate(c.headers) # c.headers [TI][average][adc]
-                data[:, TI:c[:n_TI]:end, :] .= read_reshape_one_TI(io, heads, c, channel_mixing_matrix, frequency_drift)
+                data[:, TI:c[:n_TI]:end, :] .= read_reshape_one_TI(io, heads, c, channel_mixing_matrix, frequency_drift, c.headers)
             end
         end
     end
@@ -17,8 +17,13 @@ function read_data(c::Circle, channel_mixing_matrix=I, frequency_drift=nothing, 
     return data
 end
 
-function read_reshape_one_TI(io, heads, info, channel_mixing_matrix, frequency_drift)    
-    data = read_one_TI(io, heads, info, frequency_drift)
+function read_reshape_one_TI(io, heads, info, channel_mixing_matrix, frequency_drift, allHeads)
+    if isnothing(frequency_drift)
+        data = read_one_TI(io, heads, info)
+    else
+        data = read_one_TI_with_frequency_drift_correction(io, heads, info, frequency_drift, allHeads)
+    end
+
     data = @view data[1:info[:n_useful_adc_points], :]
     data *= channel_mixing_matrix
 
@@ -34,15 +39,35 @@ function get_n_compressed_coils(info, channel_mixing_matrix)
 end
 
 # headers [average][adc]
-read_one_TI(io, headers, info, frequency_drift) = sum(read_all_adcs_with_frequency_drift_correction.(io, headers, Ref(info), Ref(frequency_drift))) ./ length(headers)
+read_one_TI(io, headers, info) = sum(read_all_adcs.(io, headers, Ref(info))) ./ length(headers)
 
-# headers [adc]
-function read_all_adcs_with_frequency_drift_correction(io, headers, info, frequency_drift)
-    data = read_all_adcs(io, headers, info)
+# headers [average][adc]
+function read_one_TI_with_frequency_drift_correction(io, headers, info, frequency_drift, allHeads)
+    (mode, drifts) = frequency_drift
 
-    if !isnothing(frequency_drift)
-        frequency_drift_correction!(data, frequency_drift, first(headers), info)
+    get_frequency_drift(head) = 
+    if mode == :per_TI
+        get_frequency_drift_for_adc(drifts, head)
+    elseif mode == :per_TI_mean
+        sum([get_frequency_drift_for_adc(drifts, allHeads[ti][1][1]) for ti in eachindex(allHeads)]) / length(allHeads)
+    elseif mode == :per_circle
+        get_frequency_drift_for_adc(drifts, allHeads[1][1][1])
+    else
+        error("Unknown frequency drift mode: $mode")
     end
+
+    # heads [adc]
+    function read_adcs_for_one_average(io, heads)
+        data = read_all_adcs(io, heads, info)
+
+        head = first(heads)
+        freq_drift = -get_frequency_drift(head) # zb 300Hz
+        frequency_drift_correction!(data, freq_drift, head, info)
+
+        return data
+    end
+
+    data = sum(read_adcs_for_one_average.(io, headers)) ./ length(headers) # average over all averages
 
     return data
 end

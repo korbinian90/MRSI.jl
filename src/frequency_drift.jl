@@ -68,15 +68,13 @@ function unwrap_1D(x)
     return y
 end
 
-function frequency_drift_correction!(adc, frequency_drift, head, info)
+function frequency_drift_correction!(adc, freq_drift, head, info)
     n_TI = head[:n_TI]
     n_points_on_circle = get_n_points_on_circle(head, info[:oversampling_factor])
     dwelltime = info[:dwelltime]
    
     adc_dwelltime = dwelltime * n_TI / n_points_on_circle
     time = (0:(size(adc,1) - 1)) .* adc_dwelltime ./ 1e9 # in seconds
-
-    freq_drift = -get_frequency_drift_for_adc(frequency_drift, head) # zb 300Hz
     
     correction = exp.((-im * 2pi * freq_drift) .* time)
     

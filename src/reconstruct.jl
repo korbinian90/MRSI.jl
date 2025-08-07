@@ -21,13 +21,12 @@ Reconstruction without coil combination.
 `type` can be `:ONLINE` or `:PATREFSCAN`
 `info` is a `Dict` containing scan information.
 """
-function reconstruct(file::AbstractString; combine=true, ref_point_for_combine=5, do_noise_decorrelation=true, zero_fill=false, lipid_decon=nothing, old_headers=false, do_hamming_filter_z=true, n_compressed_coils=:from_dat, do_frequency_drift_correction=true, kw...)
+function reconstruct(file::AbstractString; combine=true, ref_point_for_combine=5, do_noise_decorrelation=true, zero_fill=false, lipid_decon=nothing, old_headers=false, do_hamming_filter_z=true, n_compressed_coils=:from_dat, frequency_drift_correction=:per_TI, kw...)
     kw = Dict{Symbol,Any}(kw...) # required to modify kw
     scan_info = read_scan_info(file, old_headers)
 
-    if do_frequency_drift_correction && haskey(scan_info, :PHASCOR)
-        kw[:frequency_drift] = get_frequency_drift_with_positions(scan_info)
-
+    if !isnothing(frequency_drift_correction) && haskey(scan_info, :PHASCOR)
+        kw[:frequency_drift] = (frequency_drift_correction, get_frequency_drift_with_positions(scan_info))
     end
 
     if !haskey(kw, :channel_mixing_matrix)
