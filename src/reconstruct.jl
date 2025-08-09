@@ -69,7 +69,7 @@ function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=t
     return csi
 end
 
-function reconstruct(info::ScanInfo; datatype=ComplexF32, mmap=true, i_rep=1, kw...)
+function reconstruct(info::ScanInfo; datatype=ComplexF32, mmap=:auto, i_rep=1, kw...)
     sz = (info[:n_frequency], info[:n_frequency], info[:n_part], info[:n_fid], get_channel_size(info, kw))
     csi = mmaped_image(sz, datatype, mmap)
     circle_array = sort_into_circles(info, i_rep)
