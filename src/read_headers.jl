@@ -1,7 +1,7 @@
-function read_scan_headers(filename, n_channels)
+function read_scan_headers(filename, n_channels; scan=nothing)
     scan_headers = Dict()
     open(filename) do io
-        seek_to_first_scan_header!(io)
+        seek_to_first_scan_header!(io; scan)
         while true
             scan = read(io, ScanHeaderVD)
             if scan.mask[1] # signals ACQEND
@@ -14,9 +14,14 @@ function read_scan_headers(filename, n_channels)
     return scan_headers
 end
 
-function seek_to_first_scan_header!(io; scan=1)
+function seek_to_first_scan_header!(io; scan=nothing)
     file_header = read(io, HeaderInfo)
-    offset = file_header.meas_offset[scan]
+    # default to last scan if not specified
+    if isnothing(scan)
+        offset = file_header.meas_offset[end]
+    else
+        offset = file_header.meas_offset[scan]
+    end
     seek(io, offset)
     # skip twix header
     header_length = read(io, UInt32)
@@ -56,12 +61,14 @@ function scan_info(mask)
         return :PATREFSCAN
     elseif mask[22]
         return :PHASCOR
+    elseif mask[6]
+        return :SYNCDATA
+    elseif mask[2]
+        return :RTFEEDBACK
     elseif mask[4]
         return :ONLINE
     elseif mask[1]
         return :ACQEND
-    elseif mask[2]
-        return :RTFEEDBACK
     end
     return :OTHER
 end

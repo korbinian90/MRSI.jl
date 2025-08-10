@@ -1,9 +1,11 @@
 ## Adapted from Philipp Ehses read_twix_hdr.m
-function read_twix_protocol(filename; scan=1)
+function read_twix_protocol(filename; scan=nothing)
     protocol = Dict()
     open(filename) do io
         file_header = read(io, HeaderInfo)
-        offset = file_header.meas_offset[scan]
+        # Default to last scan if not specified
+        scan_index = isnothing(scan) ? lastindex(file_header.meas_offset) : scan
+        offset = file_header.meas_offset[scan_index]
         seek(io, offset + 4)
 
         n_entries = 1 * read(io, UInt32)
