@@ -2,12 +2,12 @@ module MRSI
 
 using FFTW, Mmap, Rotations, LinearAlgebra, PaddedViews, ProgressMeter, Memoization, ImageFiltering
 
-include("headers.jl")
+include("twix/headers.jl")
 include("scaninfo.jl")
 include("header_storage.jl")
-include("read_headers.jl")
+include("twix/read_headers.jl")
 include("read_rearrange_data.jl")
-include("read_twix_protocol.jl")
+include("twix/read_twix_protocol.jl")
 include("read_calc_kspace_trajectory.jl")
 include("fov_shift.jl")
 include("density_compensation.jl")
