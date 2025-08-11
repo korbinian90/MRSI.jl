@@ -46,7 +46,7 @@ function read_scan_info(filename, old_headers=false)
     general_scan_info = create_general_dict_from_twix(twix)
     general_scan_info[:filename] = filename
 
-    headers = read_scan_headers(filename, general_scan_info[:n_channels])
+    headers = read_scan_headers(filename)
     scan_types = keys(headers)
     calculate_and_fix_scan_info!(general_scan_info, scan_types)
 
@@ -61,7 +61,7 @@ function read_scan_info(filename, old_headers=false)
         end
 
         ## Info obtained after having seen all headers (not possible in ICE)
-        if (type != :NOISADJSCAN)
+        if (type in [:ONLINE, :PATREFSCAN, :PATREFANDIMASCAN])
             individual_scan_info[:radii] = read_radii(scanInfo)
         end
         individual_scan_info[:n_rep] = headers[type][end][:REP]

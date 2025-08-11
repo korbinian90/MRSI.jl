@@ -1,31 +1,39 @@
-function read_scan_headers(filename, n_channels; scan=nothing)
+function read_scan_headers(filename; scan=nothing)
     scan_headers = Dict()
     open(filename) do io
-        seek_to_first_scan_header!(io; scan)
-        while true
-            scan = read(io, ScanHeaderVD)
-            if scan.mask[1] # signals ACQEND
+        next_header_position, scan_end = read_scan_positions!(io; scan)
+
+        while next_header_position + 128 < scan_end # stop reading without ACQEND
+            seek(io, next_header_position)
+            head, next_header_position = read(io, ScanHeaderVD)            
+            if head.mask[1] # signals ACQEND
                 break
             end
-            store_header!(scan_headers, scan)
-            seek_to_next_header!(io, scan.data_position, n_channels)
+            store_header!(scan_headers, head)
         end
+
     end
     return scan_headers
 end
 
-function seek_to_first_scan_header!(io; scan=nothing)
+function read_scan_positions!(io; scan=nothing)
     file_header = read(io, HeaderInfo)
+    
     # default to last scan if not specified
     if isnothing(scan)
         offset = file_header.meas_offset[end]
+        scan_end = offset + file_header.meas_length[end]
     else
         offset = file_header.meas_offset[scan]
+        scan_end = offset + file_header.meas_length[scan]
     end
+    
     seek(io, offset)
     # skip twix header
-    header_length = read(io, UInt32)
-    seek(io, offset + header_length)
+    twix_length = read(io, UInt32)
+    first_header = offset + twix_length
+
+    return first_header, scan_end
 end
 
 function store_header!(headers, head)
@@ -34,11 +42,6 @@ function store_header!(headers, head)
     else
         headers[head.type] = [head]
     end
-end
-
-function seek_to_next_header!(io, (start, n_adc), n_channels)
-    n_bytes = n_adc * n_channels * 8
-    seek(io, start + n_bytes)
 end
 
 function checkVD(filename)
