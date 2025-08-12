@@ -159,3 +159,28 @@ function reconstruct_all(file::AbstractString; options...)
 
     return csi, refscan, combined
 end
+
+function reconstruct_uncombined(scan_info::MeasurementInfo; scans=[:ONLINE, :PATREFSCAN], options...)
+    options = Dict{Symbol, Any}(options...)
+    do_noise_decorrelation = !haskey(options, :do_noise_decorrelation) || options[:do_noise_decorrelation]
+    n_compressed_coils = if haskey(options, :n_compressed_coils)
+        options[:n_compressed_coils]
+    else
+        scan_info[:n_compressed_coils]
+    end
+    options[:channel_mixing_matrix] = MRSI.coil_compression_and_noise_decorrelation(scan_info, n_compressed_coils, do_noise_decorrelation)
+
+    reco_scans = Dict{Symbol, Any}()
+    for scan in scans
+        reco_scans[scan] = []
+        for i_rep in 1:scan_info[:ONLINE][:n_rep]
+            csi = reconstruct(scan_info[scan]; i_rep, options...)
+            push!(reco_scans[scan], csi)
+        end
+        if length(reco_scans[scan]) == 1
+            reco_scans[scan] = reco_scans[scan][1]
+        end
+    end
+
+    return reco_scans
+end
