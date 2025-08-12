@@ -25,6 +25,7 @@ include("lipid_decon/lipid_suppression_L2.jl")
 include("lipid_decon/lipid_suppression_L1.jl")
 include("lipid_decon/lipid_mask.jl")
 include("frequency_drift.jl")
+include("B0_estimation.jl")
 
 export reconstruct, reconstruct_all,
     read_scan_info,

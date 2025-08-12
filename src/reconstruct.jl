@@ -46,11 +46,11 @@ function reconstruct(file::AbstractString; combine=true, ref_point_for_combine=5
     end
 end
 
-function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=true, ref_point_for_combine=5, zero_fill=false, brain_mask=nothing, kw...)
+function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=true, ref_point_for_combine=5, zero_fill=false, brain_mask=nothing, do_B0_correction=false, kw...)
     csi = reconstruct(scan_info[:ONLINE]; i_rep, kw...)
     refscan = reconstruct(scan_info[:PATREFSCAN]; i_rep, kw...)
 
-    if !isnothing(lipid_decon) # TODO perform inside coil_combine for improved performance with low RAM?
+    if !isnothing(lipid_decon)
         if isnothing(brain_mask)
             brain_mask = brain_mask_from_csi(csi, refscan, scan_info[:ONLINE])
         end
@@ -59,7 +59,12 @@ function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=t
 
     if combine == true
         csi = coil_combine(csi, refscan; ref_point_for_combine)
-        GC.gc() # Might delete the temporary mmap file
+        GC.gc() # Garbage collection should delete the temporary mmap file
+    end
+
+    if do_B0_correction
+        B0 = calculate_B0(refscan, scan_info[:PATREFSCAN][:dwelltime])
+        B0_correction_fids!(csi, B0, scan_info[:ONLINE][:dwelltime])
     end
 
     if zero_fill
