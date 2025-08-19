@@ -36,7 +36,7 @@ end
 
 function get_radii(info; ice=false)
     if ice
-        collect(range(1; step=2, length=info[:max_n_circles]))
+        collect(range(1; step=2, length=max_n_circles(info)))
     else
         info[:radii]
     end

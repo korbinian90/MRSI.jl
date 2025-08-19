@@ -173,12 +173,9 @@ function reconstruct_uncombined(scan_info::MeasurementInfo; scans=[:ONLINE, :PAT
     reco_scans = Dict{Symbol, Any}()
     for scan in scans
         reco_scans[scan] = []
-        for i_rep in 1:scan_info[:ONLINE][:n_rep]
+        for i_rep in 1:scan_info[scan][:n_rep]
             csi = reconstruct(scan_info[scan]; i_rep, options...)
             push!(reco_scans[scan], csi)
-        end
-        if length(reco_scans[scan]) == 1
-            reco_scans[scan] = reco_scans[scan][1]
         end
     end
 

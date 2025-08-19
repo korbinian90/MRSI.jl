@@ -48,7 +48,12 @@ function read_scan_info(filename, old_headers=false)
 
     headers = read_scan_headers(filename)
     scan_types = keys(headers)
-    calculate_and_fix_scan_info!(general_scan_info, scan_types)
+
+    if :PHASCOR in scan_types
+        general_scan_info[:n_compressed_coils] = max(1, min(general_scan_info[:n_compressed_coils], general_scan_info[:n_channels]))
+    else
+        general_scan_info[:n_compressed_coils] = general_scan_info[:n_channels]
+    end
 
     for type in scan_types
         individual_scan_info = create_individual_dict_from_twix(twix, type)
@@ -81,7 +86,6 @@ function create_general_dict_from_twix(twix)
         :fov_slice => twix["MeasYaps"]["sSliceArray"]["asSlice"][1]["dThickness"],
         :n_channels => length(twix["MeasYaps"]["sCoilSelectMeas"]["aRxCoilSelectData"][1]["asList"]),
         :n_part => twix["MeasYaps"]["sKSpace"]["lPartitions"],
-        :n_frequency => twix["MeasYaps"]["sKSpace"]["lBaseResolution"],
         :n_phase_encoding => twix["MeasYaps"]["sKSpace"]["lPhaseEncodingLines"],
         :position => pos_as_vector(twix["MeasYaps"]["sSliceArray"]["asSlice"][1], "sPosition"),
         :slice_normal => pos_as_vector(twix["MeasYaps"]["sSliceArray"]["asSlice"][1], "sNormal"),
@@ -95,21 +99,31 @@ function create_general_dict_from_twix(twix)
 end
 
 function create_individual_dict_from_twix(twix, type)
-    return Dict{Symbol, Any}(
-        :n_fid => get_n_fid(twix, type),
-    )
-end
-
-
-function get_n_fid(twix, type)
-    n_fid = if type == :PATREFSCAN
-        twix["Meas"]["alICEProgramPara"][8]
+    if type == :PATREFSCAN
+        return Dict{Symbol, Any}(
+            :n_fid => twix["Meas"]["alICEProgramPara"][8],
+            :n_frequency => twix["MeasYaps"]["sKSpace"]["lBaseResolution"],
+        )
     elseif type == :PATREFANDIMASCAN
-        twix["Meas"]["alICEProgramPara"][19]
+        n_fid = twix["Meas"]["alICEProgramPara"][19]
+        n_frequency = twix["Meas"]["alICEProgramPara"][20]
+        # fix for old dats
+        if n_fid == 0
+            n_fid = twix["Meas"]["alICEProgramPara"][7] # old dats
+        end
+        if n_frequency == 0
+            n_frequency = twix["Meas"]["alICEProgramPara"][8] # old dats
+        end
+        return Dict{Symbol, Any}(
+            :n_fid => n_fid,
+            :n_frequency => n_frequency,
+        )
     else
-        twix["Meas"]["alICEProgramPara"][7]
+        return Dict{Symbol, Any}(
+            :n_fid => twix["Meas"]["alICEProgramPara"][7],
+            :n_frequency => twix["MeasYaps"]["sKSpace"]["lBaseResolution"],
+        )
     end
-    return n_fid
 end
 
 function pos_as_vector(entry, type)
@@ -120,17 +134,10 @@ function pos_as_vector(entry, type)
     end
 end
 
-function calculate_and_fix_scan_info!(info, types)
-    info[:max_n_circles] = info[:n_frequency] ÷ 2
-    info[:max_r] = max_r(info[:n_frequency], info[:fov_readout])
-    info[:circles_per_part] = calculate_n_circles_per_part(info[:n_part], info[:max_n_circles])
-    info[:n_compressed_coils] = max(1, min(info[:n_compressed_coils], info[:n_channels]))
-    if !(:PHASCOR in types)
-        info[:n_compressed_coils] = info[:n_channels]
-    end
-end
-
-read_radii(info) = [radius_normalized(info[:headers][findfirst(h -> h[:circle] == i, info[:headers])], info) for i in 1:info[:max_n_circles]]
+max_n_circles(info) = info[:n_frequency] ÷ 2
+max_r(info) = max_r(info[:n_frequency], info[:fov_readout])
+circles_per_part(info) = calculate_n_circles_per_part(info[:n_part], max_n_circles(info))
+read_radii(info) = [radius_normalized(info[:headers][findfirst(h -> h[:circle] == i, info[:headers])], info) for i in 1:max_n_circles(info)]
 get_max_points_on_circle(info) = maximum([get_n_points_on_circle(h, info[:oversampling_factor]) for h in info[:headers]])
 
 function calculate_n_circles_per_part(n_part, max_n_circles)

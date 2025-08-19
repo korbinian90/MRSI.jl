@@ -20,7 +20,7 @@ end
 function read_first_kspace_coordinate_normalized(head::ScanHeaderVD, info)
     x = parse_to_float(head.ice_param[1], head.ice_param[2])
     y = parse_to_float(head.ice_param[3], head.ice_param[4])
-    return Complex(x, y) ./ 2info[:max_r]
+    return Complex(x, y) ./ 2max_r(info)
 end
 parse_to_float(a::Int16, b::Int16) = a + b / 10_000
 

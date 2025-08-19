@@ -5,7 +5,7 @@ Returs empty Circle array of size [nPart][nCircles]
 Each Circle can store all headers corresponding to that part and circle.
 """
 function initialize_header_storage(info)
-    [[Circle(info) for _ in 1:info[:circles_per_part][i]] for i in 1:info[:n_part]]
+    [[Circle(info) for _ in 1:circles_per_part(info)[i]] for i in 1:info[:n_part]]
 end
 
 function store!(header_array, header, info)
