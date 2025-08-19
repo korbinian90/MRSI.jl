@@ -49,7 +49,7 @@ function read_one_TI_with_frequency_drift_correction(io, headers, info, frequenc
     if mode == :per_TI
         get_frequency_drift_for_adc(drifts, head)
     elseif mode == :per_circle_mean
-        sum([get_frequency_drift_for_adc(drifts, allHeads[ti][1][1]) for ti in eachindex(allHeads)]) / length(allHeads)
+        sum([get_frequency_drift_for_adc(drifts, allHeads[ti][ave][1]) for ti in eachindex(allHeads) for ave in eachindex(allHeads[ti])]) / length(allHeads)
     elseif mode == :per_circle
         get_frequency_drift_for_adc(drifts, allHeads[1][1][1])
     else
