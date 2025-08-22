@@ -85,14 +85,12 @@ function create_general_dict_from_twix(twix)
         :fov_phase => twix["MeasYaps"]["sSpecPara"]["sVoI"]["dPhaseFOV"],
         :fov_slice => twix["MeasYaps"]["sSliceArray"]["asSlice"][1]["dThickness"],
         :n_channels => length(twix["MeasYaps"]["sCoilSelectMeas"]["aRxCoilSelectData"][1]["asList"]),
-        :n_part => twix["MeasYaps"]["sKSpace"]["lPartitions"],
         :n_phase_encoding => twix["MeasYaps"]["sKSpace"]["lPhaseEncodingLines"],
         :position => pos_as_vector(twix["MeasYaps"]["sSliceArray"]["asSlice"][1], "sPosition"),
         :slice_normal => pos_as_vector(twix["MeasYaps"]["sSliceArray"]["asSlice"][1], "sNormal"),
         :in_plane_rotation => get(twix["MeasYaps"]["sSliceArray"]["asSlice"][1], "dInPlaneRot", 0), # defaults to 0 if dInPlaneRot is not present
         :larmor_frequency => twix["MeasYaps"]["sTXSPEC"]["asNucleusInfo"][1]["lFrequency"],
         :wipMemBlock_alFree_59 => twix["MeasYaps"]["sWipMemBlock"]["alFree"][59],
-        :dwelltime => round(twix["MeasYaps"]["sRXSPEC"]["alDwellTime"][1] / 1e4) * 1e4, # TODO: This might not be the currently used place
         :vec_size => twix["MeasYaps"]["sSpecPara"]["lVectorSize"],
         :n_compressed_coils => twix["Meas"]["alICEProgramPara"][10],
     )
@@ -103,10 +101,15 @@ function create_individual_dict_from_twix(twix, type)
         return Dict{Symbol, Any}(
             :n_fid => twix["Meas"]["alICEProgramPara"][8],
             :n_frequency => twix["MeasYaps"]["sKSpace"]["lBaseResolution"],
+            :n_part => twix["MeasYaps"]["sKSpace"]["lPartitions"],
+            :dwelltime => round(twix["MeasYaps"]["sRXSPEC"]["alDwellTime"][1] / 1e4) * 1e4, # TODO: This might not be the currently used place
         )
     elseif type == :PATREFANDIMASCAN
-        n_fid = twix["Meas"]["alICEProgramPara"][19]
+        dwelltime = twix["Meas"]["alICEProgramPara"][18]
+        n_fid =  twix["Meas"]["alICEProgramPara"][19]
         n_frequency = twix["Meas"]["alICEProgramPara"][20]
+        n_part = twix["Meas"]["alICEProgramPara"][21]
+
         # fix for old dats
         if n_fid == 0
             n_fid = twix["Meas"]["alICEProgramPara"][7] # old dats
@@ -114,14 +117,21 @@ function create_individual_dict_from_twix(twix, type)
         if n_frequency == 0
             n_frequency = twix["Meas"]["alICEProgramPara"][8] # old dats
         end
+        if n_part == 0
+            n_part = twix["MeasYaps"]["sKSpace"]["lPartitions"]
+        end
         return Dict{Symbol, Any}(
             :n_fid => n_fid,
             :n_frequency => n_frequency,
+            :n_part => n_part,
+            :dwelltime => dwelltime,
         )
     else
         return Dict{Symbol, Any}(
             :n_fid => twix["Meas"]["alICEProgramPara"][7],
             :n_frequency => twix["MeasYaps"]["sKSpace"]["lBaseResolution"],
+            :n_part => twix["MeasYaps"]["sKSpace"]["lPartitions"],
+            :dwelltime => round(twix["MeasYaps"]["sRXSPEC"]["alDwellTime"][1] / 1e4) * 1e4, # TODO: This might not be the currently used place
         )
     end
 end
