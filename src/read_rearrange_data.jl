@@ -79,7 +79,7 @@ function read_adc(io::IO, (start, adc_length), channels)
     adc = zeros(ComplexF32, adc_length, channels)
     seek(io, start)
     read!(io, adc)
-    return @view adc[5:adc_length, :] # TODO check in ICE
+    return @view adc[5:adc_length, :]
 end
 
 # flat headers, output: [kxt,cha]

@@ -21,23 +21,12 @@ Reconstruction without coil combination.
 `type` can be `:ONLINE` or `:PATREFSCAN`
 `info` is a `Dict` containing scan information.
 """
-function reconstruct(file::AbstractString; combine=true, ref_point_for_combine=5, do_noise_decorrelation=true, zero_fill=false, lipid_decon=nothing, old_headers=false, do_hamming_filter_z=true, n_compressed_coils=:from_dat, frequency_drift_correction=:per_TI, kw...)
-    kw = Dict{Symbol,Any}(kw...) # required to modify kw
+function reconstruct(file::AbstractString; old_headers=false, kw...)
     scan_info = read_scan_info(file, old_headers)
 
-    if !isnothing(frequency_drift_correction) && haskey(scan_info, :PHASCOR)
-        kw[:frequency_drift] = (frequency_drift_correction, get_frequency_drift_with_positions(scan_info))
-    end
+    kw = handle_prescans(scan_info; kw...)
 
-    if !haskey(kw, :channel_mixing_matrix)
-        kw[:channel_mixing_matrix] = coil_compression_and_noise_decorrelation(scan_info, n_compressed_coils, do_noise_decorrelation, old_headers)
-    end
-
-    csi_list = []
-    for i_rep = 1:scan_info[:ONLINE][:n_rep]
-        csi = reconstruct_repetition(scan_info, i_rep; lipid_decon, combine, ref_point_for_combine, do_hamming_filter_z, zero_fill, kw...)
-        push!(csi_list, csi)
-    end
+    csi_list = [reconstruct_repetition(scan_info, i_rep; kw...) for i_rep in 1:scan_info[:ONLINE][:n_rep]]
 
     if length(csi_list) == 1
         return csi_list[1]
@@ -46,9 +35,26 @@ function reconstruct(file::AbstractString; combine=true, ref_point_for_combine=5
     end
 end
 
+function handle_prescans(scan_info::MeasurementInfo; frequency_drift_correction=:per_TI, n_compressed_coils=:from_dat, do_noise_decorrelation=true, old_headers=false, kw...)
+    kw = Dict{Symbol,Any}(kw...) # required to modify kw
+    
+    if haskey(scan_info, :PHASCOR) && !isnothing(frequency_drift_correction)
+        @info "Using frequency drift correction: $frequency_drift_correction"
+        kw[:frequency_drift] = (frequency_drift_correction, get_frequency_drift_with_positions(scan_info))
+    else
+        @info "No frequency drift correction"
+    end
+
+    if !haskey(kw, :channel_mixing_matrix)
+        kw[:channel_mixing_matrix] = coil_compression_and_noise_decorrelation(scan_info, n_compressed_coils, do_noise_decorrelation, old_headers)
+    end
+
+    return kw
+end
+
 function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=true, ref_point_for_combine=5, zero_fill=false, brain_mask=nothing, do_B0_correction=false, kw...)
-    csi = reconstruct(scan_info[:ONLINE]; i_rep, kw...)
     refscan = reconstruct(scan_info[:PATREFSCAN]; i_rep, kw...)
+    csi = reconstruct(scan_info[:ONLINE]; i_rep, kw...)
 
     if !isnothing(lipid_decon)
         if isnothing(brain_mask)
@@ -69,7 +75,7 @@ function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=t
 
     if zero_fill
         filled_size = (size(csi)[1:3]..., scan_info[:ONLINE][:vec_size], size(csi, 5))
-        csi = PaddedView(0, csi, filled_size)
+        csi = PaddedView(0, csi, filled_size[1:ndims(csi)])
     end
     return csi
 end
@@ -128,22 +134,15 @@ function get_channel_size(info::ScanInfo, kw)
     return info[:n_channels]
 end
 
-function reconstruct_all(file::AbstractString; options...)
+function reconstruct_all(file::AbstractString; kw...)
     scan_info = read_scan_info(file)
-    options = Dict{Symbol, Any}(options...)
-    do_noise_decorrelation = !haskey(options, :do_noise_decorrelation) || options[:do_noise_decorrelation]
-    n_compressed_coils = if haskey(options, :n_compressed_coils)
-        options[:n_compressed_coils]
-    else
-        scan_info[:n_compressed_coils]
-    end
-    options[:channel_mixing_matrix] = MRSI.coil_compression_and_noise_decorrelation(scan_info, n_compressed_coils, do_noise_decorrelation)
+    kw = handle_prescans(scan_info; kw...)
 
     csi_list = []
     refscan_list = []
     for i_rep in 1:scan_info[:ONLINE][:n_rep]
-        csi = reconstruct(scan_info[:ONLINE]; i_rep, options...)
-        refscan = reconstruct(scan_info[:PATREFSCAN]; i_rep, options...)
+        csi = reconstruct(scan_info[:ONLINE]; i_rep, kw...)
+        refscan = reconstruct(scan_info[:PATREFSCAN]; i_rep, kw...)
         push!(csi_list, csi)
         push!(refscan_list, refscan)
     end
@@ -155,28 +154,17 @@ function reconstruct_all(file::AbstractString; options...)
         refscan = refscan_list
     end
 
-    combined = reconstruct(file; options...) * 1e5
+    combined = reconstruct(file; kw...) * 1e5
 
     return csi, refscan, combined
 end
 
-function reconstruct_uncombined(scan_info::MeasurementInfo; scans=[:ONLINE, :PATREFSCAN], options...)
-    options = Dict{Symbol, Any}(options...)
-    do_noise_decorrelation = !haskey(options, :do_noise_decorrelation) || options[:do_noise_decorrelation]
-    n_compressed_coils = if haskey(options, :n_compressed_coils)
-        options[:n_compressed_coils]
-    else
-        scan_info[:n_compressed_coils]
-    end
-    options[:channel_mixing_matrix] = MRSI.coil_compression_and_noise_decorrelation(scan_info, n_compressed_coils, do_noise_decorrelation)
+function reconstruct_uncombined(scan_info::MeasurementInfo; scans=[:ONLINE, :PATREFSCAN], kw...)
+    kw = handle_prescans(scan_info; kw...)
 
     reco_scans = Dict{Symbol, Any}()
     for scan in scans
-        reco_scans[scan] = []
-        for i_rep in 1:scan_info[scan][:n_rep]
-            csi = reconstruct(scan_info[scan]; i_rep, options...)
-            push!(reco_scans[scan], csi)
-        end
+        reco_scans[scan] = [reconstruct(scan_info[scan]; i_rep, kw...) for i_rep in 1:scan_info[scan][:n_rep]]
     end
 
     return reco_scans

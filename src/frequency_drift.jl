@@ -11,7 +11,7 @@ end
 
 function freq_fit_Hz(scan_info::MeasurementInfo)
     data = MRSI.read_direct(scan_info[:PHASCOR])
-    return spec_max_freq.(data)
+    return spec_max_freq.(data; len=4*16384)
 end
 
 function zerofilling(d, len=16384)
@@ -87,7 +87,8 @@ function get_frequency_drift_for_adc(frequency_drift, head)
     
     idx = findlast(p -> p <= adc_pos, positions) # TODO time and maybe replace with binary search
     if isnothing(idx)
-        error("No frequency drift data available for this ADC position: $adc_pos")
+        @warn "No frequency drift data available for this ADC position: $adc_pos; first: $(first(positions)); last: $(last(positions))" maxlog=2
+        return 0.0
     end
     
     return frequency_drift.drift[idx]
