@@ -9,8 +9,8 @@ end
 function Base.getindex(info::MeasurementInfo, key::Symbol)
     if haskey(info.scanInfos, key)
         return info.scanInfos[key]
-    elseif haskey(first(info.scanInfos)[2], key) # access any dictionary element and check if key is in general
-        return first(info.scanInfos)[2][key]
+    elseif haskey(info.scanInfos[:ONLINE].general, key) # check in ONLINE
+        return info.scanInfos[:ONLINE].general[key]
     else
         error("Key $key not a Scan Type and not found in general MeasurementInfos")
     end
@@ -102,10 +102,10 @@ function create_individual_dict_from_twix(twix, type)
             :n_fid => twix["Meas"]["alICEProgramPara"][8],
             :n_frequency => twix["MeasYaps"]["sKSpace"]["lBaseResolution"],
             :n_part => twix["MeasYaps"]["sKSpace"]["lPartitions"],
-            :dwelltime => round(twix["MeasYaps"]["sRXSPEC"]["alDwellTime"][1] / 1e4) * 1e4, # TODO: This might not be the currently used place
+            :dwelltime => round(twix["MeasYaps"]["sRXSPEC"]["alDwellTime"][1] / 1e4) * 1e4, # in ns
         )
     elseif type == :PATREFANDIMASCAN
-        dwelltime = twix["Meas"]["alICEProgramPara"][18]
+        dwelltime = twix["Meas"]["alICEProgramPara"][18] * 1e3 # in ns
         n_fid =  twix["Meas"]["alICEProgramPara"][19]
         n_frequency = twix["Meas"]["alICEProgramPara"][20]
         n_part = twix["Meas"]["alICEProgramPara"][21]
@@ -131,7 +131,7 @@ function create_individual_dict_from_twix(twix, type)
             :n_fid => twix["Meas"]["alICEProgramPara"][7],
             :n_frequency => twix["MeasYaps"]["sKSpace"]["lBaseResolution"],
             :n_part => twix["MeasYaps"]["sKSpace"]["lPartitions"],
-            :dwelltime => round(twix["MeasYaps"]["sRXSPEC"]["alDwellTime"][1] / 1e4) * 1e4, # TODO: This might not be the currently used place
+            :dwelltime => round(twix["MeasYaps"]["sRXSPEC"]["alDwellTime"][1] / 1e4) * 1e4, # in ns
         )
     end
 end
