@@ -47,8 +47,8 @@ Saving to NIfTI
 import Pkg; Pkg.add("MriResearchTools") # installs package, many dependencies, takes a minute or two
 using MriResearchTools
 
-savenii(abs.(combined), "path-to-file/mag.nii")
-savenii(angle.(combined), "path-to-file/phase.nii")
+savenii(abs.(image), "path-to-file/mag.nii")
+savenii(angle.(image), "path-to-file/phase.nii")
 ```
 
 Saving as MAT file
