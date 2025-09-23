@@ -1,25 +1,29 @@
 """
-    csi = reconstruct(filename; datatype=ComplexF32, mmap=true, combine=true, ref_point_for_combine=5, do_noise_decorrelation=true, zero_fill=false, lipid_decon=nothing, old_headers=false, do_hamming_filter_z=true, noise_matrix_cholesky=nothing, ice=false, do_fov_shift=true, do_freq_cor=true, do_dens_comp=true, do_hamming_filter=true, conj_in_beginning=true, gradient_delay_us=[0, 0, 0])
+    csi = reconstruct(filename; datatype=ComplexF32, mmap=:auto, combine=true, ref_point_for_combine=5, do_noise_decorrelation=true, zero_fill=false, lipid_decon=nothing, old_headers=false, do_hamming_filter_z=true, ice=false, do_fov_shift=true, do_freq_cor=true, do_dens_comp=true, do_hamming_filter=true, conj_in_beginning=true, gradient_delay_us=[12.42+10.27im, 12.38+10.75im, 10.14+8.99im])
 
-Reconstructs a SIEMENS dat file
+Reconstructs a CRT-MRSI dat file in the SIEMENS format.
 
-Set `mmap` to `false` to compute in RAM or a filename or folder for storing the temporary result array.
-Coil combine is performed automatically for AC datasets.
-Set `combine` to `false`|`true` to force coil combination (including normalization by the patrefscan).
-Set `ice` to `true` to use calculated radii for density compensation instead of reading them from the headers.
-Set `old_headers` to `true` for older dat files with part and circle stored in LIN
-Set `lipid_decon` to `:L1` or `:L2` to perform lipid decontamination.
-Set `n_compressed_coils` to `:from_dat` or the number of compressed coils. `0` to disable coil compression. 
-Set `gradient_delay` to [[x1,y1], [x2,y2], [x3,y3]] to apply a gradient delay correction
-For lipid decontamination, pass the filenames of Float32 raw files via `lipid_mask` and `brain_mask`.
-Alternatively, use `lipid_mask=:from_spectrum`. If nothing is provided, a full mask is used.
-Set settings for lipid decontamination: `L2_beta=0.1f0`, `L1_n_loops=5`
+Set `mmap` to `:auto` (default), `false` (compute in RAM), or a filename/folder for storing the temporary result array.
+Set `datatype` to the desired output type (default: `ComplexF32`).
+Coil combine is performed automatically for AC datasets. Set `combine=true` (default) or `false` to force coil combination (including normalization by the patrefscan).
+Set `ref_point_for_combine=5` (default) to choose the reference point for coil combination.
+Set `ice=false` (default) to read radii for density compensation from headers, or `true` to use calculated radii.
+Set `old_headers=false` (default) for newer dat files; set to `true` for older dat files with part and circle stored in LIN.
+Set `lipid_decon=nothing` (default), or `:L1`/`:L2` to perform lipid decontamination.
+Set `n_compressed_coils=:from_dat` (default), or specify the number of compressed coils. Use `0` to disable coil compression.
+Set `do_noise_decorrelation=true` (default) to enable noise decorrelation.
+Set `gradient_delay_us=[12.42+10.27im, 12.38+10.75im, 10.14+8.99im]` (default) to apply gradient delay correction or deactivate with [0,0,0].
+Set `do_hamming_filter=true` (default) to apply a Hamming filter in-plane.
+Set `do_hamming_filter_z=true` (default) to apply a Hamming filter in the z-direction.
+Set `do_fov_shift=true` (default) to apply FOV shift correction.
+Set `do_freq_cor=true` (default) to apply frequency correction.
+Set `do_dens_comp=true` (default) to apply density compensation.
+Set `conj_in_beginning=true` (default) to conjugate k-space data at the beginning.
+Set `zero_fill=false` (default) to disable zero-filling; set to `true` to enable.
+For lipid decontamination, pass the filenames of Float32 raw files via `lipid_mask` and `brain_mask`, or use `lipid_mask=:from_spectrum`. If nothing is provided, a full mask is used.
+Set settings for lipid decontamination: `L2_beta=0.1f0`, `L1_n_loops=5`.
 
-    csi, info = reconstruct(filename, type; options...)
-
-Reconstruction without coil combination.
-`type` can be `:ONLINE` or `:PATREFSCAN`
-`info` is a `Dict` containing scan information.
+    csi = reconstruct(filename; options...)
 """
 function reconstruct(file::AbstractString; old_headers=false, kw...)
     scan_info = read_scan_info(file, old_headers)

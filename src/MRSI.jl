@@ -27,10 +27,9 @@ include("lipid_decon/lipid_mask.jl")
 include("frequency_drift.jl")
 include("B0_estimation.jl")
 
-export reconstruct, reconstruct_all,
+export reconstruct, reconstruct_all, reconstruct_uncombined,
     read_scan_info,
-    extract_twix,
-    coil_combine,
-    lipid_mask_from_mrsi
+    read_twix_protocol,
+    coil_combine
 
 end
