@@ -9,6 +9,6 @@ using TestItemRunner
     @test info[:n_fid] == 144
     @test headers[1] isa MRSI.ScanHeaderVD
 
-    @test info[:max_n_circles] == 8
+    @test MRSI.max_n_circles(info) == 8
     @test info[:position] == [4.0, 10.0, 17.0]
 end
