@@ -163,13 +163,30 @@ function reconstruct_all(file::AbstractString; kw...)
     return csi, refscan, combined
 end
 
-function reconstruct_uncombined(scan_info::MeasurementInfo; scans=[:ONLINE, :PATREFSCAN], kw...)
+function reconstruct_uncombined(scan_info::MeasurementInfo; scans=[:ONLINE, :PATREFSCAN, :PATREFANDIMASCAN], kw...)
     kw = handle_prescans(scan_info; kw...)
 
     reco_scans = Dict{Symbol, Any}()
     for scan in scans
-        reco_scans[scan] = [reconstruct(scan_info[scan]; i_rep, kw...) for i_rep in 1:scan_info[scan][:n_rep]]
+        if haskey(scan_info, scan)
+            reco_scans[scan] = [reconstruct(scan_info[scan]; i_rep, kw...) for i_rep in 1:scan_info[scan][:n_rep]]
+        end
     end
 
     return reco_scans
+end
+
+function reconstruct_like_ICE(file::AbstractString; ice=true, kw...)
+    scan_info = read_scan_info(file)
+
+    kw = handle_prescans(scan_info; kw...)
+
+    prescan = nothing
+    if haskey(scan_info, :PATREFANDIMASCAN)
+        prescan = combine_prescan(reconstruct(scan_info[:PATREFANDIMASCAN]; ice, kw...))
+    end
+    patref_reps = [combine_patrefscan(reconstruct(scan_info[:PATREFSCAN]; i_rep, ice, kw...)) for i_rep in 1:scan_info[:PATREFSCAN][:n_rep]]
+    csi_reps = [reconstruct_repetition(scan_info, i_rep; ice, kw...) for i_rep in 1:scan_info[:ONLINE][:n_rep]]
+
+    return prescan, patref_reps, csi_reps
 end

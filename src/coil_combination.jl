@@ -18,3 +18,14 @@ function combine(data, weight)
     end
     return combined
 end
+
+# RSOS over COL and CHA, not using first col
+function combine_prescan(data)
+    ncol = size(data, 4)
+    return sqrt.(sum(abs.(view(data, :, :, :, 2:ncol, :)) .^ 2; dims=(4,5)))
+end
+
+# RSOS over CHA only
+function combine_patrefscan(data)
+    return sqrt.(sum(abs.(data) .^ 2; dims=5))
+end
