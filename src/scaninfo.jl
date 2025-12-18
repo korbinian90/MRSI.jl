@@ -80,7 +80,6 @@ end
 
 function create_general_dict_from_twix(twix)
     return Dict{Symbol, Any}(
-        :oversampling_factor => twix["Dicom"]["flReadoutOSFactor"],
         :fov_readout => twix["MeasYaps"]["sSpecPara"]["sVoI"]["dReadoutFOV"],
         :fov_phase => twix["MeasYaps"]["sSpecPara"]["sVoI"]["dPhaseFOV"],
         :fov_slice => twix["MeasYaps"]["sSliceArray"]["asSlice"][1]["dThickness"],
@@ -148,7 +147,7 @@ max_n_circles(info) = info[:n_frequency] ÷ 2
 max_r(info) = max_r(info[:n_frequency], info[:fov_readout])
 circles_per_part(info) = calculate_n_circles_per_part(info[:n_part], max_n_circles(info))
 read_radii(info) = [radius_normalized(info[:headers][findfirst(h -> h[:circle] == i, info[:headers])], info) for i in 1:max_n_circles(info)]
-get_max_points_on_circle(info) = maximum([get_n_points_on_circle(h, info[:oversampling_factor]) for h in info[:headers]])
+get_max_points_on_circle(info) = maximum([get_n_points_on_circle(h) for h in info[:headers]])
 
 function calculate_n_circles_per_part(n_part, max_n_circles)
     part_max = n_part ÷ 2
@@ -185,7 +184,7 @@ function Base.getindex(c::Circle, s::Symbol)
     elseif s == :part
         part_from_one(h, c)
     elseif s == :n_points_on_circle
-        get_n_points_on_circle(h, c.info[:oversampling_factor])
+        get_n_points_on_circle(h)
     elseif s == :fid_points_for_TI
         c[:TI]:c[:n_TI]:c[:n_fid]
     elseif s == :n_useful_adc_points
@@ -217,11 +216,10 @@ function Base.getindex(h::ScanHeaderVD, s::Symbol)
     end
 end
 
-get_n_points_on_circle(c::Circle) = get_n_points_on_circle(c[:first_head], c[:oversampling_factor])
-get_n_points_on_circle(h::ScanHeaderVD, oversampling_factor) = round(Int, max(h.dims[IDC] - 1, h.ice_param[6]) * oversampling_factor)
+get_n_points_on_circle(c::Circle) = get_n_points_on_circle(c[:first_head])
+get_n_points_on_circle(h::ScanHeaderVD) = round(Int, max(h.dims[IDC] - 1, h.ice_param[6]))
 part_from_one(h::ScanHeaderVD, info) = h[:SEG] + info[:n_part] ÷ 2 + 1
-get_dwelltime(c::Circle) = c[:wipMemBlock_alFree_59] * get_n_points_on_circle(c) / c[:oversampling_factor]
-
+get_dwelltime(c::Circle) = c[:wipMemBlock_alFree_59] * get_n_points_on_circle(c)
 function fix_old_headers!(headers, info)
     circle_order = vcat((1:c for c in info[:circles_per_part])...)
     part_order = vcat((repeat([i], n) for (i, n) in enumerate(info[:circles_per_part]))...)
@@ -240,7 +238,7 @@ function calculate_n_fid(info)
 
     n_adcs = maximum(h[:adc] for h in heads)
     n_TI = maximum(h[:TI] for h in heads)
-    n_points_on_circle = get_n_points_on_circle(h1, info[:oversampling_factor])
+    n_points_on_circle = get_n_points_on_circle(h1)
 
     n_fid = round(Int, h1[:n_adc_points] *  n_adcs / n_points_on_circle * n_TI - 0.5)
     lcm = 6

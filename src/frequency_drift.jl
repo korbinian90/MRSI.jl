@@ -70,7 +70,7 @@ end
 
 function frequency_drift_correction!(adc, freq_drift, head, info)
     n_TI = head[:n_TI]
-    n_points_on_circle = get_n_points_on_circle(head, info[:oversampling_factor])
+    n_points_on_circle = get_n_points_on_circle(head)
     dwelltime = info[:dwelltime]
    
     adc_dwelltime = dwelltime * n_TI / n_points_on_circle
