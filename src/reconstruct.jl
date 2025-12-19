@@ -138,6 +138,7 @@ function get_channel_size(info::ScanInfo, kw)
     return info[:n_channels]
 end
 
+reconstruct_uncombined(f::AbstractString; kw...) = reconstruct_uncombined(MRSI.read_scan_info(f); kw...)
 function reconstruct_uncombined(scan_info::MeasurementInfo; scans=[:ONLINE, :PATREFSCAN, :PATREFANDIMASCAN], kw...)
     kw = handle_prescans(scan_info; kw...)
 
@@ -151,9 +152,8 @@ function reconstruct_uncombined(scan_info::MeasurementInfo; scans=[:ONLINE, :PAT
     return reco_scans
 end
 
-function reconstruct_like_ICE(file::AbstractString; ice=true, kw...)
-    scan_info = read_scan_info(file)
-
+reconstruct_like_ICE(f::AbstractString; kw...) = reconstruct_like_ICE(MRSI.read_scan_info(f); kw...)
+function reconstruct_like_ICE(scan_info::MeasurementInfo; ice=true, kw...)
     kw = handle_prescans(scan_info; kw...)
 
     reco_scans = Dict{Symbol, Any}()

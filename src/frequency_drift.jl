@@ -3,7 +3,7 @@ struct FrequencyDrift
     drift::Vector{Float64}
 end
 
-function get_frequency_drift_with_positions(scan_info::MeasurementInfo; freq_drift_precision=2*16384)
+function get_frequency_drift_with_positions(scan_info::MeasurementInfo; freq_drift_precision=2*16384, kw...)
     drift = freq_fit_Hz(scan_info; freq_drift_precision)
     positions = [first(h.data_position) for h in scan_info[:PHASCOR][:headers]]
     return FrequencyDrift(positions, drift)
