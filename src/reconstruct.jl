@@ -138,31 +138,6 @@ function get_channel_size(info::ScanInfo, kw)
     return info[:n_channels]
 end
 
-function reconstruct_all(file::AbstractString; kw...)
-    scan_info = read_scan_info(file)
-    kw = handle_prescans(scan_info; kw...)
-
-    csi_list = []
-    refscan_list = []
-    for i_rep in 1:scan_info[:ONLINE][:n_rep]
-        csi = reconstruct(scan_info[:ONLINE]; i_rep, kw...)
-        refscan = reconstruct(scan_info[:PATREFSCAN]; i_rep, kw...)
-        push!(csi_list, csi)
-        push!(refscan_list, refscan)
-    end
-    if length(csi_list) == 1
-        csi = csi_list[1]
-        refscan = refscan_list[1]
-    else
-        csi = csi_list
-        refscan = refscan_list
-    end
-
-    combined = reconstruct(file; kw...) * 1e5
-
-    return csi, refscan, combined
-end
-
 function reconstruct_uncombined(scan_info::MeasurementInfo; scans=[:ONLINE, :PATREFSCAN, :PATREFANDIMASCAN], kw...)
     kw = handle_prescans(scan_info; kw...)
 
@@ -181,12 +156,12 @@ function reconstruct_like_ICE(file::AbstractString; ice=true, kw...)
 
     kw = handle_prescans(scan_info; kw...)
 
-    prescan = nothing
+    reco_scans = Dict{Symbol, Any}()
     if haskey(scan_info, :PATREFANDIMASCAN)
-        prescan = combine_prescan(reconstruct(scan_info[:PATREFANDIMASCAN]; ice, kw...))
+        reco_scans[:PATREFANDIMASCAN] = [combine_prescan(reconstruct(scan_info[:PATREFANDIMASCAN]; i_rep, ice, kw...)) for i_rep in 1:scan_info[:PATREFANDIMASCAN][:n_rep]]
     end
-    patref_reps = [combine_patrefscan(reconstruct(scan_info[:PATREFSCAN]; i_rep, ice, kw...)) for i_rep in 1:scan_info[:PATREFSCAN][:n_rep]]
-    csi_reps = [reconstruct_repetition(scan_info, i_rep; ice, kw...) for i_rep in 1:scan_info[:ONLINE][:n_rep]]
+    reco_scans[:PATREFSCAN] = [combine_patrefscan(reconstruct(scan_info[:PATREFSCAN]; i_rep, ice, kw...)) for i_rep in 1:scan_info[:PATREFSCAN][:n_rep]]
+    reco_scans[:ONLINE] = [reconstruct_repetition(scan_info, i_rep; ice, kw...) for i_rep in 1:scan_info[:ONLINE][:n_rep]]
 
-    return prescan, patref_reps, csi_reps
+    return reco_scans
 end
