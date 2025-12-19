@@ -3,15 +3,15 @@ struct FrequencyDrift
     drift::Vector{Float64}
 end
 
-function get_frequency_drift_with_positions(scan_info::MeasurementInfo)
-    drift = freq_fit_Hz(scan_info)
+function get_frequency_drift_with_positions(scan_info::MeasurementInfo; freq_drift_precision=2*16384)
+    drift = freq_fit_Hz(scan_info; freq_drift_precision)
     positions = [first(h.data_position) for h in scan_info[:PHASCOR][:headers]]
     return FrequencyDrift(positions, drift)
 end
 
-function freq_fit_Hz(scan_info::MeasurementInfo)
+function freq_fit_Hz(scan_info::MeasurementInfo; freq_drift_precision=2*16384)
     data = MRSI.read_direct(scan_info[:PHASCOR])
-    return spec_max_freq.(data; len=4*16384)
+    return spec_max_freq.(data; len=freq_drift_precision)
 end
 
 function zerofilling(d, len=16384)

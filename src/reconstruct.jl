@@ -44,7 +44,7 @@ function handle_prescans(scan_info::MeasurementInfo; frequency_drift_correction=
     
     if haskey(scan_info, :PHASCOR) && !isnothing(frequency_drift_correction)
         @info "Using frequency drift correction: $frequency_drift_correction"
-        kw[:frequency_drift] = (frequency_drift_correction, get_frequency_drift_with_positions(scan_info))
+        kw[:frequency_drift] = (frequency_drift_correction, get_frequency_drift_with_positions(scan_info; kw...))
     else
         @info "No frequency drift correction"
     end
