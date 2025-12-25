@@ -38,7 +38,7 @@ Base.setindex!(info::ScanInfo, value, key::Symbol) = haskey(info.individual, key
 Base.haskey(info::ScanInfo, key::Symbol) = haskey(info.general, key) || haskey(info.individual, key)
 Base.keys(info::ScanInfo) = vcat(keys(info.general), keys(info.individual))
 
-function read_scan_info(filename, old_headers=false)
+function read_scan_info(filename; old_headers=false, _...)
     measurement_info = Dict{Symbol, ScanInfo}()
     checkVD(filename) || error("only implemented for VD files")
         
