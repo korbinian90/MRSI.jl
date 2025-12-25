@@ -221,8 +221,8 @@ get_n_points_on_circle(h::ScanHeaderVD) = round(Int, max(h.dims[IDC] - 1, h.ice_
 part_from_one(h::ScanHeaderVD, info) = h[:SEG] + info[:n_part] ÷ 2 + 1
 get_dwelltime(c::Circle) = c[:wipMemBlock_alFree_59] * get_n_points_on_circle(c)
 function fix_old_headers!(headers, info)
-    circle_order = vcat((1:c for c in info[:circles_per_part])...)
-    part_order = vcat((repeat([i], n) for (i, n) in enumerate(info[:circles_per_part]))...)
+    circle_order = vcat((1:c for c in circles_per_part(info))...)
+    part_order = vcat((repeat([i], n) for (i, n) in enumerate(circles_per_part(info)))...)
     
     for h in headers
         oldlin = h.dims[LIN]
