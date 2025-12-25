@@ -10,7 +10,7 @@ function mmaped_image(sz, datatype, arg)
     return mmap(name, Array{datatype,5}, sz; shared=false)
 end
 
-get_name(::Bool) = tempname() # arg == true
+get_name(_) = tempname() # default: temporary file
 function get_name(arg::AbstractString)
     parts = splitext(arg)
     isfolder = isempty(parts[2])
