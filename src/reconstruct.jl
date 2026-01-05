@@ -153,12 +153,16 @@ function reconstruct_uncombined(scan_info::MeasurementInfo; scans=[:ONLINE, :PAT
 end
 
 reconstruct_like_ICE(f::AbstractString; kw...) = reconstruct_like_ICE(MRSI.read_scan_info(f; kw...); kw...)
-function reconstruct_like_ICE(scan_info::MeasurementInfo; ice=true, kw...)
+function reconstruct_like_ICE(scan_info::MeasurementInfo; ice=true, prescan=true, kw...)
     kw = handle_prescans(scan_info; kw...)
 
     reco_scans = Dict{Symbol, Any}()
-    if haskey(scan_info, :PATREFANDIMASCAN)
-        reco_scans[:PATREFANDIMASCAN] = [combine_prescan(reconstruct(scan_info[:PATREFANDIMASCAN]; i_rep, ice, kw...)) for i_rep in 1:scan_info[:PATREFANDIMASCAN][:n_rep]]
+    if haskey(scan_info, :PATREFANDIMASCAN) && prescan
+        try
+            reco_scans[:PATREFANDIMASCAN] = [combine_prescan(reconstruct(scan_info[:PATREFANDIMASCAN]; i_rep, ice, kw...)) for i_rep in 1:scan_info[:PATREFANDIMASCAN][:n_rep]]
+        catch e
+            @warn "Could not reconstruct and combine PATREFANDIMASCAN: $e"
+        end
     end
     reco_scans[:PATREFSCAN] = [combine_patrefscan(reconstruct(scan_info[:PATREFSCAN]; i_rep, ice, kw...)) for i_rep in 1:scan_info[:PATREFSCAN][:n_rep]]
     reco_scans[:ONLINE] = [reconstruct_repetition(scan_info, i_rep; ice, kw...) for i_rep in 1:scan_info[:ONLINE][:n_rep]]
