@@ -145,7 +145,11 @@ function reconstruct_uncombined(scan_info::MeasurementInfo; scans=[:ONLINE, :PAT
     reco_scans = Dict{Symbol, Any}()
     for scan in scans
         if haskey(scan_info, scan)
-            reco_scans[scan] = [reconstruct(scan_info[scan]; i_rep, kw...) for i_rep in 1:scan_info[scan][:n_rep]]
+            try
+                reco_scans[scan] = [reconstruct(scan_info[scan]; i_rep, kw...) for i_rep in 1:scan_info[scan][:n_rep]]
+            catch e
+                @warn "Could not reconstruct uncombined $scan"
+            end
         end
     end
 
@@ -161,7 +165,7 @@ function reconstruct_like_ICE(scan_info::MeasurementInfo; ice=true, prescan=true
         try
             reco_scans[:PATREFANDIMASCAN] = [combine_prescan(reconstruct(scan_info[:PATREFANDIMASCAN]; i_rep, ice, kw...)) for i_rep in 1:scan_info[:PATREFANDIMASCAN][:n_rep]]
         catch e
-            @warn "Could not reconstruct and combine PATREFANDIMASCAN: $e"
+            @warn "Could not reconstruct and combine PATREFANDIMASCAN"
         end
     end
     reco_scans[:PATREFSCAN] = [combine_patrefscan(reconstruct(scan_info[:PATREFSCAN]; i_rep, ice, kw...)) for i_rep in 1:scan_info[:PATREFSCAN][:n_rep]]
