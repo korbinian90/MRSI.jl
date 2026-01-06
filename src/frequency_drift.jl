@@ -35,7 +35,21 @@ end
 
 function spec_max_freq(data::AbstractArray{T,2}; kwargs...) where {T}
     fit = [spec_max_freq(data[:,cha]; kwargs...) for cha in axes(data,2)]
-    return median(fit)
+    return truncated_mean(fit; trim_fraction=0.2)
+end
+
+"""
+    truncated_mean(x; trim_fraction=0.2)
+
+Compute the mean after removing `trim_fraction` of values from each tail.
+For 32 channels with trim_fraction=0.2, removes 6 lowest and 6 highest values.
+"""
+function truncated_mean(x; trim_fraction=0.2)
+    sorted = sort(x)
+    n = length(sorted)
+    trim_count = floor(Int, n * trim_fraction)
+    trimmed = sorted[(trim_count + 1):(n - trim_count)]
+    return mean(trimmed)
 end
 
 function fit_frequency(data)
