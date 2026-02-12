@@ -49,7 +49,7 @@ function noise_scaling_factor(scan_info)
     n_TI = max(header[:n_TI], 1) # workaround: n_TI is not set in header for old sequences
     
     online_dwelltime = scan_info[:ONLINE][:dwelltime]
-    points = get_n_points_on_circle(header)
+    points = get_n_points_on_circle(header, scan_info[:ONLINE][:oversampling_factor])    
 
     return  noise_dwelltime / (online_dwelltime * n_TI / points)
 end
