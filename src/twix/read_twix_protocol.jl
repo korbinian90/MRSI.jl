@@ -60,7 +60,7 @@ function parse_xprot(buffer)
 end
 
 function valid_name(str)
-    if !startswith(str, r"[A-Za-z]")
+    if isempty(str) || !isletter(first(str))
         return "x" * str
     end
     return str

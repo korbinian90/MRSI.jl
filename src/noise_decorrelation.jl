@@ -43,15 +43,15 @@ end
 # This is not required for the combined scan, since it is applied in refscan and image scan and is divided out in the end
 function noise_scaling_factor(scan_info)
     return 1
-    header = header_first_circle(scan_info)
+    # header = header_first_circle(scan_info)
 
-    noise_dwelltime = 10000 # currently hard-coded since it is not written in sequence
-    n_TI = max(header[:n_TI], 1) # workaround: n_TI is not set in header for old sequences
+    # noise_dwelltime = 10000 # currently hard-coded since it is not written in sequence
+    # n_TI = max(header[:n_TI], 1) # workaround: n_TI is not set in header for old sequences
     
-    online_dwelltime = scan_info[:ONLINE][:dwelltime]
-    points = get_n_points_on_circle(header, scan_info[:ONLINE][:oversampling_factor])    
+    # online_dwelltime = scan_info[:ONLINE][:dwelltime]
+    # points = get_n_points_on_circle(header, scan_info[:ONLINE][:oversampling_factor])    
 
-    return  noise_dwelltime / (online_dwelltime * n_TI / points)
+    # return  noise_dwelltime / (online_dwelltime * n_TI / points)
 end
 
 function header_first_circle(scan_info)

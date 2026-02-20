@@ -91,7 +91,7 @@ function get_masks(csi, info; brain_mask=nothing, lipid_mask=nothing, kw...)
     brain = if ispath(brain_mask)
         read_raw(brain_mask, sz) .!= 0        
     else
-        watermask(info[:filename])
+        intensity_mask(info[:filename])
     end
     lipid = if ispath(lipid_mask)
         read_raw(lipid_mask, sz) .!= 0

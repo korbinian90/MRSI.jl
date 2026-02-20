@@ -4,7 +4,7 @@ using TestItemRunner
     info = read_scan_info(file)[:ONLINE]
 
     # arrange all headers by circles
-    all_circles = MRSI.initialize_header_storage(info)
+    all_circles = MRSI.initialize_circle_array(info)
     for h in info[:headers]
         MRSI.store!(all_circles, h, info)
     end
