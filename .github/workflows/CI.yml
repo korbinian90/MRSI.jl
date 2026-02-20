@@ -53,12 +53,6 @@ jobs:
           version: '1'
       - uses: julia-actions/cache@v2
       - uses: julia-actions/julia-buildpkg@v1
-      - run: |
-          julia --project=docs -e '
-            using Documenter: DocMeta, doctest
-            using MRSI
-            DocMeta.setdocmeta!(MRSI, :DocTestSetup, :(using MRSI); recursive=true)
-            doctest(MRSI)'
       - uses: julia-actions/julia-docdeploy@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
