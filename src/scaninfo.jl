@@ -102,7 +102,7 @@ function create_individual_dict_from_twix(twix, type)
             :n_fid => twix["Meas"]["alICEProgramPara"][8],
             :n_frequency => twix["MeasYaps"]["sKSpace"]["lBaseResolution"],
             :n_part => twix["MeasYaps"]["sKSpace"]["lPartitions"],
-            :dwelltime => round(twix["MeasYaps"]["sRXSPEC"]["alDwellTime"][1] / 1e4) * 1e4, # in ns
+            :dwelltime => round(twix["MeasYaps"]["sRXSPEC"]["alDwellTime"][1] * twix["Dicom"]["flReadoutOSFactor"] / 1e4) * 1e4, # in ns
         )
     elseif type == :PATREFANDIMASCAN
         dwelltime = twix["Meas"]["alICEProgramPara"][18] * 1e3 # in ns
@@ -131,7 +131,7 @@ function create_individual_dict_from_twix(twix, type)
             :n_fid => twix["Meas"]["alICEProgramPara"][7],
             :n_frequency => twix["MeasYaps"]["sKSpace"]["lBaseResolution"],
             :n_part => twix["MeasYaps"]["sKSpace"]["lPartitions"],
-            :dwelltime => round(twix["MeasYaps"]["sRXSPEC"]["alDwellTime"][1] / 1e4) * 1e4, # in ns
+            :dwelltime => round(twix["MeasYaps"]["sRXSPEC"]["alDwellTime"][1] * twix["Dicom"]["flReadoutOSFactor"] / 1e4) * 1e4, # in ns
         )
     end
 end
