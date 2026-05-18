@@ -158,6 +158,22 @@ end
 
 reconstruct_like_ICE(f::AbstractString; kw...) = reconstruct_like_ICE(MRSI.read_scan_info(f; kw...); kw...)
 function reconstruct_like_ICE(scan_info::MeasurementInfo; ice=true, prescan=true, kw...)
+    # DAT protocol as default; caller can still override by passing the kwarg.
+    # Mirrors ICE's `m_b*Correction = !alICEProgramPara[N]`
+    # but only when the caller hasn't expressed a preference. Julia 1-indexed
+    # [13..15] = ICE 0-indexed [12..14]: freq_offset, freq_drift, grad_delay.
+    # Without these defaults, Julia's :per_TI default ran drift fits on DATs
+    # where ICE has drift disabled — see feedback_ice_julia_bisection_strategy.
+    kw = Dict{Symbol,Any}(kw...)
+    if !haskey(kw, :frequency_drift_correction) && !scan_info[:protocol_do_freq_drift_correction]
+        kw[:frequency_drift_correction] = nothing
+    end
+    if !haskey(kw, :do_freq_cor) && !scan_info[:protocol_do_freq_offset_correction]
+        kw[:do_freq_cor] = false
+    end
+    if !haskey(kw, :gradient_delay_us) && !scan_info[:protocol_do_grad_delay_correction]
+        kw[:gradient_delay_us] = [0.0+0.0im, 0.0+0.0im, 0.0+0.0im]
+    end
     kw = handle_prescans(scan_info; kw...)
 
     reco_scans = Dict{Symbol, Any}()

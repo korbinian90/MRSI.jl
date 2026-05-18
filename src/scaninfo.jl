@@ -97,6 +97,12 @@ function create_general_dict_from_twix(twix)
         :wipMemBlock_alFree_59 => twix["MeasYaps"]["sWipMemBlock"]["alFree"][59],
         :vec_size => twix["MeasYaps"]["sSpecPara"]["lVectorSize"],
         :n_compressed_coils => twix["Meas"]["alICEProgramPara"][10],
+        # ICE protocol flags — inverted logic mirroring the ICE protocol configuration.
+        # Julia is 1-indexed so [13]/[14]/[15] correspond to ICE's [12]/[13]/[14].
+        # Used by reconstruct_like_ICE to default kwargs to the protocol's intent.
+        :protocol_do_freq_offset_correction => twix["Meas"]["alICEProgramPara"][13] == 0,
+        :protocol_do_freq_drift_correction  => twix["Meas"]["alICEProgramPara"][14] == 0,
+        :protocol_do_grad_delay_correction  => twix["Meas"]["alICEProgramPara"][15] == 0,
     )
 end
 
