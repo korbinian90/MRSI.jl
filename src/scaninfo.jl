@@ -49,10 +49,14 @@ function read_scan_info(filename; old_headers=false, _...)
     headers = read_scan_headers(filename)
     scan_types = keys(headers)
 
-    if :PHASCOR in scan_types
-        general_scan_info[:n_compressed_coils] = max(1, min(general_scan_info[:n_compressed_coils], general_scan_info[:n_channels]))
+    # only compress if strictly between 0 and n_channels;
+    # otherwise no compression (keep all channels).
+    n_req = general_scan_info[:n_compressed_coils]
+    n_ch  = general_scan_info[:n_channels]
+    if :PHASCOR in scan_types && 0 < n_req < n_ch
+        general_scan_info[:n_compressed_coils] = n_req
     else
-        general_scan_info[:n_compressed_coils] = general_scan_info[:n_channels]
+        general_scan_info[:n_compressed_coils] = n_ch
     end
 
     for type in scan_types
