@@ -26,10 +26,12 @@ include("lipid_decon/lipid_suppression_L1.jl")
 include("lipid_decon/lipid_mask.jl")
 include("frequency_drift.jl")
 include("B0_estimation.jl")
+include("patient_affine.jl")
 
 export reconstruct, reconstruct_uncombined, reconstruct_like_ICE,
     read_scan_info,
     read_twix_protocol,
-    coil_combine, combine_prescan, combine_patrefscan
+    coil_combine, combine_prescan, combine_patrefscan,
+    build_patient_affine
 
 end
