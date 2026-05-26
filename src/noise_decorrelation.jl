@@ -10,12 +10,8 @@ function coil_compression_and_noise_decorrelation(scan_info, n_compressed_coils=
     end
 
     if do_noise_decorrelation
-        if old_headers
-            @warn "noise decorrelation currently not working with old headers"
-        else
-            noise_matrix_cholesky = noise_decorrelation(scan_info, channel_mixing_matrix)
-            channel_mixing_matrix /= noise_matrix_cholesky
-        end
+        noise_matrix_cholesky = noise_decorrelation(scan_info, channel_mixing_matrix)
+        channel_mixing_matrix /= noise_matrix_cholesky
     end
 
     return channel_mixing_matrix
