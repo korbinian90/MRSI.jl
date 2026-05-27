@@ -7,7 +7,7 @@ function density_compensation!(data, info; do_hamming_filter=true, do_hamming_fi
         dcf *= hamming_filter(radius_normalized(info))
     end
 
-    if do_hamming_filter_z && info[:n_part] > 1
+    if (do_hamming_filter_z === true || do_hamming_filter_z === :ice) && info[:n_part] > 1
         dcf *= hamming_filter_kernel_z(info[:n_part])[info[:part]]
     end
 

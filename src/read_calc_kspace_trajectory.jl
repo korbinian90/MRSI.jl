@@ -28,5 +28,6 @@ radius_normalized(c::Circle) = abs(read_first_kspace_coordinate_normalized(c))
 radius_normalized(head::ScanHeaderVD, info) = abs(read_first_kspace_coordinate_normalized(head, info))
 
 function gradient_delay_to_rad(gradient_delay_us, c::Circle)
-    return -gradient_delay_us[min(c[:n_TI], 3)] * 10^-6 * 2pi * (1E9 / c[:dwelltime]) / c[:n_TI]
+    idx = length(gradient_delay_us) >= max_n_circles(c.info) ? c[:circle] : min(c[:n_TI], length(gradient_delay_us))
+    return -gradient_delay_us[idx] * 10^-6 * 2pi * (1E9 / c[:dwelltime]) / c[:n_TI]
 end

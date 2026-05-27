@@ -12,9 +12,9 @@ Set `old_headers=false` (default) for newer dat files; set to `true` for older d
 Set `lipid_decon=nothing` (default), or `:L1`/`:L2` to perform lipid decontamination.
 Set `n_compressed_coils=:from_dat` (default), or specify the number of compressed coils. Use `0` to disable coil compression.
 Set `do_noise_decorrelation=true` (default) to enable noise decorrelation.
-Set `gradient_delay_us=[12.42+10.27im, 12.38+10.75im, 10.14+8.99im]` (default) to apply gradient delay correction or deactivate with [0,0,0].
+Set `gradient_delay_us=[12.42+10.27im, 12.38+10.75im, 10.14+8.99im]` (default, length-3) to apply gradient delay correction, or deactivate with `[0,0,0]`. Pass a complex vector of length `n_circles` to apply a per-ring delay.
 Set `do_hamming_filter=true` (default) to apply a Hamming filter in-plane.
-Set `do_hamming_filter_z=true` (default) to apply a Hamming filter in the z-direction.
+Set `do_hamming_filter_z` to `true`/`:ice` (default, per-partition scalar in k-space), `:matlab` (post-FT, pre-coil-combine), or `false` to disable.
 Set `do_fov_shift=true` (default) to apply FOV shift correction.
 Set `do_freq_cor=true` (default) to apply frequency correction.
 Set `do_dens_comp=true` (default) to apply density compensation.
@@ -56,15 +56,19 @@ function handle_prescans(scan_info::MeasurementInfo; frequency_drift_correction=
     return kw
 end
 
-function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=true, ref_point_for_combine=5, zero_fill=false, brain_mask=nothing, do_B0_correction=false, kw...)
-    refscan = reconstruct(scan_info[:PATREFSCAN]; i_rep, kw...)
-    csi = reconstruct(scan_info[:ONLINE]; i_rep, kw...)
+function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=true, ref_point_for_combine=5, zero_fill=false, brain_mask=nothing, do_B0_correction=false, do_hamming_filter_z=true, kw...)
+    refscan = reconstruct(scan_info[:PATREFSCAN]; i_rep, do_hamming_filter_z, kw...)
+    csi = reconstruct(scan_info[:ONLINE]; i_rep, do_hamming_filter_z, kw...)
 
     if !isnothing(lipid_decon)
         if isnothing(brain_mask)
             brain_mask = brain_mask_from_csi(csi, refscan, scan_info[:ONLINE])
         end
         lipid_suppression!(csi, brain_mask, scan_info[:ONLINE]; type=lipid_decon, kw...)
+    end
+
+    if do_hamming_filter_z === :matlab && size(csi, 3) > 1
+        hamming_filter_z!(csi)
     end
 
     if combine == true
@@ -173,6 +177,9 @@ function reconstruct_like_ICE(scan_info::MeasurementInfo; ice=true, prescan=true
     end
     if !haskey(kw, :gradient_delay_us) && !scan_info[:protocol_do_grad_delay_correction]
         kw[:gradient_delay_us] = [0.0+0.0im, 0.0+0.0im, 0.0+0.0im]
+    end
+    if !haskey(kw, :do_hamming_filter_z)
+        kw[:do_hamming_filter_z] = :ice
     end
     kw = handle_prescans(scan_info; kw...)
 
