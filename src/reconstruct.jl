@@ -7,6 +7,7 @@ Set `mmap` to `:auto` (default), `false` (compute in RAM), or a filename/folder 
 Set `datatype` to the desired output type (default: `ComplexF32`).
 Coil combine is performed automatically for AC datasets. Set `combine=true` (default) or `false` to force coil combination (including normalization by the patrefscan).
 Set `ref_point_for_combine=5` (default) to choose the reference point for coil combination.
+Set `combine_method=:musical` (default) for sensitivity-corrected MUSICAL, or `:phase_only` to apply only the refscan phase (`|weights|=1`) — matches `MRSI_Reconstruction.m` single-channel "Phase VC" branch.
 Set `ice=false` (default) to read radii for density compensation from headers, or `true` to use calculated radii.
 Set `old_headers=false` (default) for newer dat files; set to `true` for older dat files with part and circle stored in LIN.
 Set `lipid_decon=nothing` (default), or `:L1`/`:L2` to perform lipid decontamination.
@@ -56,7 +57,7 @@ function handle_prescans(scan_info::MeasurementInfo; frequency_drift_correction=
     return kw
 end
 
-function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=true, ref_point_for_combine=5, zero_fill=false, brain_mask=nothing, do_B0_correction=false, do_hamming_filter_z=true, kw...)
+function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=true, ref_point_for_combine=5, combine_method=:musical, zero_fill=false, brain_mask=nothing, do_B0_correction=false, do_hamming_filter_z=true, kw...)
     refscan = reconstruct(scan_info[:PATREFSCAN]; i_rep, do_hamming_filter_z, kw...)
     csi = reconstruct(scan_info[:ONLINE]; i_rep, do_hamming_filter_z, kw...)
 
@@ -72,7 +73,7 @@ function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=t
     end
 
     if combine == true
-        csi = coil_combine(csi, refscan; ref_point_for_combine)
+        csi = coil_combine(csi, refscan; ref_point_for_combine, combine_method)
         GC.gc() # Garbage collection should delete the temporary mmap file
     end
 
@@ -195,4 +196,34 @@ function reconstruct_like_ICE(scan_info::MeasurementInfo; ice=true, prescan=true
     reco_scans[:ONLINE] = [reconstruct_repetition(scan_info, i_rep; ice, kw...) for i_rep in 1:scan_info[:ONLINE][:n_rep]]
 
     return reco_scans
+end
+
+reconstruct_like_MATLAB_full(f::AbstractString; old_headers=false, kw...) =
+    reconstruct_like_MATLAB_full(read_scan_info(f; old_headers); old_headers, kw...)
+
+"""
+    reconstruct_like_MATLAB_full(file; ref_point_for_combine=4, do_hamming_filter_z=:matlab, combine_method=nothing, final_scale=1.0e5, ...)
+
+Reconstruct using defaults that match the full Part1 `MRSI_Reconstruction.m`
+output (the pipeline that produces `CombinedCSI.mat`).
+
+Warning: For single-channel there is a scale difference, since AutoScale is not implemented.
+"""
+function reconstruct_like_MATLAB_full(scan_info::MeasurementInfo;
+        ref_point_for_combine = 4,
+        do_hamming_filter_z = :matlab,
+        combine_method = :matlab,
+        final_scale = 1.0e5,
+        kw...)
+    if combine_method === :matlab
+        combine_method = scan_info[:ONLINE][:n_channels] == 1 ? :phase_only : :musical
+    end
+    kw = handle_prescans(scan_info; kw...)
+    csi_list = [reconstruct_repetition(scan_info, i_rep;
+                    ref_point_for_combine, do_hamming_filter_z, combine_method, kw...)
+                for i_rep in 1:scan_info[:ONLINE][:n_rep]]
+    if final_scale != 1
+        csi_list = [csi .* eltype(csi)(final_scale) for csi in csi_list]
+    end
+    return length(csi_list) == 1 ? csi_list[1] : csi_list
 end

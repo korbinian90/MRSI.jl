@@ -1,6 +1,24 @@
-function coil_combine(data, refscan; ref_point_for_combine=5)
+"""
+    coil_combine(data, refscan; ref_point_for_combine=5, combine_method=:musical)
+
+Coil-combine `data` against `refscan` weights taken at FID point `ref_point_for_combine`.
+
+`combine_method`:
+- `:musical` (default): sensitivity-corrected MUSICAL, `data * conj(refscan_pt) / sum_c |refscan_pt|^2`.
+- `:phase_only`: weights normalized to unit magnitude before combining, `data * exp(-i*phase(refscan_pt))`,
+  then scaled by `1/n_channels`. Matches `MRSI_Reconstruction.m:966-970` "Phase VC" branch which
+  fires for single-channel acquisitions (volume-coil scans). Reproduces a `CombinedCSI.mat`
+  written by the full MATLAB pipeline only when the dataset has `n_channels == 1`.
+"""
+function coil_combine(data, refscan; ref_point_for_combine=5, combine_method=:musical)
     pt = max(1, min(ref_point_for_combine, size(refscan, 4))) # between 1 and length of time dimension
     coil_weight = conj(refscan[:, :, :, [pt], :])
+    if combine_method === :phase_only
+        coil_weight = coil_weight ./ abs.(coil_weight)
+        coil_weight[.!isfinite.(coil_weight)] .= 0
+    elseif combine_method !== :musical
+        throw(ArgumentError("combine_method must be :musical or :phase_only, got $(repr(combine_method))"))
+    end
     combined = combine(data, coil_weight)
     return combined .* scaling(coil_weight)
 end
