@@ -198,6 +198,72 @@ function reconstruct_like_ICE(scan_info::MeasurementInfo; ice=true, prescan=true
     return reco_scans
 end
 
+const GYRO_MAGNETIC_RATIO_OVER_TWO_PI_2H = 6.536 # MHz/T, 2H (deuterium)
+
+"""
+    reco = reconstruct_deuterium(file; n_fid=nothing, gyromagnetic_ratio=6.536,
+                                 gradient_delay=[0,0,0], datatype=ComplexF32, mmap=false, kw...)
+
+Reconstruct a single-channel deuterium (2H) CRT-MRSI dat file. It
+shares all the lower-level recon steps (FOV shift,
+density compensation, in-plane DFT, slice FFT) but adapted for a DMI protocol
+that (a) has no `:PATREFSCAN` for coil-combine normalization, (b) does not set
+`alICEProgramPara[7]` (so `n_fid` must be derived from the actual ADC data),
+(c) is acquired on the 2H nucleus (different gyromagnetic ratio for k-space
+scaling / density compensation), and (d) has no meaningful 1H-tuned gradient
+delays or frequency-offset/drift corrections.
+
+Returns `Dict(:ONLINE => [csi])` with `csi` of shape `(nx, ny, nz, n_fid, 1)`,
+matching `reconstruct_like_ICE`'s `:ONLINE` entry so it is a drop-in sibling.
+
+- `n_fid=nothing` (default) derives the FID length from the data; pass an integer to override.
+- `gradient_delay=[0,0,0]` disables gradient-delay correction (1H-tuned delays are
+  meaningless for 3T 2H). Pass a complex vector to apply a calibration.
+- `do_freq_cor=true` (default) applies the frequency-offset correction;
+- Noise decorrelation and coil compression are skipped (single channel).
+"""
+reconstruct_deuterium(f::AbstractString; kw...) = reconstruct_deuterium(read_scan_info(f); kw...)
+function reconstruct_deuterium(scan_info::MeasurementInfo;
+        n_fid = nothing,
+        gradient_delay = [0.0+0.0im, 0.0+0.0im, 0.0+0.0im],
+        ice = true,
+        do_freq_cor = true,
+        zero_fill = false,
+        kw...)
+
+    main_scan = scan_info[:ONLINE]
+
+    # Radii / k-space scaling are nucleus-dependent. The file entry parses with the
+    # 2H gyromagnetic ratio (read_scan_info), so the radii are already correct here.
+    # This guard only fires if a caller hands in an info parsed with a different
+    # (e.g. 1H) ratio -- then fix it and recompute; the normal path is a no-op.
+    if gyromagnetic_ratio(main_scan) != GYRO_MAGNETIC_RATIO_OVER_TWO_PI_2H
+        scan_info[:gyromagnetic_ratio] = GYRO_MAGNETIC_RATIO_OVER_TWO_PI_2H
+        main_scan[:radii] = read_radii(main_scan)
+    end
+
+    # The DMI protocol leaves alICEProgramPara[7] = 0, so ONLINE[:n_fid] falls back
+    # to the zero-filled vec_size (wrong). Derive the acquired FID length from the
+    # data unless the caller supplied one.
+    main_scan[:n_fid] = isnothing(n_fid) ? calculate_n_fid(main_scan) : n_fid
+
+    # Single 2H channel + no PHASCOR: coil compression / noise decorrelation and
+    # frequency-drift correction are prescan-path (handle_prescans) options that do
+    # not apply here. Rather than expose dead knobs, this function bypasses that path
+    # and forces the off-states directly: identity channel mixing and
+    # frequency_drift=nothing.
+    csi = reconstruct(main_scan; ice, do_fov_shift=true, do_freq_cor,
+                      gradient_delay_us=gradient_delay, channel_mixing_matrix=I(main_scan[:n_channels]),
+                      frequency_drift=nothing, kw...)
+
+    if zero_fill
+        filled_size = (size(csi)[1:3]..., scan_info[:ONLINE][:vec_size], size(csi, 5))
+        csi = PaddedView(0, csi, filled_size[1:ndims(csi)])
+    end
+
+    return Dict{Symbol,Any}(:ONLINE => [csi])
+end
+
 reconstruct_like_MATLAB_full(f::AbstractString; old_headers=false, kw...) =
     reconstruct_like_MATLAB_full(read_scan_info(f; old_headers); old_headers, kw...)
 

@@ -38,13 +38,43 @@ Base.setindex!(info::ScanInfo, value, key::Symbol) = haskey(info.individual, key
 Base.haskey(info::ScanInfo, key::Symbol) = haskey(info.general, key) || haskey(info.individual, key)
 Base.keys(info::ScanInfo) = vcat(keys(info.general), keys(info.individual))
 
-function read_scan_info(filename; old_headers=false, _...)
+# Auto-detect the nucleus gyromagnetic ratio (gamma/2pi, MHz/T) from the protocol via
+# larmor frequency / nominal B0. This is robust to a mislabeled tNucleus (DMI
+# protocols can leave it "17O"); it snaps to the nearest known nucleus so 1H
+# reproduces the exact historical constant. Falls back to 1H if the fields are absent.
+function detect_gyromagnetic_ratio(twix)
+    known = (GYRO_MAGNETIC_RATIO_OVER_TWO_PI,     # 1H
+             GYRO_MAGNETIC_RATIO_OVER_TWO_PI_2H,  # 2H
+             10.7084,   # 13C
+             40.0776,   # 19F
+             11.2625,   # 23Na
+             17.2515,   # 31P
+             5.7720)    # 17O
+    try
+        freq_mhz = twix["MeasYaps"]["sTXSPEC"]["asNucleusInfo"][1]["lFrequency"] / 1e6
+        b0 = twix["MeasYaps"]["sProtConsistencyInfo"]["flNominalB0"]
+        implied = freq_mhz / b0
+        _, i = findmin(g -> abs(g - implied), known)
+        return known[i]
+    catch e
+        @warn "Could not auto-detect nucleus (gamma) from protocol; defaulting to 1H" exception = e
+        return GYRO_MAGNETIC_RATIO_OVER_TWO_PI
+    end
+end
+
+function read_scan_info(filename; old_headers=false, gyromagnetic_ratio=nothing, _...)
     measurement_info = Dict{Symbol, ScanInfo}()
     checkVD(filename) || error("only implemented for VD files")
         
     twix = read_twix_protocol(filename)
     general_scan_info = create_general_dict_from_twix(twix)
     general_scan_info[:filename] = filename
+    # Set the nucleus gyromagnetic ratio BEFORE the radii are computed below
+    # (read_radii -> max_r reads it via gyromagnetic_ratio(info)), so they are
+    # correct for the nucleus immediately. Auto-detected from the protocol by
+    # default (larmor frequency / B0); pass `gyromagnetic_ratio` to override. 1H
+    # snaps to the exact historical constant, so existing 1H callers are unchanged.
+    general_scan_info[:gyromagnetic_ratio] = isnothing(gyromagnetic_ratio) ? detect_gyromagnetic_ratio(twix) : gyromagnetic_ratio
 
     headers = read_scan_headers(filename)
     scan_types = keys(headers)
@@ -155,7 +185,9 @@ function pos_as_vector(entry, type)
 end
 
 max_n_circles(info) = info[:n_frequency] ÷ 2
-max_r(info) = max_r(info[:n_frequency], info[:fov_readout])
+# Optional per-scan nucleus override. Defaults to the 1H global so every existing
+gyromagnetic_ratio(info) = haskey(info, :gyromagnetic_ratio) ? info[:gyromagnetic_ratio] : GYRO_MAGNETIC_RATIO_OVER_TWO_PI
+max_r(info) = max_r(info[:n_frequency], info[:fov_readout], gyromagnetic_ratio(info))
 circles_per_part(info) = calculate_n_circles_per_part(info[:n_part], max_n_circles(info))
 read_radii(info) = [radius_normalized(info[:headers][findfirst(h -> h[:circle] == i, info[:headers])], info) for i in 1:max_n_circles(info)]
 get_max_points_on_circle(info) = maximum([get_n_points_on_circle(h, info[:oversampling_factor]) for h in info[:headers]])
@@ -169,8 +201,8 @@ function calculate_n_circles_per_part(n_part, max_n_circles)
     return [n_circles(part) for part in -part_max:part_max]
 end
 
-function max_r(n_grid, fov_read)
-    delta_gm = 1e6 / (fov_read * GYRO_MAGNETIC_RATIO_OVER_TWO_PI)
+function max_r(n_grid, fov_read, gyro=GYRO_MAGNETIC_RATIO_OVER_TWO_PI)
+    delta_gm = 1e6 / (fov_read * gyro)
     max_r = delta_gm * n_grid / 2
     return max_r
 end
@@ -184,6 +216,7 @@ mutable struct Circle
     info
 end
 Circle(info) = Circle(nothing, info)
+Base.haskey(c::Circle, s::Symbol) = haskey(c.info, s)
 function Base.getindex(c::Circle, s::Symbol)
     h = first(first(first(c.headers)))
     if haskey(c.info, s) # look in info
