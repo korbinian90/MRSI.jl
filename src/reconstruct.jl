@@ -192,7 +192,11 @@ function reconstruct_like_ICE(scan_info::MeasurementInfo; ice=true, prescan=true
             @warn "Could not reconstruct and combine PATREFANDIMASCAN"
         end
     end
-    reco_scans[:PATREFSCAN] = [combine_patrefscan(reconstruct(scan_info[:PATREFSCAN]; i_rep, ice, kw...)) for i_rep in 1:scan_info[:PATREFSCAN][:n_rep]]
+    # combine_patrefscan takes an RSOS over channels and discards the phase, so
+    # the uncombined scans are kept as well: B0 estimation needs the phase.
+    patrefscans = [reconstruct(scan_info[:PATREFSCAN]; i_rep, ice, kw...) for i_rep in 1:scan_info[:PATREFSCAN][:n_rep]]
+    reco_scans[:PATREFSCAN_UNCOMBINED] = patrefscans
+    reco_scans[:PATREFSCAN] = combine_patrefscan.(patrefscans)
     reco_scans[:ONLINE] = [reconstruct_repetition(scan_info, i_rep; ice, kw...) for i_rep in 1:scan_info[:ONLINE][:n_rep]]
 
     return reco_scans
