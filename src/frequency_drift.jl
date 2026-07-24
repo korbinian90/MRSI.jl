@@ -11,7 +11,7 @@ end
 
 function freq_fit_Hz(scan_info::MeasurementInfo; freq_drift_precision=2*16384)
     data = MRSI.read_direct(scan_info[:PHASCOR])
-    return spec_max_freq.(data; len=freq_drift_precision)
+    return spec_max_freq.(data; larmor_frequency=scan_info[:larmor_frequency], len=freq_drift_precision)
 end
 
 function zerofilling(d, len=16384)
@@ -20,14 +20,15 @@ function zerofilling(d, len=16384)
     return filled
 end
 
-function spec_max_freq(data; dwelltime=90000, len=16384, max_drift=500)
+function spec_max_freq(data; larmor_frequency, dwelltime=90000, len=16384, max_drift_ppm=1.7)
     filled = zerofilling(data, len)
-    spec = fftshift(fft(filled))    
+    spec = fftshift(fft(filled))
     mid = (length(spec) ÷ 2) + 1
-    # restrict search range to avoid finding the fat peak
+    # The lipid peak sits a fixed ppm below water, so exclude it by a ppm offset;
+    # a fixed-Hz cutoff would only clear it at high field.
+    max_drift = max_drift_ppm * larmor_frequency / 1e6
     drift_range = max_drift * (dwelltime / 1e9) * length(spec)
     search_range = round(Int, max(1, mid - drift_range)):length(spec)
-    # find the maximum peak in the search range
     ind = findmax(abs.(spec[search_range]))[2] + first(search_range) - 1
     freq = (ind - mid) / (dwelltime / 1e9) / length(spec)
     return -freq
