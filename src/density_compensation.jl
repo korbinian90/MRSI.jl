@@ -1,7 +1,12 @@
-function density_compensation!(data, info; do_hamming_filter=true, do_hamming_filter_z=true, ice=false)
-    areas = calculate_effective_area_per_circle(get_radii(info; ice))
+function density_compensation!(data, info; do_hamming_filter=true, do_hamming_filter_z=true, ice=false, effective_area=true)
+    dcf = number_of_points_correction(info; ice)
 
-    dcf = areas[info[:circle]] * number_of_points_correction(info; ice)
+    # A density-weighted acquisition varies the radial sample density on purpose,
+    # so compensating it (and then re-applying a filter) would undo the intended
+    # apodization -- see density_weighted.jl.
+    if effective_area
+        dcf *= calculate_effective_area_per_circle(get_radii(info; ice))[info[:circle]]
+    end
 
     if do_hamming_filter
         dcf *= hamming_filter(radius_normalized(info))

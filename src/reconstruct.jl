@@ -115,7 +115,7 @@ function reconstruct(info::ScanInfo; datatype=ComplexF32, mmap=:auto, i_rep=1, k
 end
 
 # Returns [n_freq, n_phase, n_points, n_channels]
-function reconstruct(c::Circle; datatype=ComplexF32, channel_mixing_matrix=I(c[:n_channels]), ice=false, do_fov_shift=true, do_freq_cor=true, do_dens_comp=true, do_hamming_filter=true, do_hamming_filter_z=true, conj_in_beginning=true, gradient_delay_us=[12.42+10.27im, 12.38+10.75im, 10.14+8.99im], frequency_offset_correction_fill_factor=2, frequency_drift=nothing, kw...)
+function reconstruct(c::Circle; datatype=ComplexF32, channel_mixing_matrix=I(c[:n_channels]), ice=false, do_fov_shift=true, do_freq_cor=true, do_dens_comp=true, do_hamming_filter=true, do_hamming_filter_z=true, effective_area=true, conj_in_beginning=true, gradient_delay_us=[12.42+10.27im, 12.38+10.75im, 10.14+8.99im], frequency_offset_correction_fill_factor=2, frequency_drift=nothing, kw...)
     kdata = read_data(c, channel_mixing_matrix, frequency_drift, datatype)
 
     if do_fov_shift
@@ -128,7 +128,7 @@ function reconstruct(c::Circle; datatype=ComplexF32, channel_mixing_matrix=I(c[:
         frequency_offset_correction!(kdata, c; fill_factor=frequency_offset_correction_fill_factor)
     end
     if do_dens_comp
-        density_compensation!(kdata, c; do_hamming_filter, do_hamming_filter_z, ice)
+        density_compensation!(kdata, c; do_hamming_filter, do_hamming_filter_z, ice, effective_area)
     end
 
     csi = fourier_transform(kdata, c, gradient_delay_us)
@@ -220,7 +220,11 @@ delays or frequency-offset/drift corrections.
 Returns `Dict(:ONLINE => [csi])` with `csi` of shape `(nx, ny, nz, n_fid, 1)`,
 matching `reconstruct_like_ICE`'s `:ONLINE` entry so it is a drop-in sibling.
 
-- `n_fid=nothing` (default) derives the FID length from the data; pass an integer to override.
+Density-weighted acquisitions (non-uniform partition sampling, detected from the
+per-ADC kz in the MDH) are dispatched to `reconstruct_density_weighted`.
+
+- `n_fid=nothing` (default) takes the FID length from `alICEProgramPara[7]` and
+  derives it from the ADC data only if the protocol leaves it at 0; pass an integer to override.
 - `gradient_delay=[0,0,0]` disables gradient-delay correction (1H-tuned delays are
   meaningless for 3T 2H). Pass a complex vector to apply a calibration.
 - `do_freq_cor=true` (default) applies the frequency-offset correction;
@@ -246,19 +250,24 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
         main_scan[:radii] = read_radii(main_scan)
     end
 
-    # The DMI protocol leaves alICEProgramPara[7] = 0, so ONLINE[:n_fid] falls back
-    # to the zero-filled vec_size (wrong). Derive the acquired FID length from the
-    # data unless the caller supplied one.
-    main_scan[:n_fid] = isnothing(n_fid) ? calculate_n_fid(main_scan) : n_fid
+    main_scan[:n_fid] = determine_n_fid(main_scan, n_fid)
 
     # Single 2H channel + no PHASCOR: coil compression / noise decorrelation and
     # frequency-drift correction are prescan-path (handle_prescans) options that do
     # not apply here. Rather than expose dead knobs, this function bypasses that path
     # and forces the off-states directly: identity channel mixing and
     # frequency_drift=nothing.
-    csi = reconstruct(main_scan; ice, do_fov_shift=true, do_freq_cor,
-                      gradient_delay_us=gradient_delay, channel_mixing_matrix=I(main_scan[:n_channels]),
-                      frequency_drift=nothing, kw...)
+    shared = (; do_fov_shift=true, do_freq_cor, gradient_delay_us=gradient_delay,
+              channel_mixing_matrix=I(main_scan[:n_channels]), frequency_drift=nothing)
+
+    csi = if is_density_weighted(main_scan)
+        # The nominal n_frequency/2 circles and the analytic circles-per-partition
+        # layout do not hold here, so the radii have to cover every acquired circle.
+        main_scan[:radii] = read_radii(main_scan, n_circles_acquired(main_scan))
+        reconstruct_density_weighted(main_scan; shared..., kw...)
+    else
+        reconstruct(main_scan; ice, shared..., kw...)
+    end
 
     if zero_fill
         filled_size = (size(csi)[1:3]..., scan_info[:ONLINE][:vec_size], size(csi, 5))
@@ -266,6 +275,22 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
     end
 
     return Dict{Symbol,Any}(:ONLINE => [csi])
+end
+
+"""
+    determine_n_fid(info, n_fid)
+
+FID length precedence: explicit argument, then the protocol
+(`alICEProgramPara[7]`, which the DMI sequence fills since 2026-07-17), then
+derived from the acquired ADC points. The protocol entry is 0 on older DMI
+files, where the fallback `vec_size` would be the zero-filled length, not the
+acquired one.
+"""
+function determine_n_fid(info::ScanInfo, n_fid)
+    isnothing(n_fid) || return n_fid
+    from_protocol = info[:n_fid]
+    from_protocol > 0 && return from_protocol
+    return calculate_n_fid(info)
 end
 
 reconstruct_like_MATLAB_full(f::AbstractString; old_headers=false, kw...) =
