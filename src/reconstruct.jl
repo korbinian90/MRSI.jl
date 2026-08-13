@@ -229,6 +229,11 @@ per-ADC kz in the MDH) are dispatched to `reconstruct_density_weighted`.
   meaningless for 3T 2H). Pass a complex vector to apply a calibration.
 - `do_freq_cor=true` (default) applies the frequency-offset correction;
 - Noise decorrelation and coil compression are skipped (single channel).
+- `denoise=false` (default) leaves the reconstruction untouched, which is what
+  keeps this path numerically identical to the ICE pipeline. `denoise=true`
+  applies tensor MP-PCA with the settings of the MATLAB reference MRSI_Reconstruction.m
+  (a `nx/4` cubic patch, modes `{t, coil, xy, z}`); pass a NamedTuple to
+  override any `denoise_tmppca` keyword.
 """
 reconstruct_deuterium(f::AbstractString; kw...) = reconstruct_deuterium(read_scan_info(f); kw...)
 function reconstruct_deuterium(scan_info::MeasurementInfo;
@@ -237,6 +242,7 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
         ice = true,
         do_freq_cor = true,
         zero_fill = false,
+        denoise = false,
         kw...)
 
     main_scan = scan_info[:ONLINE]
@@ -269,12 +275,30 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
         reconstruct(main_scan; ice, shared..., kw...)
     end
 
+    # denoise the acquired FID, before any spectral zero fill
+    csi = denoise_reconstruction(csi, denoise)
+
     if zero_fill
         filled_size = (size(csi)[1:3]..., scan_info[:ONLINE][:vec_size], size(csi, 5))
         csi = PaddedView(0, csi, filled_size[1:ndims(csi)])
     end
 
     return Dict{Symbol,Any}(:ONLINE => [csi])
+end
+
+"""
+    denoise_reconstruction(csi, denoise)
+
+Apply tensor MP-PCA to a reconstructed `(nx, ny, nz, n_fid, n_channels)` volume.
+`false` is a no-op, `true` uses the settings of MRSI_Reconstruction.m,
+and a NamedTuple overrides individual `denoise_tmppca` keywords.
+"""
+denoise_reconstruction(csi, denoise::Bool) = denoise ? denoise_reconstruction(csi, (;)) : csi
+function denoise_reconstruction(csi, denoise::NamedTuple)
+    patch = size(csi, 1) ÷ 4   # shape recommended by Christensen et al. 2023
+    defaults = (; window=(patch, patch, patch), indices=[[4], [5], [1, 2], [3]])
+    options = merge(defaults, denoise)
+    return first(denoise_tmppca(csi, options.window; Base.structdiff(options, (; window=0))...))
 end
 
 """

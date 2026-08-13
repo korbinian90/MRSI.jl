@@ -20,6 +20,7 @@ include("noise_decorrelation.jl")
 include("mmap.jl")
 include("masking.jl")
 include("density_weighted.jl")
+include("tmppca.jl")
 include("reconstruct.jl")
 include("lipid_decon/lipid_suppression.jl")
 include("lipid_decon/lipid_suppression_L2.jl")
@@ -30,7 +31,7 @@ include("B0_estimation.jl")
 include("patient_affine.jl")
 
 export reconstruct, reconstruct_uncombined, reconstruct_like_ICE, reconstruct_deuterium, reconstruct_like_MATLAB_full,
-    reconstruct_density_weighted,
+    reconstruct_density_weighted, denoise_tmppca,
     read_scan_info,
     read_twix_protocol,
     coil_combine, combine_prescan, combine_patrefscan,
