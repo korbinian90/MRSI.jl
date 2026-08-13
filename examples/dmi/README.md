@@ -1,0 +1,180 @@
+# Deuterium (DMI) reconstruction with MRSI.jl
+
+Getting started guide for reconstructing 2H CRT-MRSI data, written for someone who
+has never used Julia. Everything below takes about 15 minutes the first time.
+
+This is the same reconstruction the ICE pipeline runs on the scanner. The two are
+verified against each other on both 7T DMI datasets (equidistant and density
+weighted) and agree to within numerical precision.
+
+
+## 1. Install Julia
+
+macOS or Linux, in a terminal:
+
+```sh
+curl -fsSL https://install.julialang.org | sh
+```
+
+Windows: `winget install julia -s msstore`, or download from https://julialang.org/downloads/
+
+Close and reopen the terminal afterwards, then check it worked:
+
+```sh
+julia --version
+```
+
+Nothing else needs installing. Julia fetches its own dependencies in step 3.
+
+
+## 2. Get the code
+
+The repository is private, so GitHub will ask you to authenticate. The simplest
+route is the GitHub CLI (`brew install gh` on macOS, then `gh auth login`), or an
+SSH key if you already have one set up.
+
+```sh
+git clone https://github.com/korbinian90/MRSI.jl.git
+cd MRSI.jl
+```
+
+
+## 3. Install the dependencies
+
+From inside the `MRSI.jl` folder:
+
+```sh
+julia --project=. -e 'using Pkg; Pkg.instantiate()'
+```
+
+`--project=.` tells Julia to use this repository's environment. You need it on
+every command below. This step downloads packages and takes a few minutes once.
+
+Optional, if you want the result written as a `.mat` file:
+
+```sh
+julia --project=. -e 'using Pkg; Pkg.add("MAT")'
+```
+
+
+## 4. Reconstruct
+
+```sh
+julia --project=. examples/dmi/reconstruct_dmi.jl /path/to/meas_MID00020_....dat
+```
+
+On your density-weighted 7T dataset this prints:
+
+```
+grid              22 x 22 x 21
+FID points        96
+larmor frequency  45.625552 MHz
+gyromagnetic ratio  6.536 MHz/T (2H = 6.536, 1H = 42.577)
+density weighted  true
+csi (22, 22, 21, 96, 1)  = (x, y, z, FID, coil)
+spectral width    380.23 Hz over 96 points
+central voxel peak at 4.89 ppm
+wrote meas_MID00020_..._csi.mat
+```
+
+The `.mat` goes into the directory you ran the command from (pass a second
+argument to choose another one). It loads straight into MATLAB:
+
+```matlab
+d = load('meas_MID00020_..._csi.mat');
+size(d.csi)     % 22 22 21 96   (MATLAB drops the trailing singleton coil dim)
+```
+
+Note the array is `single` precision, so use `double(d.csi)` if you need doubles.
+
+Expect roughly a minute for the first reconstruction, most of which is Julia
+compiling itself. A second run in the same session takes about 15 seconds.
+
+
+## 5. What you get
+
+`csi` has dimensions **(x, y, z, FID, coil)**, the same order as `csi.Data` in
+your `MRSI_Reconstruction.m`.
+
+It holds **FIDs, not spectra**. Take an FFT along dimension 4 for the spectrum,
+which is what the script does before reporting the peak position:
+
+```julia
+spectra = MRSI.fftshift(MRSI.fft(csi, 4), 4)
+```
+
+The ppm axis is built assuming the carrier sits on the HDO water line at 4.8 ppm.
+Adjust that reference in the script if your protocol places it elsewhere.
+
+Two things are handled automatically and need no flags:
+
+- **The nucleus.** The gyromagnetic ratio is detected from the larmor frequency
+  and B0, so the mislabelled `tNucleus` entry in the protocol does no harm.
+- **Density weighting.** If the sequence wrote per-ADC kz into ICE parameters
+  9/10/11, the reconstruction detects it and does a non-uniform DFT along z
+  instead of the slice FFT. `density weighted true/false` in the output tells you
+  which path ran.
+
+
+## 6. Denoising
+
+`denoise=true` runs tensor MP-PCA, the same `denoise_recursive_tensor.m` you sent,
+with the settings from your `MRSI_Reconstruction.m` (an `nx/4` cubic patch,
+tensor modes `{t, coil, xy, z}`):
+
+```julia
+csi = reconstruct_deuterium(dat; denoise=true)[:ONLINE][1]
+```
+
+The port was checked against your MATLAB code on both of your datasets and agrees
+to 8e-15, so it is the same numbers, not an approximation. On the density-weighted
+volume it removes about 9 % of the norm at a median estimated SNR gain of 1.5, and
+takes roughly 90 seconds.
+
+It is **off by default** on purpose, so the Julia and ICE reconstructions stay
+bit-comparable. Turn it on when you want denoised output.
+
+To change the patch size or the mode grouping, pass a named tuple instead of
+`true`:
+
+```julia
+csi = reconstruct_deuterium(dat; denoise=(; window=(3, 3, 3)))[:ONLINE][1]
+```
+
+
+## 7. Working interactively
+
+Re-running the script recompiles and re-reads the file every time. For real work
+it is nicer to keep a session open so the data stays in memory:
+
+```sh
+julia --project=.
+```
+
+```julia
+using MRSI
+dat = "/path/to/meas.dat"
+
+info = read_scan_info(dat)          # protocol and geometry
+csi = reconstruct_deuterium(dat)[:ONLINE][1]
+
+?reconstruct_deuterium               # help, lists every option
+```
+
+For an editor, VS Code with the Julia extension is the usual choice:
+https://code.visualstudio.com/docs/languages/julia
+
+
+## 8. If something goes wrong
+
+- **`reconstruct_deuterium` not defined** - the `--project=.` flag is missing, or
+  step 3 was not run.
+- **Reconstruction looks like noise** - check the `density weighted` line matches
+  what you acquired, and that `FID points` is what you expect. That number comes
+  from `alICEProgramPara[7]` (`YAPS.alICEProgramPara[6]` in xbuilder) and falls
+  back to deriving it from the ADC data when the protocol leaves it at 0.
+- **Out of memory on a large dataset** - pass `mmap=true` to
+  `reconstruct_deuterium` to keep the volume on disk instead of in RAM.
+
+The general (1H) reconstruction, export to NIfTI and NPZ, and the other entry
+points are documented in the repository's top-level `README.md`.

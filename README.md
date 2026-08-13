@@ -75,6 +75,20 @@ using NPZ
 npzwrite(filename, image)
 ```
 
+## Deuterium (2H / DMI)
+
+`reconstruct_deuterium` reconstructs single-channel 2H CRT data. The nucleus is
+detected from the protocol, density-weighted 3D acquisitions are dispatched to a
+non-uniform DFT along z automatically, and `denoise=true` adds tensor MP-PCA.
+
+```julia
+csi = reconstruct_deuterium(dat_file)[:ONLINE][1]  # (x, y, z, FID, coil)
+```
+
+[examples/dmi/README.md](examples/dmi/README.md) is a step-by-step guide for new
+Julia users; [examples/dmi/reconstruct_dmi.jl](examples/dmi/reconstruct_dmi.jl) is
+a minimal runnable script.
+
 ## Options
 To see the options of the `reconstruct` functions, use the help menu of the julia REPL
 
