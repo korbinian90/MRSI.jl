@@ -1,7 +1,11 @@
 """
-    coil_combine(data, refscan; ref_point_for_combine=5, combine_method=:musical)
+    coil_combine(data, refscan; ref_point_for_combine=5, combine_method=:musical, return_weights=false)
 
 Coil-combine `data` against `refscan` weights taken at FID point `ref_point_for_combine`.
+
+Set `return_weights=true` to get `(combined, weights)` instead of just `combined`, where
+`weights` is the per-channel factor that was applied. Pass it to another reconstruction to
+combine a second scan with the weights of this one (a water reference for a metabolite scan).
 
 `combine_method`:
 - `:musical` (default): sensitivity-corrected MUSICAL, `data * conj(refscan_pt) / sum_c |refscan_pt|^2`.
@@ -10,7 +14,7 @@ Coil-combine `data` against `refscan` weights taken at FID point `ref_point_for_
   fires for single-channel acquisitions (volume-coil scans). Reproduces a `CombinedCSI.mat`
   written by the full MATLAB pipeline only when the dataset has `n_channels == 1`.
 """
-function coil_combine(data, refscan; ref_point_for_combine=5, combine_method=:musical)
+function coil_combine(data, refscan; ref_point_for_combine=5, combine_method=:musical, return_weights=false)
     pt = max(1, min(ref_point_for_combine, size(refscan, 4))) # between 1 and length of time dimension
     coil_weight = conj(refscan[:, :, :, [pt], :])
     if combine_method === :phase_only
@@ -19,8 +23,9 @@ function coil_combine(data, refscan; ref_point_for_combine=5, combine_method=:mu
     elseif combine_method !== :musical
         throw(ArgumentError("combine_method must be :musical or :phase_only, got $(repr(combine_method))"))
     end
-    combined = combine(data, coil_weight)
-    return combined .* scaling(coil_weight)
+    scale = scaling(coil_weight)
+    combined = combine(data, coil_weight) .* scale
+    return return_weights ? (combined, coil_weight .* scale) : combined
 end
 
 function scaling(coil_weight)
