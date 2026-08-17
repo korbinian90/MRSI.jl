@@ -4,3 +4,33 @@ using TestItemRunner
     image = reconstruct(file)
     @test size(image) == (16, 16, 1, 144)
 end
+
+@testitem "reconstruct without a PATREFSCAN" begin
+    file = "$(@__DIR__)/data/test.dat"
+    scan_info = MRSI.read_scan_info(file)
+    online_only = MRSI.MeasurementInfo(Dict(:ONLINE => scan_info[:ONLINE]))
+
+    csi = MRSI.reconstruct_repetition(online_only, 1)
+
+    # Nothing supplied the coil-combine weights, so the channels are still there.
+    @test ndims(csi) == 5
+    @test size(csi)[1:4] == (16, 16, 1, 144)
+end
+
+@testitem "lipid_decon without a PATREFSCAN needs a brain_mask" begin
+    file = "$(@__DIR__)/data/test.dat"
+    scan_info = MRSI.read_scan_info(file)
+    online_only = MRSI.MeasurementInfo(Dict(:ONLINE => scan_info[:ONLINE]))
+
+    @test_throws ArgumentError MRSI.reconstruct_repetition(online_only, 1; lipid_decon=:L2)
+end
+
+@testitem "coil compression without a NOISADJSCAN" begin
+    general = Dict{Symbol,Any}(:n_channels => 4, :n_compressed_coils => 4)
+    scan_info = MRSI.MeasurementInfo(
+        Dict(:ONLINE => MRSI.ScanInfo(general, Dict{Symbol,Any}()))
+    )
+
+    @test !haskey(scan_info, :NOISADJSCAN)
+    @test MRSI.coil_compression_and_noise_decorrelation(scan_info) == MRSI.I(4)
+end
