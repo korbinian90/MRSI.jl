@@ -29,9 +29,14 @@ Nothing else needs installing. Julia fetches its own dependencies in step 3.
 
 ## 2. Get the code
 
-The repository is private, so GitHub will ask you to authenticate. The simplest
-route is the GitHub CLI (`brew install gh` on macOS, then `gh auth login`), or an
-SSH key if you already have one set up.
+The repository is private, so GitHub will ask you to authenticate. Nothing needs
+setting up for that if you download it in the browser: open
+https://github.com/korbinian90/MRSI.jl, sign in, then *Code -> Download ZIP*, and
+unpack it. Being logged in to the website is enough. The folder is called
+`MRSI.jl-main`, `cd` into that instead of `MRSI.jl` below.
+
+If you would rather clone, use the GitHub CLI (`brew install gh` on macOS, then
+`gh auth login`), or an SSH key if you already have one set up:
 
 ```sh
 git clone https://github.com/korbinian90/MRSI.jl.git
