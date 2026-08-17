@@ -17,6 +17,21 @@ end
     @test size(csi)[1:4] == (16, 16, 1, 144)
 end
 
+@testitem "reconstruct with externally supplied coil-combine weights" begin
+    file = "$(@__DIR__)/data/test.dat"
+    scan_info = MRSI.read_scan_info(file)
+    online_only = MRSI.MeasurementInfo(Dict(:ONLINE => scan_info[:ONLINE]))
+
+    uncombined = MRSI.reconstruct_repetition(online_only, 1)
+    # Stand-in for the weights a water-reference pass would hand over.
+    weights = uncombined[:, :, :, [1], :]
+
+    combined = MRSI.reconstruct_repetition(online_only, 1; coil_combine_weights=weights)
+
+    @test size(combined) == size(uncombined)[1:4]
+    @test combined ≈ MRSI.combine(uncombined, weights)
+end
+
 @testitem "lipid_decon without a PATREFSCAN needs a brain_mask" begin
     file = "$(@__DIR__)/data/test.dat"
     scan_info = MRSI.read_scan_info(file)

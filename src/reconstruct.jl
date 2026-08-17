@@ -7,6 +7,7 @@ Set `mmap` to `:auto` (default), `false` (compute in RAM), or a filename/folder 
 Set `datatype` to the desired output type (default: `ComplexF32`).
 Coil combine is performed automatically for AC datasets. Set `combine=true` (default) or `false` to force coil combination (including normalization by the patrefscan).
 Set `ref_point_for_combine=5` (default) to choose the reference point for coil combination.
+Set `coil_combine_weights` to weights from `coil_combine(...; return_weights=true)` to combine with those instead of deriving new ones from the patrefscan.
 Set `combine_method=:musical` (default) for sensitivity-corrected MUSICAL, or `:phase_only` to apply only the refscan phase (`|weights|=1`) — matches `MRSI_Reconstruction.m` single-channel "Phase VC" branch.
 Set `ice=false` (default) to read radii for density compensation from headers, or `true` to use calculated radii.
 Set `old_headers=:auto` (default) to detect the header layout from the data; `false` forces the newer layout, `true` the older one with part and circle stored in LIN.
@@ -57,12 +58,13 @@ function handle_prescans(scan_info::MeasurementInfo; frequency_drift_correction=
     return kw
 end
 
-function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=true, ref_point_for_combine=5, combine_method=:musical, zero_fill=false, brain_mask=nothing, do_B0_correction=false, do_hamming_filter_z=true, kw...)
+function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=true, ref_point_for_combine=5, combine_method=:musical, coil_combine_weights=nothing, zero_fill=false, brain_mask=nothing, do_B0_correction=false, do_hamming_filter_z=true, kw...)
     # The PATREFSCAN is optional: a short water-reference acquisition can be
     # measured without one. It supplies the coil-combine weights and the B0
     # reference, so without it those two steps are skipped instead of erroring.
     has_refscan = haskey(scan_info, :PATREFSCAN)
-    if !has_refscan && (combine == true || do_B0_correction)
+    has_weights = !isnothing(coil_combine_weights)
+    if !has_refscan && ((combine == true && !has_weights) || do_B0_correction)
         @warn "No PATREFSCAN in this measurement: skipping coil combination and B0 correction"
     end
 
@@ -83,7 +85,11 @@ function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=t
         hamming_filter_z!(csi)
     end
 
-    if combine == true && has_refscan
+    if combine == true && has_weights
+        # Weights from another pass (a water reference), so no refscan is needed.
+        csi = apply_coil_combine_weights(csi, coil_combine_weights)
+        GC.gc() # Garbage collection should delete the temporary mmap file
+    elseif combine == true && has_refscan
         csi = coil_combine(csi, refscan; ref_point_for_combine, combine_method)
         GC.gc() # Garbage collection should delete the temporary mmap file
     end

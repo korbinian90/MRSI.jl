@@ -28,6 +28,14 @@ function coil_combine(data, refscan; ref_point_for_combine=5, combine_method=:mu
     return return_weights ? (combined, coil_weight .* scale) : combined
 end
 
+"""
+    apply_coil_combine_weights(data, weights)
+
+Combine `data` with `weights` from an earlier `coil_combine(...; return_weights=true)`,
+instead of deriving new ones from a refscan.
+"""
+apply_coil_combine_weights(data, weights) = combine(data, weights)
+
 function scaling(coil_weight)
     scale = 1 ./ sum(abs.(coil_weight) .^ 2; dims=5)
     scale[.!isfinite.(scale)] .= 0
