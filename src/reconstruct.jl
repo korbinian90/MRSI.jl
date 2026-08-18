@@ -217,8 +217,9 @@ that (a) has no `:PATREFSCAN` for coil-combine normalization, (b) does not set
 scaling / density compensation), and (d) has no meaningful 1H-tuned gradient
 delays or frequency-offset/drift corrections.
 
-Returns `Dict(:ONLINE => [csi])` with `csi` of shape `(nx, ny, nz, n_fid, 1)`,
-matching `reconstruct_like_ICE`'s `:ONLINE` entry so it is a drop-in sibling.
+Returns `Dict(:ONLINE => csi_list)` with one `csi` of shape `(nx, ny, nz, n_fid, 1)`
+per repetition, matching `reconstruct_like_ICE`'s `:ONLINE` entry so it is a drop-in
+sibling. A single-repetition file therefore gives a one-element list.
 
 Density-weighted acquisitions (non-uniform partition sampling, detected from the
 per-ADC kz in the MDH) are dispatched to `reconstruct_density_weighted`.
@@ -266,24 +267,31 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
     shared = (; do_fov_shift=true, do_freq_cor, gradient_delay_us=gradient_delay,
               channel_mixing_matrix=I(main_scan[:n_channels]), frequency_drift=nothing)
 
-    csi = if is_density_weighted(main_scan)
+    density_weighted = is_density_weighted(main_scan)
+    if density_weighted
         # The nominal n_frequency/2 circles and the analytic circles-per-partition
         # layout do not hold here, so the radii have to cover every acquired circle.
         main_scan[:radii] = read_radii(main_scan, n_circles_acquired(main_scan))
-        reconstruct_density_weighted(main_scan; shared..., kw...)
-    else
-        reconstruct(main_scan; ice, shared..., kw...)
     end
 
-    # denoise the acquired FID, before any spectral zero fill
-    csi = denoise_reconstruction(csi, denoise)
+    csi_list = map(1:main_scan[:n_rep]) do i_rep
+        csi = if density_weighted
+            reconstruct_density_weighted(main_scan; i_rep, shared..., kw...)
+        else
+            reconstruct(main_scan; i_rep, ice, shared..., kw...)
+        end
 
-    if zero_fill
-        filled_size = (size(csi)[1:3]..., scan_info[:ONLINE][:vec_size], size(csi, 5))
-        csi = PaddedView(0, csi, filled_size[1:ndims(csi)])
+        # denoise the acquired FID, before any spectral zero fill
+        csi = denoise_reconstruction(csi, denoise)
+
+        if zero_fill
+            filled_size = (size(csi)[1:3]..., main_scan[:vec_size], size(csi, 5))
+            csi = PaddedView(0, csi, filled_size[1:ndims(csi)])
+        end
+        csi
     end
 
-    return Dict{Symbol,Any}(:ONLINE => [csi])
+    return Dict{Symbol,Any}(:ONLINE => csi_list)
 end
 
 """

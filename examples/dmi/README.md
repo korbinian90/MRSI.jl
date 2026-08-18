@@ -76,7 +76,8 @@ FID points        96
 larmor frequency  45.625552 MHz
 gyromagnetic ratio  6.536 MHz/T (2H = 6.536, 1H = 42.577)
 density weighted  true
-csi (22, 22, 21, 96, 1)  = (x, y, z, FID, coil)
+repetitions       1
+csi (22, 22, 21, 96)  = (x, y, z, FID, repetition)
 spectral width    380.23 Hz over 96 points
 central voxel peak at 4.89 ppm
 wrote meas_MID00020_..._csi.mat
@@ -87,8 +88,11 @@ argument to choose another one). It loads straight into MATLAB:
 
 ```matlab
 d = load('meas_MID00020_..._csi.mat');
-size(d.csi)     % 22 22 21 96   (MATLAB drops the trailing singleton coil dim)
+size(d.csi)     % 22 22 21 96   (MATLAB drops the trailing singleton repetition dim)
 ```
+
+A protocol with repetitions keeps them as the last dimension, so an 8-repetition
+measurement loads as `22 22 21 96 8`.
 
 Note the array is `single` precision, so use `double(d.csi)` if you need doubles.
 
@@ -98,8 +102,10 @@ compiling itself. A second run in the same session takes about 15 seconds.
 
 ## 5. What you get
 
-`csi` has dimensions **(x, y, z, FID, coil)**, the same order as `csi.Data` in
-your `MRSI_Reconstruction.m`.
+`csi` has dimensions **(x, y, z, FID, repetition)**, the same order as `csi.Data`
+in your `MRSI_Reconstruction.m`. The library itself returns one volume per
+repetition, each `(x, y, z, FID, coil)`; the script drops the singleton 2H coil
+axis and stacks the repetitions last.
 
 It holds **FIDs, not spectra**. Take an FFT along dimension 4 for the spectrum,
 which is what the script does before reporting the peak position:
@@ -128,10 +134,10 @@ with the settings from your `MRSI_Reconstruction.m` (an `nx/4` cubic patch,
 tensor modes `{t, coil, xy, z}`):
 
 ```julia
-csi = reconstruct_deuterium(dat; denoise=true)[:ONLINE][1]
+csi_list = reconstruct_deuterium(dat; denoise=true)[:ONLINE]
 ```
 
-The port was checked against your MATLAB code on both of your datasets and agrees
+Each repetition is denoised on its own. The port was checked against your MATLAB code on both of your datasets and agrees
 to 8e-15, so it is the same numbers, not an approximation. On the density-weighted
 volume it removes about 9 % of the norm at a median estimated SNR gain of 1.5, and
 takes roughly 90 seconds.
@@ -143,7 +149,7 @@ To change the patch size or the mode grouping, pass a named tuple instead of
 `true`:
 
 ```julia
-csi = reconstruct_deuterium(dat; denoise=(; window=(3, 3, 3)))[:ONLINE][1]
+csi_list = reconstruct_deuterium(dat; denoise=(; window=(3, 3, 3)))[:ONLINE]
 ```
 
 
@@ -161,7 +167,8 @@ using MRSI
 dat = "/path/to/meas.dat"
 
 info = read_scan_info(dat)          # protocol and geometry
-csi = reconstruct_deuterium(dat)[:ONLINE][1]
+csi_list = reconstruct_deuterium(dat)[:ONLINE]   # one volume per repetition
+csi = csi_list[1]
 
 ?reconstruct_deuterium               # help, lists every option
 ```
@@ -178,6 +185,8 @@ https://code.visualstudio.com/docs/languages/julia
   what you acquired, and that `FID points` is what you expect. That number comes
   from `alICEProgramPara[7]` (`YAPS.alICEProgramPara[6]` in xbuilder) and falls
   back to deriving it from the ADC data when the protocol leaves it at 0.
+- **Only one repetition in the output** - `[:ONLINE]` is a list with one volume
+  per repetition; `[:ONLINE][1]` takes only the first. The script stacks them all.
 - **Out of memory on a large dataset** - pass `mmap=true` to
   `reconstruct_deuterium` to keep the volume on disk instead of in RAM.
 
