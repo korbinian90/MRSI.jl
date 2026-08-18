@@ -9,7 +9,7 @@ Coil combine is performed automatically for AC datasets. Set `combine=true` (def
 Set `ref_point_for_combine=5` (default) to choose the reference point for coil combination.
 Set `combine_method=:musical` (default) for sensitivity-corrected MUSICAL, or `:phase_only` to apply only the refscan phase (`|weights|=1`) — matches `MRSI_Reconstruction.m` single-channel "Phase VC" branch.
 Set `ice=false` (default) to read radii for density compensation from headers, or `true` to use calculated radii.
-Set `old_headers=false` (default) for newer dat files; set to `true` for older dat files with part and circle stored in LIN.
+Set `old_headers=:auto` (default) to detect the header layout from the data; `false` forces the newer layout, `true` the older one with part and circle stored in LIN.
 Set `lipid_decon=nothing` (default), or `:L1`/`:L2` to perform lipid decontamination.
 Set `n_compressed_coils=:from_dat` (default), or specify the number of compressed coils. Use `0` to disable coil compression.
 Set `do_noise_decorrelation=true` (default) to enable noise decorrelation.
@@ -26,7 +26,7 @@ Set settings for lipid decontamination: `L2_beta=0.1f0`, `L1_n_loops=5`.
 
     csi = reconstruct(filename; options...)
 """
-function reconstruct(file::AbstractString; old_headers=false, kw...)
+function reconstruct(file::AbstractString; old_headers=:auto, kw...)
     scan_info = read_scan_info(file; old_headers)
 
     kw = handle_prescans(scan_info; kw...)
@@ -325,7 +325,7 @@ function determine_n_fid(info::ScanInfo, n_fid)
     return calculate_n_fid(info)
 end
 
-reconstruct_like_MATLAB_full(f::AbstractString; old_headers=false, kw...) =
+reconstruct_like_MATLAB_full(f::AbstractString; old_headers=:auto, kw...) =
     reconstruct_like_MATLAB_full(read_scan_info(f; old_headers); old_headers, kw...)
 
 """
