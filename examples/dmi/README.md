@@ -131,16 +131,20 @@ Two things are handled automatically and need no flags:
 
 `denoise=true` runs tensor MP-PCA, the same `denoise_recursive_tensor.m` you sent,
 with the settings from your `MRSI_Reconstruction.m` (an `nx/4` cubic patch,
-tensor modes `{t, coil, xy, z}`):
+tensor modes `{t, rep, xy, z}`):
 
 ```julia
 csi_list = reconstruct_deuterium(dat; denoise=true)[:ONLINE]
 ```
 
-Each repetition is denoised on its own. The port was checked against your MATLAB code on both of your datasets and agrees
-to 8e-15, so it is the same numbers, not an approximation. On the density-weighted
-volume it removes about 9 % of the norm at a median estimated SNR gain of 1.5, and
-takes roughly 90 seconds.
+All repetitions are denoised together as one `(x, y, z, FID, rep)` array, exactly
+as in `MRSI_Reconstruction.m`. That matters: the repetitions are the most
+redundant axis in a dynamic series, so denoising them one at a time gives away
+most of the effect. The port was checked against your MATLAB code on both of your
+datasets and agrees to 8e-15, so it is the same numbers, not an approximation. On
+the single-repetition density-weighted volume it removes about 9 % of the norm at a
+median estimated SNR gain of 1.5 and takes roughly 90 seconds; a series with more
+repetitions costs correspondingly more.
 
 It is **off by default** on purpose, so the Julia and ICE reconstructions stay
 bit-comparable. Turn it on when you want denoised output.

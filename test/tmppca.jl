@@ -117,3 +117,25 @@ end
     @test MRSI.denoise_reconstruction(csi, (;)) == expected
     @test MRSI.denoise_reconstruction(csi, (; window=(3, 3, 3))) != expected
 end
+
+@testitem "tmppca: repetitions are denoised together" setup = [TMPPCAData] begin
+    # one repetition per noise realisation, sharing the same underlying signal
+    noise = lcg_noise(5, 5, 4, 6)
+    reps = [ComplexF32.(reshape(low_rank() .+ 0.5 .* circshift(noise, (0, 0, 0, i)), 5, 5, 4, 6, 1))
+            for i in 0:2]
+    options = (; window=(3, 3, 3))
+
+    joint = MRSI.denoise_reconstruction(reps, options)
+    stacked = reshape(cat(reps...; dims=6), 5, 5, 4, 6, 3)
+    expected = first(denoise_tmppca(stacked, options.window; indices=[[4], [5], [1, 2], [3]]))
+
+    @test length(joint) == length(reps)
+    @test all(size(c) == (5, 5, 4, 6, 1) for c in joint)
+    @test cat(joint...; dims=6) == reshape(expected, 5, 5, 4, 6, 1, 3)
+
+    # the whole point: this is not the same as denoising each repetition alone
+    @test joint != [MRSI.denoise_reconstruction(r, options) for r in reps]
+
+    @test MRSI.denoise_reconstruction(reps, false) === reps
+    @test MRSI.denoise_reconstruction(reps[1:1], options) == [MRSI.denoise_reconstruction(reps[1], options)]
+end

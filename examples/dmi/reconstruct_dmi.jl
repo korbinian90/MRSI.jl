@@ -38,7 +38,8 @@ size(csi, 5) == 1 && (csi = dropdims(csi; dims=5))
 println("csi ", size(csi), "  = (x, y, z, FID, repetition), same order as csi.Data in MRSI_Reconstruction.m")
 
 # Optional: tensor MP-PCA denoising, the same algorithm as denoise_recursive_tensor.m.
-# Off by default, applied per repetition. Costs a couple of minutes per 22x22x21x96 volume.
+# Off by default, and all repetitions are denoised together as one (x, y, z, FID, rep)
+# array, as in MRSI_Reconstruction.m. Costs a couple of minutes per 22x22x21x96 volume.
 # csi_list = reconstruct_deuterium(dat; denoise=true)[:ONLINE]
 
 ## 3. Spectrum of the central voxel

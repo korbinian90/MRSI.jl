@@ -233,8 +233,8 @@ per-ADC kz in the MDH) are dispatched to `reconstruct_density_weighted`.
 - `denoise=false` (default) leaves the reconstruction untouched, which is what
   keeps this path numerically identical to the ICE pipeline. `denoise=true`
   applies tensor MP-PCA with the settings of the MATLAB reference MRSI_Reconstruction.m
-  (a `nx/4` cubic patch, modes `{t, coil, xy, z}`); pass a NamedTuple to
-  override any `denoise_tmppca` keyword.
+  (a `nx/4` cubic patch, modes `{t, rep, xy, z}`, all repetitions denoised
+  together); pass a NamedTuple to override any `denoise_tmppca` keyword.
 """
 reconstruct_deuterium(f::AbstractString; kw...) = reconstruct_deuterium(read_scan_info(f); kw...)
 function reconstruct_deuterium(scan_info::MeasurementInfo;
@@ -275,20 +275,21 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
     end
 
     csi_list = map(1:main_scan[:n_rep]) do i_rep
-        csi = if density_weighted
+        if density_weighted
             reconstruct_density_weighted(main_scan; i_rep, shared..., kw...)
         else
             reconstruct(main_scan; i_rep, ice, shared..., kw...)
         end
+    end
 
-        # denoise the acquired FID, before any spectral zero fill
-        csi = denoise_reconstruction(csi, denoise)
+    # denoise the acquired FIDs, before any spectral zero fill
+    csi_list = denoise_reconstruction(csi_list, denoise)
 
-        if zero_fill
+    if zero_fill
+        csi_list = map(csi_list) do csi
             filled_size = (size(csi)[1:3]..., main_scan[:vec_size], size(csi, 5))
-            csi = PaddedView(0, csi, filled_size[1:ndims(csi)])
+            PaddedView(0, csi, filled_size[1:ndims(csi)])
         end
-        csi
     end
 
     return Dict{Symbol,Any}(:ONLINE => csi_list)
@@ -300,6 +301,14 @@ end
 Apply tensor MP-PCA to a reconstructed `(nx, ny, nz, n_fid, n_channels)` volume.
 `false` is a no-op, `true` uses the settings of MRSI_Reconstruction.m,
 and a NamedTuple overrides individual `denoise_tmppca` keywords.
+
+Given the list of per-repetition volumes, the repetitions are denoised together
+as one `(nx, ny, nz, n_fid, n_channels * n_rep)` array rather than one at a time,
+which is what `MRSI_Reconstruction.m` does and where most of the denoising power
+comes from: the repetitions carry the same spectra at a different noise draw, so
+they are the most redundant axis in the data. For the single 2H channel the
+fifth axis is then the repetitions exactly as in MATLAB, so `indices` keeps its
+meaning there.
 """
 denoise_reconstruction(csi, denoise::Bool) = denoise ? denoise_reconstruction(csi, (;)) : csi
 function denoise_reconstruction(csi, denoise::NamedTuple)
@@ -307,6 +316,21 @@ function denoise_reconstruction(csi, denoise::NamedTuple)
     defaults = (; window=(patch, patch, patch), indices=[[4], [5], [1, 2], [3]])
     options = merge(defaults, denoise)
     return first(denoise_tmppca(csi, options.window; Base.structdiff(options, (; window=0))...))
+end
+
+denoise_reconstruction(csi_list::AbstractVector, denoise::Bool) =
+    denoise ? denoise_reconstruction(csi_list, (;)) : csi_list
+function denoise_reconstruction(csi_list::AbstractVector, denoise::NamedTuple)
+    length(csi_list) == 1 && return [denoise_reconstruction(only(csi_list), denoise)]
+
+    volume = size(first(csi_list))
+    all(==(volume) ∘ size, csi_list) || error("repetitions differ in size, cannot denoise them together")
+
+    stacked = cat(csi_list...; dims=6)   # (nx, ny, nz, n_fid, n_channels, n_rep)
+    merged = reshape(stacked, volume[1:4]..., :)
+    denoised = reshape(denoise_reconstruction(merged, denoise), volume..., length(csi_list))
+
+    return [copy(selectdim(denoised, 6, i)) for i in eachindex(csi_list)]
 end
 
 """

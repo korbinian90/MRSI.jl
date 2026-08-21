@@ -10,13 +10,16 @@
 #
 # Julia and MATLAB share column-major storage and 1-based indexing, so the
 # reshape/permute logic transcribes directly and `indices` is given 1-based,
-# exactly as in the MATLAB call. MRSI_Reconstruction.m denoises the (x, y, z, t, coil) volume
-# in MRSI_Reconstruction.m with
+# exactly as in the MATLAB call. MRSI_Reconstruction.m denoises the
+# (x, y, z, t, rep) volume with
 #
 #     patch = floor(size(csi.Data,1)/4);
 #     denoise_recursive_tensor(csi.Data, [patch patch patch], 'indices', {4 5 1:2 3});
 #
 # which is `denoise_tmppca(csi, (p, p, p); indices=[[4], [5], [1, 2], [3]])` here.
+# The fifth axis holding the repetitions matters: it is the most redundant axis
+# in a dynamic series, and denoising the repetitions one at a time throws that
+# redundancy away. `denoise_reconstruction` stacks them before calling in.
 
 """
     denoised, sigma2, p, snr_gain = denoise_tmppca(data, window; indices, ...)
