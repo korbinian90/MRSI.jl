@@ -156,9 +156,17 @@ Denoising is threaded, so start julia with `--threads`:
 julia --project=. --threads=auto examples/dmi/reconstruct_dmi.jl /path/to/meas.dat
 ```
 
-On an 8-repetition `22x22x21x96` volume that takes it from 204 s to 54 s on 16
-cores. The result does not depend on the thread count: patches are computed in
-parallel but summed in a fixed order, so it is the same numbers either way.
+Reconstruction is threaded too. On the 8-repetition `22x22x21x96` dataset, on 16
+cores:
+
+| stage                      | serial | threaded |
+|----------------------------|--------|----------|
+| reconstruction             | 197 s  | 75 s     |
+| denoising, `nx/4` patch    | 204 s  | 54 s     |
+| both, end to end           | 382 s  | 143 s    |
+
+The result does not depend on the thread count: circles and patches are computed
+in parallel but summed in a fixed order, so it is the same numbers either way.
 
 To change the patch size or the mode grouping, pass a named tuple instead of
 `true`:

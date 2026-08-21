@@ -94,24 +94,54 @@ function reconstruct(info::ScanInfo; datatype=ComplexF32, mmap=:auto, i_rep=1, k
     csi = mmaped_image(sz, datatype, mmap)
     circle_array = sort_into_circles(info, i_rep)
 
-    slice_lock = ReentrantLock()
-
-    p = Progress(sum(length.(circle_array))) # Progress bar
-    for part in circle_array
-        for circle in part
-
-            rec = reconstruct(circle; datatype, kw...)
-            Base.lock(slice_lock) do
-                selectdim(csi, 3, circle[:part]) .+= rec
-            end
-
-            next!(p) # Progress bar
-        end
+    circles = [circle for part in circle_array for circle in part]
+    accumulate_circles!(csi, [circle[:part] for circle in circles], circles) do circle
+        reconstruct(circle; datatype, kw...)
     end
 
     fft_slice_dim!(csi)
 
     return csi
+end
+
+"""
+    accumulate_circles!(reconstruct_circle, target, slices, circles; budget)
+
+Reconstruct each circle and add it into `selectdim(target, 3, slice)`.
+
+Circles are reconstructed a chunk at a time over `Threads.nthreads()`; the
+additions stay serial and in circle order. Several circles land on the same slice,
+so a fixed summation order is what keeps the result independent of the thread
+count, which this path needs to stay comparable with ICE.
+
+The chunk is sized so the reconstructed circles held between accumulations stay
+inside `budget`. One circle bigger than that on its own falls back to one at a
+time, which is what the serial version did anyway.
+"""
+function accumulate_circles!(reconstruct_circle, target, slices, circles;
+        budget=256 * 1024^2, desc="reconstruct: ")
+    isempty(circles) && return target
+
+    sz = size(target)
+    per_circle = prod(sz[1:2]) * prod(sz[4:end]) * sizeof(eltype(target))
+    chunk = clamp(cld(budget, max(per_circle, 1)), 1, 8 * Threads.nthreads())
+    buffers = Vector{Any}(undef, chunk)
+
+    progress = Progress(length(circles); desc)
+    for chunk_start in 1:chunk:length(circles)
+        chunk_stop = min(chunk_start + chunk - 1, length(circles))
+
+        Threads.@threads for k in chunk_start:chunk_stop
+            buffers[k-chunk_start+1] = reconstruct_circle(circles[k])
+        end
+        for k in chunk_start:chunk_stop
+            selectdim(target, 3, slices[k]) .+= buffers[k-chunk_start+1]
+        end
+
+        ProgressMeter.update!(progress, chunk_stop)
+    end
+    finish!(progress)
+    return target
 end
 
 # Returns [n_freq, n_phase, n_points, n_channels]
