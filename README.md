@@ -125,6 +125,30 @@ csi = reconstruct_deuterium(dat_file)[:ONLINE][1]  # (x, y, z, FID, coil)
 Julia users; [examples/dmi/reconstruct_dmi.jl](examples/dmi/reconstruct_dmi.jl) is
 a minimal runnable script.
 
+## Provenance
+
+`reconstruct_like_ICE` and `reconstruct_deuterium` take a `provenance` path and
+write a JSON sidecar next to the output describing the run:
+
+```julia
+reconstruct_deuterium(dat_file; denoise=true, provenance="reco_provenance.json")
+```
+
+It records the MRSI.jl version and git commit, the Julia and dependency versions,
+the input file with its size and modification time, the acquisition parameters, and
+an ordered list of every processing step that ran, with the values it used. Steps
+deliberately skipped are listed separately with the reason, and the papers behind
+the methods that ran are collected with their DOIs.
+
+The step list follows the `ProcessingApplied` convention of NIfTI-MRS
+([doi:10.1002/mrm.29418](https://doi.org/10.1002/mrm.29418)), so it drops into a
+NIfTI-MRS header extension or a BIDS sidecar unchanged. `Method` names follow the
+consensus keywords of Near et al.
+([doi:10.1002/nbm.4257](https://doi.org/10.1002/nbm.4257)) where one fits.
+
+Pass `hash_input=true` to add a SHA-256 of the input DAT. It is off by default
+because it reads the whole file, seconds per GB.
+
 ## Options
 To see the options of the `reconstruct` functions, use the help menu of the julia REPL
 

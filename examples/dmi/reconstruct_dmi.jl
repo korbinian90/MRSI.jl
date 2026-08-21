@@ -28,8 +28,12 @@ println("density weighted  ", MRSI.is_density_weighted(scan))
 # reconstruct_deuterium picks the 2H settings and dispatches to the density-weighted
 # path automatically when the sequence wrote per-ADC kz into the MDH. One volume comes
 # back per repetition; a single-measurement protocol gives a one-element list.
-@time csi_list = reconstruct_deuterium(dat)[:ONLINE]
+# `provenance` writes a JSON sidecar naming every processing step that ran, the
+# software version and git commit, the acquisition, and the papers to cite.
+provenance_file = joinpath(outdir, replace(basename(dat), r"\.dat$" => "") * "_provenance.json")
+@time csi_list = reconstruct_deuterium(dat; provenance=provenance_file)[:ONLINE]
 println("repetitions       ", length(csi_list))
+println("wrote ", provenance_file)
 
 # Each entry is (x, y, z, FID, coil). 2H is single channel, so the coil axis is dropped
 # and the repetitions are stacked last, which is the layout MATLAB expects.

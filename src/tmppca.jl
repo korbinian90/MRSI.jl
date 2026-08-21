@@ -73,9 +73,7 @@ function denoise_tmppca(data::AbstractArray, window;
     # sizes of the tensor modes a patch is folded into. MATLAB keeps a trailing 1
     # that its `size` then drops, so `mode_sizes` is what it reports and
     # `patch_shape` is what it reshapes to (a matrix at minimum).
-    mode_sizes = [prod(array_size[g]) for g in indices]
-    push!(mode_sizes, prod(array_size) ÷ prod(mode_sizes))
-    filter!(!isone, mode_sizes)
+    mode_sizes = tmppca_mode_sizes(dims, window, indices)
     patch_shape = copy(mode_sizes)
     while length(patch_shape) < 2
         push!(patch_shape, 1)
@@ -142,6 +140,25 @@ function denoise_tmppca(data::AbstractArray, window;
 
     return (reshape(denoised, dims), reshape(sigma2_out, vox_dims),
             reshape(p_out, vox_dims..., size(p_out, 2)), reshape(snr_gain, vox_dims))
+end
+
+"""
+    tmppca_mode_sizes(dims, window, indices)
+
+Sizes of the tensor modes a patch of `window` voxels from a `dims` array folds
+into under the grouping `indices`. Singleton modes drop out, which is why a
+single-coil `[[4], [5], [1, 2], [3]]` call yields three modes, not four. The
+provenance record reports these, so it reads the same numbers the denoiser uses.
+"""
+function tmppca_mode_sizes(dims, window, indices)
+    array_size = [window..., dims[length(window)+1:end]...]
+    groups = [collect(g) for g in indices]
+    highest = maximum(maximum, groups)
+    append!(array_size, ones(Int, max(0, highest - length(array_size))))
+
+    sizes = [prod(array_size[g]) for g in groups]
+    push!(sizes, prod(array_size) ÷ prod(sizes))
+    return filter!(!isone, sizes)
 end
 
 """

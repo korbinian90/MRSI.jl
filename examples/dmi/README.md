@@ -80,6 +80,7 @@ repetitions       1
 csi (22, 22, 21, 96)  = (x, y, z, FID, repetition)
 spectral width    380.23 Hz over 96 points
 central voxel peak at 4.89 ppm
+wrote meas_MID00020_..._provenance.json
 wrote meas_MID00020_..._csi.mat
 ```
 
@@ -157,7 +158,38 @@ csi_list = reconstruct_deuterium(dat; denoise=(; window=(3, 3, 3)))[:ONLINE]
 ```
 
 
-## 7. Working interactively
+## 7. Provenance
+
+Every run can write a JSON sidecar naming what it did:
+
+```julia
+csi_list = reconstruct_deuterium(dat; denoise=true, provenance="reco_provenance.json")[:ONLINE]
+```
+
+`reconstruct_dmi.jl` writes one next to the `.mat` automatically. It holds the
+MRSI.jl version and git commit, the Julia and package versions, the input file,
+the acquisition parameters, and every processing step in the order it ran, with
+the settings used, plus the papers to cite. Steps that did not run are listed with
+the reason, so two reconstructions can be compared line by line.
+
+The denoising entry is worth reading. It names the tensor modes the patch folded
+into, for example
+
+```
+Tensor MP-PCA over a (5, 5, 5) voxel sliding window, index groups [[4], [5], [1, 2], [3]]
+giving tensor modes [96, 8, 25, 5], optimal shrinkage on. All 8 repetition(s) denoised
+together as one (x, y, z, FID, rep) array, as in MRSI_Reconstruction.m.
+```
+
+A single-repetition dataset reports three modes, `[96, 25, 5]`, because the
+repetition mode is a singleton and drops out. That number is the quickest check
+that the denoising saw the redundancy it was supposed to see.
+
+The format follows the `ProcessingApplied` convention of NIfTI-MRS, so it can be
+carried into a NIfTI-MRS header or a BIDS sidecar as is.
+
+
+## 8. Working interactively
 
 Re-running the script recompiles and re-reads the file every time. For real work
 it is nicer to keep a session open so the data stays in memory:
@@ -181,7 +213,7 @@ For an editor, VS Code with the Julia extension is the usual choice:
 https://code.visualstudio.com/docs/languages/julia
 
 
-## 8. If something goes wrong
+## 9. If something goes wrong
 
 - **`reconstruct_deuterium` not defined** - the `--project=.` flag is missing, or
   step 3 was not run.

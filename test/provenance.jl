@@ -1,0 +1,114 @@
+using TestItemRunner
+
+@testsnippet ProvenanceData begin
+    using MRSI
+
+    datfile = "$(@__DIR__)/data/test.dat"
+
+    # crude value lookup so the tests do not need a JSON parser
+    function field(json, key)
+        m = match(Regex("\"$key\": (\"[^\"]*\"|[^,\n]*)"), json)
+        isnothing(m) && return nothing
+        v = m.captures[1]
+        return startswith(v, '"') ? v[2:end-1] : v
+    end
+
+    methods_in(json) = [m.captures[1] for m in eachmatch(r"\"Method\": \"([^\"]*)\"", json)]
+    dois_in(json) = [m.captures[1] for m in eachmatch(r"\"DOI\": \"([^\"]*)\"", json)]
+end
+
+@testitem "provenance: JSON writer" setup = [ProvenanceData] begin
+    @test MRSI.to_json(nothing) == "null"
+    @test MRSI.to_json(true) == "true"
+    @test MRSI.to_json(3) == "3"
+    @test MRSI.to_json(NaN) == "null"          # JSON has no NaN
+    @test MRSI.to_json(Inf) == "null"
+    @test MRSI.to_json(:musical) == "\"musical\""
+    @test MRSI.to_json("a\"b\\c\nd\te") == "\"a\\\"b\\\\c\\nd\\te\""
+    @test MRSI.to_json("\x01") == "\"\\u0001\""
+    @test MRSI.to_json(MRSI.JSONObject()) == "{}"
+    @test MRSI.to_json(Int[]) == "[]"
+
+    # objects keep insertion order so two records of the same run diff cleanly
+    record = MRSI.obj("b" => 1, "a" => [1, 2], "c" => MRSI.obj("d" => "x"))
+    @test MRSI.to_json(record) == "{\n  \"b\": 1,\n  \"a\": [\n    1,\n    2\n  ],\n  \"c\": {\n    \"d\": \"x\"\n  }\n}"
+end
+
+@testitem "provenance: environment and citations" setup = [ProvenanceData] begin
+    software = MRSI.software_info()
+    @test Dict(software)["Name"] == "MRSI.jl"
+    @test Dict(software)["Version"] == "0.1.0"
+
+    # every citation carries a resolvable-looking DOI and a non-empty reference
+    for (key, (text, doi)) in MRSI.CITATIONS
+        @test startswith(doi, "10.")
+        @test occursin(".", text) && length(text) > 40
+    end
+
+    input = Dict(MRSI.input_info(datfile))
+    @test input["Filename"] == "test.dat"
+    @test input["SizeBytes"] == filesize(datfile)
+    @test isnothing(input["SHA256"])
+    @test Dict(MRSI.input_info(datfile; hash=true))["SHA256"] == bytes2hex(open(MRSI.SHA.sha256, datfile))
+end
+
+@testitem "provenance: nucleus naming matches detection" setup = [ProvenanceData] begin
+    for (name, gamma) in MRSI.NUCLEI
+        @test MRSI.nucleus_name(gamma) == name
+    end
+    @test isnothing(MRSI.nucleus_name(nothing))
+    @test isnothing(MRSI.nucleus_name(1.0))
+end
+
+@testitem "provenance: RECON_DEFAULTS match the real defaults" setup = [ProvenanceData] begin
+    # the record reports these for options the caller never passed, so passing
+    # them explicitly has to leave the reconstruction bit-identical
+    @test reconstruct(datfile) == reconstruct(datfile; MRSI.RECON_DEFAULTS...)
+end
+
+@testitem "provenance: sidecar written by reconstruct_like_ICE" setup = [ProvenanceData] begin
+    path = tempname() * ".json"
+    reconstruct_like_ICE(datfile; provenance=path)
+    json = read(path, String)
+    rm(path)
+
+    @test field(json, "Pipeline") == "reconstruct_like_ICE"
+    @test field(json, "SchemaVersion") == "1.0"
+    @test field(json, "Nucleus") == "1H"
+    @test field(json, "Filename") == "test.dat"
+
+    applied = methods_in(json)
+    @test "Raw data reading" in applied
+    @test "Fourier transform" in applied
+    @test "RF coil combination" in applied      # combine defaults to true
+    @test "Denoising" ∉ applied                 # not part of this pipeline
+
+    # the papers the run actually depends on, and the format's own reference
+    @test "10.1002/mrm.26987" in dois_in(json)  # concentric ring trajectory
+    @test "10.1002/nbm.3019" in dois_in(json)   # MUSICAL
+    @test "10.1002/mrm.29418" in dois_in(json)  # NIfTI-MRS
+end
+
+@testitem "provenance: skipped steps are recorded with a reason" setup = [ProvenanceData] begin
+    path = tempname() * ".json"
+    reconstruct_like_ICE(datfile; combine=false, provenance=path)
+    json = read(path, String)
+    rm(path)
+
+    @test "RF coil combination" ∉ methods_in(json)[1:findfirst(==("Raw data reading"), methods_in(json))+8]
+    @test occursin("combine=false", json)
+    @test "10.1002/nbm.3019" ∉ dois_in(json)    # MUSICAL is not cited when it did not run
+end
+
+@testitem "provenance: denoising is reported with its resolved tensor modes" setup = [ProvenanceData] begin
+    csi = ComplexF32.(randn(ComplexF64, 8, 8, 4, 6, 1))
+    resolved = MRSI.denoise_provenance([csi, csi], true)
+
+    @test resolved.window == (2, 2, 2)          # size(csi, 1) ÷ 4
+    @test resolved.indices == [[4], [5], [1, 2], [3]]
+    # two repetitions of one coil give a mode of 2, which per-repetition denoising loses
+    @test resolved.modes == [6, 2, 4, 2]
+    @test isnothing(MRSI.denoise_provenance([csi], false))
+
+    @test MRSI.tmppca_mode_sizes(size(csi), (2, 2, 2), [[4], [5], [1, 2], [3]]) == [6, 4, 2]
+end
