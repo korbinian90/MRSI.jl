@@ -138,8 +138,8 @@ function denoise_tmppca(data::AbstractArray, window;
                 patch = permutedims(patch, permute_order)
                 patch = reshape(patch, patch_shape...)
 
-                patch, patch_sigma2, patch_p = denoise_array_tmppca(patch; num_inds, opt_shrink,
-                                                                   subtract_mean, full_sigma2_pass, sigma2)
+                patch, patch_sigma2, patch_p = denoise_array_tmppca!(patch; num_inds, opt_shrink,
+                                                                    subtract_mean, full_sigma2_pass, sigma2)
 
                 patch = reshape(patch, permuted_size...)
                 patch = permutedims(patch, inverse_order)
@@ -229,7 +229,17 @@ Denoise a single patch tensor by recursive MP-PCA over its unfoldings. Returns
 the denoised tensor, the pooled noise variance and the retained component count
 per unfolding.
 """
-function denoise_array_tmppca(x::AbstractArray;
+denoise_array_tmppca(x::AbstractArray; kw...) = denoise_array_tmppca!(copy(x); kw...)
+
+"""
+    denoise_array_tmppca!(x; num_inds, ...)
+
+As [`denoise_array_tmppca`](@ref) but consuming `x`. Every unfolding after the
+first works on a temporary the routine made itself, and the first one is the
+caller's array; overwriting it saves LAPACK a full copy per SVD, which is the
+single largest allocation in the patch loop.
+"""
+function denoise_array_tmppca!(x::AbstractArray;
         num_inds=ndims(x), opt_shrink=true, subtract_mean=false,
         full_sigma2_pass=true, sigma2=nothing)
 
@@ -241,7 +251,7 @@ function denoise_array_tmppca(x::AbstractArray;
         minimum(dims) == 1 && return x, 0.0, [1.0]
         x_mean = 0
         subtract_mean && ((x, x_mean) = tmppca_subtract_mean(x))
-        u, s, v = tmppca_svd(x)
+        u, s, v = tmppca_svd!(x)
         use_mppca && ((sigma2, _) = tmppca_estimate_noise(s, total))
         u, s, v, p = tmppca_discard(u, s, v, sigma2)
         opt_shrink && (s = tmppca_shrink(u, s, v, sigma2))
@@ -260,7 +270,7 @@ function denoise_array_tmppca(x::AbstractArray;
         for n in 1:num_svds
             work = reshape(work, dims[n], :)   # i_n-flattening
             subtract_mean && ((work, means[n]) = tmppca_subtract_mean(work))
-            us[n], ss[n], vs[n] = tmppca_svd(work)
+            us[n], ss[n], vs[n] = tmppca_svd!(work)
             _, p[n] = tmppca_estimate_noise(ss[n], total)
             work = vs[n] * Diagonal(ss[n])     # rotates the current first index to the back
         end
@@ -269,7 +279,7 @@ function denoise_array_tmppca(x::AbstractArray;
     else
         work = reshape(work, dims[1], :)
         subtract_mean && ((work, means[1]) = tmppca_subtract_mean(work))
-        us[1], ss[1], vs[1] = tmppca_svd(work)
+        us[1], ss[1], vs[1] = tmppca_svd!(work)
     end
 
     # recursive SVD, reusing the first decomposition from above
@@ -284,7 +294,7 @@ function denoise_array_tmppca(x::AbstractArray;
         end
         work = reshape(work, dims[n], :)
         subtract_mean && ((work, means[n]) = tmppca_subtract_mean(work))
-        us[n], ss[n], vs[n] = tmppca_svd(work)
+        us[n], ss[n], vs[n] = tmppca_svd!(work)
         us[n], ss[n], vs[n], p[n] = tmppca_discard(us[n], ss[n], vs[n], sigma2)
         opt_shrink && n == num_inds && (ss[n] = tmppca_shrink(us[n], ss[n], vs[n], sigma2))
         work = vs[n] * Diagonal(ss[n])
@@ -304,6 +314,7 @@ end
 
 # MATLAB svd(x,'econ'): x == u * Diagonal(s) * v'
 tmppca_svd(x) = (F = svd(x); (F.U, F.S, F.V))
+tmppca_svd!(x) = (F = svd!(x); (F.U, F.S, F.V))   # overwrites x, which is always a temporary here
 
 function tmppca_subtract_mean(x)
     m, n = size(x)
@@ -350,7 +361,8 @@ end
 function tmppca_discard(u, s, v, sigma2)
     cutoff = sigma2 * (sqrt(size(u, 1)) + sqrt(size(v, 1)))^2
     p = Base.count(>(cutoff), abs2.(s))
-    return u[:, 1:p], s[1:p], v[:, 1:p], p
+    # leading columns, so the views are contiguous and go straight into BLAS
+    return view(u, :, 1:p), view(s, 1:p), view(v, :, 1:p), p
 end
 
 """Frobenius-optimal shrinkage of the retained singular values, DOI 10.1109/TIT.2017.2653801."""
