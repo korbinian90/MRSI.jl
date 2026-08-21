@@ -139,3 +139,36 @@ end
     @test MRSI.denoise_reconstruction(reps, false) === reps
     @test MRSI.denoise_reconstruction(reps[1:1], options) == [MRSI.denoise_reconstruction(reps[1], options)]
 end
+
+@testitem "tmppca: the patch loop leaves BLAS as it found it" setup = [TMPPCAData] begin
+    BLAS = MRSI.BLAS
+
+    before = BLAS.get_num_threads()
+    denoise_tmppca(golden_data(), (3, 3, 3))
+    @test BLAS.get_num_threads() == before
+
+    # and does not touch it at all when asked not to
+    BLAS.set_num_threads(max(1, before))
+    denoise_tmppca(golden_data(), (3, 3, 3); blas_threads=nothing)
+    @test BLAS.get_num_threads() == max(1, before)
+end
+
+@testitem "tmppca: chunk size stays within its memory budget" setup = [TMPPCAData] begin
+    nt = Threads.nthreads()
+
+    # a small patch is capped by the thread count, not the budget
+    @test MRSI.patch_chunk_size(1024) == 8 * nt
+    # a patch larger than the whole budget still goes through, one at a time
+    @test MRSI.patch_chunk_size(2 * 256 * 1024^2) == 1
+    # and in between the budget decides
+    @test MRSI.patch_chunk_size(64 * 1024^2; budget=256 * 1024^2) == min(4, 8 * nt)
+end
+
+@testitem "tmppca: result does not depend on how the loop is chunked" setup = [TMPPCAData] begin
+    # 5x5x4 corners with a 3x3x3 window is 27 patches, so the default chunking
+    # spans several chunks; a single chunk must give the same answer
+    data = ComplexF32.(reshape(golden_data(), 5, 5, 4, 6, 1))
+    chunked = first(denoise_tmppca(data, (3, 3, 3); indices=[[4], [5], [1, 2], [3]]))
+    one_chunk = first(denoise_tmppca(data, (3, 3, 3); indices=[[4], [5], [1, 2], [3]], chunk=10_000))
+    @test chunked == one_chunk
+end

@@ -150,6 +150,16 @@ repetitions costs correspondingly more.
 It is **off by default** on purpose, so the Julia and ICE reconstructions stay
 bit-comparable. Turn it on when you want denoised output.
 
+Denoising is threaded, so start julia with `--threads`:
+
+```sh
+julia --project=. --threads=auto examples/dmi/reconstruct_dmi.jl /path/to/meas.dat
+```
+
+On an 8-repetition `22x22x21x96` volume that takes it from 204 s to 54 s on 16
+cores. The result does not depend on the thread count: patches are computed in
+parallel but summed in a fixed order, so it is the same numbers either way.
+
 To change the patch size or the mode grouping, pass a named tuple instead of
 `true`:
 

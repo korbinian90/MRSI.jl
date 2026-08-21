@@ -125,6 +125,14 @@ csi = reconstruct_deuterium(dat_file)[:ONLINE][1]  # (x, y, z, FID, coil)
 Julia users; [examples/dmi/reconstruct_dmi.jl](examples/dmi/reconstruct_dmi.jl) is
 a minimal runnable script.
 
+## Threads
+
+`denoise_tmppca` spreads its patch loop over `Threads.nthreads()`, so start julia
+with `--threads=auto` when denoising. BLAS is pinned to one thread for the
+duration and restored afterwards, since these SVDs are small and run slower
+multithreaded. Patches are summed in a fixed order, so the result is the same
+whatever the thread count.
+
 ## Provenance
 
 `reconstruct_like_ICE` and `reconstruct_deuterium` take a `provenance` path and
