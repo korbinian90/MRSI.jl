@@ -65,10 +65,11 @@ julia --project=. -e 'using Pkg; Pkg.add("MAT")'
 ## 4. Reconstruct
 
 ```sh
-julia --project=. examples/dmi/reconstruct_dmi.jl /path/to/meas_MID00020_....dat
+julia --project=. --threads=auto examples/dmi/reconstruct_dmi.jl /path/to/meas_MID00020_....dat
 ```
 
-On your density-weighted 7T dataset this prints:
+`--threads=auto` matters: reconstruction and denoising both use every core, and
+without it you get one. On your density-weighted 7T dataset this prints:
 
 ```
 grid              22 x 22 x 21
@@ -77,7 +78,8 @@ larmor frequency  45.625552 MHz
 gyromagnetic ratio  6.536 MHz/T (2H = 6.536, 1H = 42.577)
 density weighted  true
 repetitions       1
-csi (22, 22, 21, 96)  = (x, y, z, FID, repetition)
+wrote meas_MID00020_..._provenance.json
+csi (22, 22, 21, 96, 1)  = (x, y, z, FID, repetition), same order as csi.Data in MRSI_Reconstruction.m
 spectral width    380.23 Hz over 96 points
 central voxel peak at 4.89 ppm
 wrote meas_MID00020_..._csi.mat
@@ -96,8 +98,9 @@ measurement loads as `22 22 21 96 8`.
 
 Note the array is `single` precision, so use `double(d.csi)` if you need doubles.
 
-Expect roughly a minute for the first reconstruction, most of which is Julia
-compiling itself. A second run in the same session takes about 15 seconds.
+Expect about 25 seconds for the first reconstruction, most of which is Julia
+compiling itself. A second run in the same session takes 3 to 4 seconds. Times are
+from 16 cores; see section 8 for keeping a session open.
 
 
 ## 5. What you get
@@ -131,19 +134,41 @@ Two things are handled automatically and need no flags:
 
 `denoise=true` runs tensor MP-PCA, the same `denoise_recursive_tensor.m` you sent,
 with the settings from your `MRSI_Reconstruction.m` (an `nx/4` cubic patch,
-tensor modes `{t, coil, xy, z}`):
+tensor modes `{t, rep, xy, z}`):
 
 ```julia
 csi_list = reconstruct_deuterium(dat; denoise=true)[:ONLINE]
 ```
 
-Each repetition is denoised on its own. The port was checked against your MATLAB code on both of your datasets and agrees
-to 8e-15, so it is the same numbers, not an approximation. On the density-weighted
-volume it removes about 9 % of the norm at a median estimated SNR gain of 1.5, and
-takes roughly 90 seconds.
+All repetitions are denoised together as one `(x, y, z, FID, rep)` array, exactly
+as in `MRSI_Reconstruction.m`. That matters: the repetitions are the most
+redundant axis in a dynamic series, so denoising them one at a time gives away
+most of the effect. The port was checked against your MATLAB code on both of your
+datasets and agrees to 8e-15, so it is the same numbers, not an approximation. On
+the single-repetition density-weighted volume it removes about 9 % of the norm at a
+median estimated SNR gain of 1.5, and takes about 10 seconds on 16 cores. A series
+with more repetitions costs more: your 8-repetition set takes about a minute.
 
 It is **off by default** on purpose, so the Julia and ICE reconstructions stay
 bit-comparable. Turn it on when you want denoised output.
+
+Denoising is threaded, so start julia with `--threads`:
+
+```sh
+julia --project=. --threads=auto examples/dmi/reconstruct_dmi.jl /path/to/meas.dat
+```
+
+Reconstruction is threaded too. On the 8-repetition `22x22x21x96` dataset, on 16
+cores:
+
+| stage                      | serial | threaded |
+|----------------------------|--------|----------|
+| reconstruction             | 197 s  | 75 s     |
+| denoising, `nx/4` patch    | 204 s  | 54 s     |
+| both, end to end           | 382 s  | 143 s    |
+
+The result does not depend on the thread count: circles and patches are computed
+in parallel but summed in a fixed order, so it is the same numbers either way.
 
 To change the patch size or the mode grouping, pass a named tuple instead of
 `true`:
@@ -153,7 +178,38 @@ csi_list = reconstruct_deuterium(dat; denoise=(; window=(3, 3, 3)))[:ONLINE]
 ```
 
 
-## 7. Working interactively
+## 7. Provenance
+
+Every run can write a JSON sidecar naming what it did:
+
+```julia
+csi_list = reconstruct_deuterium(dat; denoise=true, provenance="reco_provenance.json")[:ONLINE]
+```
+
+`reconstruct_dmi.jl` writes one next to the `.mat` automatically. It holds the
+MRSI.jl version and git commit, the Julia and package versions, the input file,
+the acquisition parameters, and every processing step in the order it ran, with
+the settings used, plus the papers to cite. Steps that did not run are listed with
+the reason, so two reconstructions can be compared line by line.
+
+The denoising entry is worth reading. It names the tensor modes the patch folded
+into, for example
+
+```
+Tensor MP-PCA over a (5, 5, 5) voxel sliding window, index groups [[4], [5], [1, 2], [3]]
+giving tensor modes [96, 8, 25, 5], optimal shrinkage on. All 8 repetition(s) denoised
+together as one (x, y, z, FID, rep) array, as in MRSI_Reconstruction.m.
+```
+
+A single-repetition dataset reports three modes, `[96, 25, 5]`, because the
+repetition mode is a singleton and drops out. That number is the quickest check
+that the denoising saw the redundancy it was supposed to see.
+
+The format follows the `ProcessingApplied` convention of NIfTI-MRS, so it can be
+carried into a NIfTI-MRS header or a BIDS sidecar as is.
+
+
+## 8. Working interactively
 
 Re-running the script recompiles and re-reads the file every time. For real work
 it is nicer to keep a session open so the data stays in memory:
@@ -177,7 +233,7 @@ For an editor, VS Code with the Julia extension is the usual choice:
 https://code.visualstudio.com/docs/languages/julia
 
 
-## 8. If something goes wrong
+## 9. If something goes wrong
 
 - **`reconstruct_deuterium` not defined** - the `--project=.` flag is missing, or
   step 3 was not run.

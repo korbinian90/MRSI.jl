@@ -10,13 +10,16 @@
 #
 # Julia and MATLAB share column-major storage and 1-based indexing, so the
 # reshape/permute logic transcribes directly and `indices` is given 1-based,
-# exactly as in the MATLAB call. MRSI_Reconstruction.m denoises the (x, y, z, t, coil) volume
-# in MRSI_Reconstruction.m with
+# exactly as in the MATLAB call. MRSI_Reconstruction.m denoises the
+# (x, y, z, t, rep) volume with
 #
 #     patch = floor(size(csi.Data,1)/4);
 #     denoise_recursive_tensor(csi.Data, [patch patch patch], 'indices', {4 5 1:2 3});
 #
 # which is `denoise_tmppca(csi, (p, p, p); indices=[[4], [5], [1, 2], [3]])` here.
+# The fifth axis holding the repetitions matters: it is the most redundant axis
+# in a dynamic series, and denoising the repetitions one at a time throws that
+# redundancy away. `denoise_reconstruction` stacks them before calling in.
 
 """
     denoised, sigma2, p, snr_gain = denoise_tmppca(data, window; indices, ...)
@@ -34,10 +37,19 @@ window never covers keep their original values and get `NaN` diagnostics.
 - `sigma2` fixes the noise variance instead of estimating it per patch.
 - `center_assign=true` writes only the centre voxel of each patch.
 - `stride` skips patch positions; `mask` skips patches with no `true` voxel.
+- `chunk` sets how many patches are held between accumulations; the default sizes
+  it to a memory budget. It changes memory use and nothing else.
+- `blas_threads=1` pins BLAS while the patch loop runs, restoring it afterwards.
+  These SVDs are small and get slower multithreaded, and the loop is already
+  spread over `Threads.nthreads()`. Pass `nothing` to leave the setting alone.
+
+The patch loop is threaded; start julia with `--threads` to use it. The result
+does not depend on the thread count.
 """
 function denoise_tmppca(data::AbstractArray, window;
         indices=nothing, mask=nothing, center_assign=false, stride=nothing,
-        opt_shrink=true, subtract_mean=false, full_sigma2_pass=true, sigma2=nothing)
+        opt_shrink=true, subtract_mean=false, full_sigma2_pass=true, sigma2=nothing,
+        blas_threads=1, chunk=nothing)
 
     dims = size(data)
     n_window = length(window)
@@ -70,9 +82,7 @@ function denoise_tmppca(data::AbstractArray, window;
     # sizes of the tensor modes a patch is folded into. MATLAB keeps a trailing 1
     # that its `size` then drops, so `mode_sizes` is what it reports and
     # `patch_shape` is what it reshapes to (a matrix at minimum).
-    mode_sizes = [prod(array_size[g]) for g in indices]
-    push!(mode_sizes, prod(array_size) ÷ prod(mode_sizes))
-    filter!(!isone, mode_sizes)
+    mode_sizes = tmppca_mode_sizes(dims, window, indices)
     patch_shape = copy(mode_sizes)
     while length(patch_shape) < 2
         push!(patch_shape, 1)
@@ -88,39 +98,71 @@ function denoise_tmppca(data::AbstractArray, window;
     corners = CartesianIndices(vox_dims)
     centre = LinearIndices(window)[CartesianIndex(cld.(window, 2))]
 
-    progress = num_vox > 10_000 ? Progress(num_vox; desc="tMPPCA: ") : nothing
+    # the corners that actually produce a patch, in the order the serial loop met them
+    todo = Int[]
     for i in 1:num_vox
-        isnothing(progress) || next!(progress)
         corner = Tuple(corners[i])
         any(corner .+ window .- 1 .> vox_dims) && continue
         any(mod.(corner .- 1, stride) .!= 0) && continue
-
-        vox = i .+ index_increments
-        patch_mask = @view mask_flat[vox]
+        patch_mask = @view mask_flat[i .+ index_increments]
         any(patch_mask) || continue
         center_assign && !patch_mask[centre] && continue
+        push!(todo, i)
+    end
 
-        patch = reshape(flat[vox, :], array_size...)
-        patch = permutedims(patch, permute_order)
-        patch = reshape(patch, patch_shape...)
+    # A patch depends only on its own voxels, so the expensive part runs over the
+    # chunk in parallel. Accumulation stays serial and in corner order: windows
+    # overlap, and keeping the summation order fixed makes the result independent
+    # of the thread count, bit for bit.
+    # Optimal shrinkage widens the singular values to Float64, so a patch can come
+    # back in double even for single-precision input. The buffer holds it at that
+    # width: rounding to the output type only in the accumulation keeps the sum
+    # bit-identical to computing it patch by patch.
+    accumulator = typeof(oneunit(eltype(flat)) * 1.0)
+    chunk = something(chunk, patch_chunk_size(prod(patch_shape) * sizeof(accumulator)))
+    n_target = center_assign ? 1 : length(index_increments)
+    patches = [Matrix{accumulator}(undef, n_target, size(flat, 2)) for _ in 1:chunk]
+    patch_sigmas = zeros(chunk)
+    patch_ps = Vector{Vector{Float64}}(undef, chunk)
 
-        patch, patch_sigma2, patch_p = denoise_array_tmppca(patch; num_inds, opt_shrink,
-                                                           subtract_mean, full_sigma2_pass, sigma2)
+    progress = length(todo) > 1_000 ? Progress(length(todo); desc="tMPPCA: ") : nothing
+    with_blas_threads(blas_threads) do
+        for chunk_start in 1:chunk:length(todo)
+            chunk_stop = min(chunk_start + chunk - 1, length(todo))
 
-        patch = reshape(patch, permuted_size...)
-        patch = permutedims(patch, inverse_order)
-        patch = reshape(patch, length(vox), :)
+            Threads.@threads for k in chunk_start:chunk_stop
+                slot = k - chunk_start + 1
+                vox = todo[k] .+ index_increments
 
-        target = vox
-        if center_assign
-            patch = patch[centre:centre, :]
-            target = vox[centre:centre]
+                patch = reshape(flat[vox, :], array_size...)
+                patch = permutedims(patch, permute_order)
+                patch = reshape(patch, patch_shape...)
+
+                patch, patch_sigma2, patch_p = denoise_array_tmppca!(patch; num_inds, opt_shrink,
+                                                                    subtract_mean, full_sigma2_pass, sigma2)
+
+                patch = reshape(patch, permuted_size...)
+                patch = permutedims(patch, inverse_order)
+                patch = reshape(patch, length(vox), :)
+
+                copyto!(patches[slot], center_assign ? view(patch, centre:centre, :) : patch)
+                patch_sigmas[slot] = patch_sigma2
+                patch_ps[slot] = patch_p
+            end
+
+            for k in chunk_start:chunk_stop
+                slot = k - chunk_start + 1
+                vox = todo[k] .+ index_increments
+                target = center_assign ? vox[centre:centre] : vox
+
+                isnothing(p_out) && (p_out = zeros(num_vox, length(patch_ps[slot])))
+                denoised[target, :] .+= patches[slot]
+                count[target] .+= 1
+                sigma2_out[target] .+= patch_sigmas[slot]
+                p_out[target, :] .+= transpose(patch_ps[slot])
+            end
+            isnothing(progress) || ProgressMeter.update!(progress, chunk_stop)
         end
-        isnothing(p_out) && (p_out = zeros(num_vox, length(patch_p)))
-        denoised[target, :] .+= patch
-        count[target] .+= 1
-        sigma2_out[target] .+= patch_sigma2
-        p_out[target, :] .+= transpose(patch_p)
     end
     isnothing(progress) || finish!(progress)
     isnothing(p_out) && (p_out = zeros(num_vox, 1))
@@ -141,6 +183,45 @@ function denoise_tmppca(data::AbstractArray, window;
             reshape(p_out, vox_dims..., size(p_out, 2)), reshape(snr_gain, vox_dims))
 end
 
+# The patch loop is threaded, so BLAS must not also spread each small SVD over
+# every core: on these shapes it is several times slower multithreaded. Scoped and
+# restored, since the thread count is global to the caller's session.
+function with_blas_threads(f, n)
+    isnothing(n) && return f()
+    old = BLAS.get_num_threads()
+    BLAS.set_num_threads(n)
+    try
+        return f()
+    finally
+        BLAS.set_num_threads(old)
+    end
+end
+
+# A chunk is held in memory until it is accumulated, so it is sized to a budget
+# rather than fixed. A patch large enough to blow the budget on its own falls back
+# to one at a time instead of running the machine out of memory.
+patch_chunk_size(patch_bytes; budget=256 * 1024^2) =
+    clamp(cld(budget, max(patch_bytes, 1)), 1, 8 * Threads.nthreads())
+
+"""
+    tmppca_mode_sizes(dims, window, indices)
+
+Sizes of the tensor modes a patch of `window` voxels from a `dims` array folds
+into under the grouping `indices`. Singleton modes drop out, which is why a
+single-coil `[[4], [5], [1, 2], [3]]` call yields three modes, not four. The
+provenance record reports these, so it reads the same numbers the denoiser uses.
+"""
+function tmppca_mode_sizes(dims, window, indices)
+    array_size = [window..., dims[length(window)+1:end]...]
+    groups = [collect(g) for g in indices]
+    highest = maximum(maximum, groups)
+    append!(array_size, ones(Int, max(0, highest - length(array_size))))
+
+    sizes = [prod(array_size[g]) for g in groups]
+    push!(sizes, prod(array_size) ÷ prod(sizes))
+    return filter!(!isone, sizes)
+end
+
 """
     denoise_array_tmppca(x; num_inds, ...)
 
@@ -148,7 +229,17 @@ Denoise a single patch tensor by recursive MP-PCA over its unfoldings. Returns
 the denoised tensor, the pooled noise variance and the retained component count
 per unfolding.
 """
-function denoise_array_tmppca(x::AbstractArray;
+denoise_array_tmppca(x::AbstractArray; kw...) = denoise_array_tmppca!(copy(x); kw...)
+
+"""
+    denoise_array_tmppca!(x; num_inds, ...)
+
+As [`denoise_array_tmppca`](@ref) but consuming `x`. Every unfolding after the
+first works on a temporary the routine made itself, and the first one is the
+caller's array; overwriting it saves LAPACK a full copy per SVD, which is the
+single largest allocation in the patch loop.
+"""
+function denoise_array_tmppca!(x::AbstractArray;
         num_inds=ndims(x), opt_shrink=true, subtract_mean=false,
         full_sigma2_pass=true, sigma2=nothing)
 
@@ -160,7 +251,7 @@ function denoise_array_tmppca(x::AbstractArray;
         minimum(dims) == 1 && return x, 0.0, [1.0]
         x_mean = 0
         subtract_mean && ((x, x_mean) = tmppca_subtract_mean(x))
-        u, s, v = tmppca_svd(x)
+        u, s, v = tmppca_svd!(x)
         use_mppca && ((sigma2, _) = tmppca_estimate_noise(s, total))
         u, s, v, p = tmppca_discard(u, s, v, sigma2)
         opt_shrink && (s = tmppca_shrink(u, s, v, sigma2))
@@ -179,7 +270,7 @@ function denoise_array_tmppca(x::AbstractArray;
         for n in 1:num_svds
             work = reshape(work, dims[n], :)   # i_n-flattening
             subtract_mean && ((work, means[n]) = tmppca_subtract_mean(work))
-            us[n], ss[n], vs[n] = tmppca_svd(work)
+            us[n], ss[n], vs[n] = tmppca_svd!(work)
             _, p[n] = tmppca_estimate_noise(ss[n], total)
             work = vs[n] * Diagonal(ss[n])     # rotates the current first index to the back
         end
@@ -188,7 +279,7 @@ function denoise_array_tmppca(x::AbstractArray;
     else
         work = reshape(work, dims[1], :)
         subtract_mean && ((work, means[1]) = tmppca_subtract_mean(work))
-        us[1], ss[1], vs[1] = tmppca_svd(work)
+        us[1], ss[1], vs[1] = tmppca_svd!(work)
     end
 
     # recursive SVD, reusing the first decomposition from above
@@ -203,7 +294,7 @@ function denoise_array_tmppca(x::AbstractArray;
         end
         work = reshape(work, dims[n], :)
         subtract_mean && ((work, means[n]) = tmppca_subtract_mean(work))
-        us[n], ss[n], vs[n] = tmppca_svd(work)
+        us[n], ss[n], vs[n] = tmppca_svd!(work)
         us[n], ss[n], vs[n], p[n] = tmppca_discard(us[n], ss[n], vs[n], sigma2)
         opt_shrink && n == num_inds && (ss[n] = tmppca_shrink(us[n], ss[n], vs[n], sigma2))
         work = vs[n] * Diagonal(ss[n])
@@ -223,6 +314,7 @@ end
 
 # MATLAB svd(x,'econ'): x == u * Diagonal(s) * v'
 tmppca_svd(x) = (F = svd(x); (F.U, F.S, F.V))
+tmppca_svd!(x) = (F = svd!(x); (F.U, F.S, F.V))   # overwrites x, which is always a temporary here
 
 function tmppca_subtract_mean(x)
     m, n = size(x)
@@ -269,7 +361,8 @@ end
 function tmppca_discard(u, s, v, sigma2)
     cutoff = sigma2 * (sqrt(size(u, 1)) + sqrt(size(v, 1)))^2
     p = Base.count(>(cutoff), abs2.(s))
-    return u[:, 1:p], s[1:p], v[:, 1:p], p
+    # leading columns, so the views are contiguous and go straight into BLAS
+    return view(u, :, 1:p), view(s, 1:p), view(v, :, 1:p), p
 end
 
 """Frobenius-optimal shrinkage of the retained singular values, DOI 10.1109/TIT.2017.2653801."""

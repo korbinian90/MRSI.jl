@@ -1,4 +1,15 @@
 const GYRO_MAGNETIC_RATIO_OVER_TWO_PI = 42.57747892; # value taken from MATLAB script read_ascconv.m
+const GYRO_MAGNETIC_RATIO_OVER_TWO_PI_2H = 6.536; # MHz/T, 2H (deuterium)
+
+# gamma/2pi in MHz/T. Used to detect the nucleus from the protocol and to name it
+# in the provenance record, so the two can never disagree.
+const NUCLEI = (("1H", GYRO_MAGNETIC_RATIO_OVER_TWO_PI),
+                ("2H", GYRO_MAGNETIC_RATIO_OVER_TWO_PI_2H),
+                ("13C", 10.7084),
+                ("19F", 40.0776),
+                ("23Na", 11.2625),
+                ("31P", 17.2515),
+                ("17O", 5.7720))
 
 ## TWIX info
 ##############################
@@ -43,13 +54,7 @@ Base.keys(info::ScanInfo) = vcat(keys(info.general), keys(info.individual))
 # protocols can leave it "17O"); it snaps to the nearest known nucleus so 1H
 # reproduces the exact historical constant. Falls back to 1H if the fields are absent.
 function detect_gyromagnetic_ratio(twix)
-    known = (GYRO_MAGNETIC_RATIO_OVER_TWO_PI,     # 1H
-             GYRO_MAGNETIC_RATIO_OVER_TWO_PI_2H,  # 2H
-             10.7084,   # 13C
-             40.0776,   # 19F
-             11.2625,   # 23Na
-             17.2515,   # 31P
-             5.7720)    # 17O
+    known = last.(NUCLEI)
     try
         freq_mhz = twix["MeasYaps"]["sTXSPEC"]["asNucleusInfo"][1]["lFrequency"] / 1e6
         b0 = twix["MeasYaps"]["sProtConsistencyInfo"]["flNominalB0"]

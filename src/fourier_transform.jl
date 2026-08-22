@@ -18,8 +18,15 @@ Retrieves the DFT matrix for a given circle. Memoizes the matrix for the same ci
 function get_dft_matrix(circle::Circle, n_grid, gradient_delay_us, datatype)
     xy = datatype(read_first_kspace_coordinate_normalized(circle))
     gradient_delay_rad = gradient_delay_to_rad(gradient_delay_us, circle)
-    return calculate_dft_matrix(xy, circle[:n_points_on_circle], n_grid, gradient_delay_rad)
+    # the memoization cache is a plain Dict, so the lookup has to be serialised now
+    # that circles are reconstructed in parallel. It is a hash lookup against tens of
+    # milliseconds of transform, so the contention does not matter.
+    return Base.lock(dft_matrix_lock) do
+        calculate_dft_matrix(xy, circle[:n_points_on_circle], n_grid, gradient_delay_rad)
+    end
 end
+
+const dft_matrix_lock = ReentrantLock()
 
 @memoize function calculate_dft_matrix(xy::Complex, n_points_on_circle, n_grid, gradient_delay_rad)
     kspace_coordinates = construct_circle_coordinates(xy, n_points_on_circle, gradient_delay_rad)

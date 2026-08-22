@@ -30,12 +30,21 @@ function store!(c::Circle, h::ScanHeaderVD)
     push!(c.headers[h[:TI]][h[:ave]], h)
 end
 
+"""
+    circles = sort_into_circles(info, i_rep=1)
+
+All circles acquired in repetition `i_rep`, as one flat vector.
+
+Headers are placed by `[part][circle]` while sorting, but that grouping is not
+returned: every consumer wants the circles, and each one knows its own partition
+through `circle[:part]`. Group by that if you need per-partition access.
+"""
 function sort_into_circles(dat_info, i_rep=1)
-    circles = initialize_circle_array(dat_info)
+    circles = initialize_circle_array(dat_info)   # [part][circle], ragged
     for head in dat_info[:headers]
         if head[:REP] == i_rep
             store!(circles, head, dat_info)
         end
     end
-    return circles
+    return collect(Iterators.flatten(circles))
 end

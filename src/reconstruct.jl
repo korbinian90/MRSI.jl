@@ -92,26 +92,55 @@ end
 function reconstruct(info::ScanInfo; datatype=ComplexF32, mmap=:auto, i_rep=1, kw...)
     sz = (info[:n_frequency], info[:n_frequency], info[:n_part], info[:n_fid], get_channel_size(info, kw))
     csi = mmaped_image(sz, datatype, mmap)
-    circle_array = sort_into_circles(info, i_rep)
+    circles = sort_into_circles(info, i_rep)
 
-    slice_lock = ReentrantLock()
-
-    p = Progress(sum(length.(circle_array))) # Progress bar
-    for part in circle_array
-        for circle in part
-
-            rec = reconstruct(circle; datatype, kw...)
-            Base.lock(slice_lock) do
-                selectdim(csi, 3, circle[:part]) .+= rec
-            end
-
-            next!(p) # Progress bar
-        end
+    accumulate_into_grid!(csi, [circle[:part] for circle in circles], circles) do circle
+        reconstruct(circle; datatype, kw...)
     end
 
     fft_slice_dim!(csi)
 
     return csi
+end
+
+"""
+    accumulate_into_grid!(reconstruct_circle, target, slices, circles; budget)
+
+Reconstruct each circle and add it into `selectdim(target, 3, slice)`. Summing the
+per-circle transforms is where the regridding onto the Cartesian grid happens.
+
+Circles are reconstructed a chunk at a time over `Threads.nthreads()`, and the
+chunk is sized to keep the circles held between accumulations inside `budget`;
+one circle larger than that falls back to one at a time.
+"""
+function accumulate_into_grid!(reconstruct_circle, target, slices, circles;
+        budget=256 * 1024^2, desc="reconstruct: ")
+    isempty(circles) && return target
+
+    sz = size(target)
+    per_circle = prod(sz[1:2]) * prod(sz[4:end]) * sizeof(eltype(target))
+    chunk = clamp(cld(budget, max(per_circle, 1)), 1, 8 * Threads.nthreads())
+    buffers = Vector{Any}(undef, chunk)
+
+    progress = Progress(length(circles); desc)
+    for chunk_start in 1:chunk:length(circles)
+        chunk_stop = min(chunk_start + chunk - 1, length(circles))
+
+        # chunked rather than one @threads loop with a lock: several circles land on
+        # the same slice, and summing them in a fixed order makes the output exactly
+        # reproducible instead of thread-count dependent. A lock would be simpler if
+        # that ever stops mattering.
+        Threads.@threads for k in chunk_start:chunk_stop
+            buffers[k-chunk_start+1] = reconstruct_circle(circles[k])
+        end
+        for k in chunk_start:chunk_stop
+            selectdim(target, 3, slices[k]) .+= buffers[k-chunk_start+1]
+        end
+
+        ProgressMeter.update!(progress, chunk_stop)
+    end
+    finish!(progress)
+    return target
 end
 
 # Returns [n_freq, n_phase, n_points, n_channels]
@@ -162,7 +191,8 @@ function reconstruct_uncombined(scan_info::MeasurementInfo; scans=[:ONLINE, :PAT
 end
 
 reconstruct_like_ICE(f::AbstractString; kw...) = reconstruct_like_ICE(MRSI.read_scan_info(f; kw...); kw...)
-function reconstruct_like_ICE(scan_info::MeasurementInfo; ice=true, prescan=true, kw...)
+function reconstruct_like_ICE(scan_info::MeasurementInfo; ice=true, prescan=true,
+        provenance=nothing, hash_input=false, kw...)
     # DAT protocol as default; caller can still override by passing the kwarg.
     # Mirrors ICE's `m_b*Correction = !alICEProgramPara[N]`
     # but only when the caller hasn't expressed a preference. Julia 1-indexed
@@ -199,10 +229,12 @@ function reconstruct_like_ICE(scan_info::MeasurementInfo; ice=true, prescan=true
     reco_scans[:PATREFSCAN] = combine_patrefscan.(patrefscans)
     reco_scans[:ONLINE] = [reconstruct_repetition(scan_info, i_rep; ice, kw...) for i_rep in 1:scan_info[:ONLINE][:n_rep]]
 
+    if !isnothing(provenance)
+        write_provenance(provenance, ice_provenance(scan_info, reco_scans[:ONLINE]; ice, hash_input, kw))
+    end
+
     return reco_scans
 end
-
-const GYRO_MAGNETIC_RATIO_OVER_TWO_PI_2H = 6.536 # MHz/T, 2H (deuterium)
 
 """
     reco = reconstruct_deuterium(file; n_fid=nothing, gyromagnetic_ratio=6.536,
@@ -233,8 +265,8 @@ per-ADC kz in the MDH) are dispatched to `reconstruct_density_weighted`.
 - `denoise=false` (default) leaves the reconstruction untouched, which is what
   keeps this path numerically identical to the ICE pipeline. `denoise=true`
   applies tensor MP-PCA with the settings of the MATLAB reference MRSI_Reconstruction.m
-  (a `nx/4` cubic patch, modes `{t, coil, xy, z}`); pass a NamedTuple to
-  override any `denoise_tmppca` keyword.
+  (a `nx/4` cubic patch, modes `{t, rep, xy, z}`, all repetitions denoised
+  together); pass a NamedTuple to override any `denoise_tmppca` keyword.
 """
 reconstruct_deuterium(f::AbstractString; kw...) = reconstruct_deuterium(read_scan_info(f); kw...)
 function reconstruct_deuterium(scan_info::MeasurementInfo;
@@ -244,6 +276,8 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
         do_freq_cor = true,
         zero_fill = false,
         denoise = false,
+        provenance = nothing,
+        hash_input = false,
         kw...)
 
     main_scan = scan_info[:ONLINE]
@@ -275,20 +309,26 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
     end
 
     csi_list = map(1:main_scan[:n_rep]) do i_rep
-        csi = if density_weighted
+        if density_weighted
             reconstruct_density_weighted(main_scan; i_rep, shared..., kw...)
         else
             reconstruct(main_scan; i_rep, ice, shared..., kw...)
         end
+    end
 
-        # denoise the acquired FID, before any spectral zero fill
-        csi = denoise_reconstruction(csi, denoise)
+    # denoise the acquired FIDs, before any spectral zero fill
+    csi_list = denoise_reconstruction(csi_list, denoise)
 
-        if zero_fill
+    if zero_fill
+        csi_list = map(csi_list) do csi
             filled_size = (size(csi)[1:3]..., main_scan[:vec_size], size(csi, 5))
-            csi = PaddedView(0, csi, filled_size[1:ndims(csi)])
+            PaddedView(0, csi, filled_size[1:ndims(csi)])
         end
-        csi
+    end
+
+    if !isnothing(provenance)
+        write_provenance(provenance, deuterium_provenance(scan_info, main_scan, csi_list;
+            ice, do_freq_cor, gradient_delay, zero_fill, denoise, density_weighted, hash_input, kw))
     end
 
     return Dict{Symbol,Any}(:ONLINE => csi_list)
@@ -300,13 +340,42 @@ end
 Apply tensor MP-PCA to a reconstructed `(nx, ny, nz, n_fid, n_channels)` volume.
 `false` is a no-op, `true` uses the settings of MRSI_Reconstruction.m,
 and a NamedTuple overrides individual `denoise_tmppca` keywords.
+
+Given the list of per-repetition volumes, the repetitions are denoised together
+as one `(nx, ny, nz, n_fid, n_channels * n_rep)` array rather than one at a time,
+which is what `MRSI_Reconstruction.m` does and where most of the denoising power
+comes from: the repetitions carry the same spectra at a different noise draw, so
+they are the most redundant axis in the data. For the single 2H channel the
+fifth axis is then the repetitions exactly as in MATLAB, so `indices` keeps its
+meaning there.
 """
 denoise_reconstruction(csi, denoise::Bool) = denoise ? denoise_reconstruction(csi, (;)) : csi
 function denoise_reconstruction(csi, denoise::NamedTuple)
-    patch = size(csi, 1) ÷ 4   # shape recommended by Christensen et al. 2023
-    defaults = (; window=(patch, patch, patch), indices=[[4], [5], [1, 2], [3]])
-    options = merge(defaults, denoise)
+    options = denoise_options(csi, denoise)
     return first(denoise_tmppca(csi, options.window; Base.structdiff(options, (; window=0))...))
+end
+
+"""The tMPPCA settings of MRSI_Reconstruction.m, with `denoise` overriding individual keywords. The
+provenance record resolves its numbers through here rather than restating them."""
+function denoise_options(csi, denoise::NamedTuple)
+    patch = size(csi, 1) ÷ 4   # shape recommended by Christensen et al. 2023, doi:10.1002/mrm.29817
+    defaults = (; window=(patch, patch, patch), indices=[[4], [5], [1, 2], [3]])
+    return merge(defaults, denoise)
+end
+
+denoise_reconstruction(csi_list::AbstractVector, denoise::Bool) =
+    denoise ? denoise_reconstruction(csi_list, (;)) : csi_list
+function denoise_reconstruction(csi_list::AbstractVector, denoise::NamedTuple)
+    length(csi_list) == 1 && return [denoise_reconstruction(only(csi_list), denoise)]
+
+    volume = size(first(csi_list))
+    all(==(volume) ∘ size, csi_list) || error("repetitions differ in size, cannot denoise them together")
+
+    stacked = cat(csi_list...; dims=6)   # (nx, ny, nz, n_fid, n_channels, n_rep)
+    merged = reshape(stacked, volume[1:4]..., :)
+    denoised = reshape(denoise_reconstruction(merged, denoise), volume..., length(csi_list))
+
+    return [copy(selectdim(denoised, 6, i)) for i in eachindex(csi_list)]
 end
 
 """
