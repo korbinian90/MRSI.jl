@@ -1,10 +1,16 @@
 """
     coil_combine_weights(refscan; ref_point_for_combine=5, combine_method=:musical)
 
-Per-channel weights taken from `refscan` at FID point `ref_point_for_combine`, ready
-for [`apply_coil_weights_and_combine`](@ref). Deriving them is a function of the
-reference scan alone, so they can be computed once and reused: a water reference can
-combine a metabolite scan measured without its own reference.
+Per-channel weights from `refscan` at FID point `ref_point_for_combine`, with the
+normalisation folded in, ready for [`apply_coil_weights_and_combine`](@ref).
+Deriving them is a function of the reference scan alone, so they can be computed
+once and reused: a water reference can combine a metabolite scan measured without
+one of its own.
+
+Note this is not bit-identical to [`coil_combine`](@ref), which normalises after
+summing over channels rather than folding the factor into the weights. The two
+agree to round-off; `coil_combine` keeps the original order so that path stays
+comparable with ICE.
 
 `combine_method`:
 - `:musical` (default): sensitivity-corrected MUSICAL, `data * conj(refscan_pt) / sum_c |refscan_pt|^2`.
@@ -13,7 +19,12 @@ combine a metabolite scan measured without its own reference.
   fires for single-channel acquisitions (volume-coil scans). Reproduces a `CombinedCSI.mat`
   written by the full MATLAB pipeline only when the dataset has `n_channels == 1`.
 """
-function coil_combine_weights(refscan; ref_point_for_combine=5, combine_method=:musical)
+coil_combine_weights(refscan; kw...) =
+    (w = raw_coil_weights(refscan; kw...); w .* scaling(w))
+
+# the weights before normalisation. Separate because coil_combine applies the
+# normalisation after the channel sum and has to keep doing so, bit for bit.
+function raw_coil_weights(refscan; ref_point_for_combine=5, combine_method=:musical)
     pt = max(1, min(ref_point_for_combine, size(refscan, 4))) # between 1 and length of time dimension
     coil_weight = conj(refscan[:, :, :, [pt], :])
     if combine_method === :phase_only
@@ -22,7 +33,7 @@ function coil_combine_weights(refscan; ref_point_for_combine=5, combine_method=:
     elseif combine_method !== :musical
         throw(ArgumentError("combine_method must be :musical or :phase_only, got $(repr(combine_method))"))
     end
-    return coil_weight .* scaling(coil_weight)
+    return coil_weight
 end
 
 """
@@ -35,12 +46,14 @@ apply_coil_weights_and_combine(data, weights) = combine(data, weights)
 """
     coil_combine(data, refscan; ref_point_for_combine=5, combine_method=:musical)
 
-Coil-combine `data` against weights derived from `refscan`. Equivalent to
-`apply_coil_weights_and_combine(data, coil_combine_weights(refscan; ...))`, which is
-the form to use when the same weights serve more than one scan.
+Coil-combine `data` against weights derived from `refscan`, normalising after the
+channel sum. See [`coil_combine_weights`](@ref) for the form that hands the weights
+back for reuse.
 """
-coil_combine(data, refscan; kw...) =
-    apply_coil_weights_and_combine(data, coil_combine_weights(refscan; kw...))
+function coil_combine(data, refscan; kw...)
+    coil_weight = raw_coil_weights(refscan; kw...)
+    return combine(data, coil_weight) .* scaling(coil_weight)
+end
 
 function scaling(coil_weight)
     scale = 1 ./ sum(abs.(coil_weight) .^ 2; dims=5)
