@@ -26,7 +26,7 @@ end
     # Stand-in for the weights a water-reference pass would hand over.
     weights = uncombined[:, :, :, [1], :]
 
-    combined = MRSI.reconstruct_repetition(online_only, 1; coil_combine_weights=weights)
+    combined = MRSI.reconstruct_repetition(online_only, 1; coil_weights=weights)
 
     @test size(combined) == size(uncombined)[1:4]
     @test combined ≈ MRSI.combine(uncombined, weights)

@@ -308,13 +308,18 @@ end
 function ice_steps(o)
     steps, skipped = kspace_steps(o)
 
-    if o.n_compressed_coils < o.n_channels || o.do_noise_decorrelation
+    # decorrelation needs the NOISADJSCAN, which is optional; report what ran
+    decorrelated = o.do_noise_decorrelation && o.has_noisadjscan
+    compressed = o.n_compressed_coils < o.n_channels
+    if decorrelated || compressed
         push!(steps, Step("Noise decorrelation and coil compression",
-            "Noise decorrelation $(onoff(o.do_noise_decorrelation)) from the NOISADJSCAN; $(o.n_channels) channels compressed to $(o.n_compressed_coils)."))
-    else
-        push!(skipped, Skipped("Noise decorrelation and coil compression",
-            "do_noise_decorrelation=false and no compression requested"))
+            "Noise decorrelation $(onoff(decorrelated))$(decorrelated ? " from the NOISADJSCAN" : ""); $(o.n_channels) channels compressed to $(o.n_compressed_coils)."))
     end
+    if !decorrelated
+        push!(skipped, Skipped("Noise decorrelation",
+            o.do_noise_decorrelation ? "no NOISADJSCAN in the measurement" : "do_noise_decorrelation=false"))
+    end
+    compressed || push!(skipped, Skipped("Coil compression", "no compression requested"))
 
     if isnothing(o.frequency_drift_correction)
         push!(skipped, Skipped("Frequency drift correction",
@@ -333,16 +338,24 @@ function ice_steps(o)
             ["lipid"]))
     end
 
-    if o.combine
-        push!(steps, Step("RF coil combination",
-            "$(o.combine_method === :musical ? "MUSICAL, sensitivity-corrected" : "phase-only (unit-magnitude weights)") against the PATREFSCAN at FID point $(o.ref_point_for_combine).",
-            ["musical"]))
+    # the weights come from the PATREFSCAN, or from a caller who derived them
+    # elsewhere; either way the PATREFSCAN itself is optional
+    if o.combine && (o.external_weights || o.has_patrefscan)
+        source = o.external_weights ?
+                 "weights supplied by the caller, derived from another scan" :
+                 "$(o.combine_method === :musical ? "MUSICAL, sensitivity-corrected" : "phase-only (unit-magnitude weights)") from the PATREFSCAN at FID point $(o.ref_point_for_combine)"
+        push!(steps, Step("RF coil combination", uppercasefirst(source) * ".", ["musical"]))
     else
-        push!(skipped, Skipped("RF coil combination", "combine=false, channels kept separate"))
+        push!(skipped, Skipped("RF coil combination",
+            o.combine ? "no PATREFSCAN and no weights supplied" : "combine=false, channels kept separate"))
     end
 
-    o.do_B0_correction && push!(steps, Step("Frequency and phase correction",
-        "B0 correction of the FIDs from a field map estimated on the reference scan.", ["keywords"]))
+    if o.do_B0_correction && o.has_patrefscan
+        push!(steps, Step("Frequency and phase correction",
+            "B0 correction of the FIDs from a field map estimated on the reference scan.", ["keywords"]))
+    elseif o.do_B0_correction
+        push!(skipped, Skipped("B0 correction", "no PATREFSCAN to estimate the field map from"))
+    end
 
     append!(steps, denoise_steps(o))
     append!(steps, zero_fill_steps(o))
@@ -539,6 +552,9 @@ function ice_provenance(scan_info, csi_list; ice, hash_input, kw)
         vec_size=scan[:vec_size], grid=(scan[:n_frequency], scan[:n_frequency], scan[:n_part]),
         do_noise_decorrelation=get_or(:do_noise_decorrelation, true),
         has_phascor=haskey(scan_info, :PHASCOR),
+        has_noisadjscan=haskey(scan_info, :NOISADJSCAN),
+        has_patrefscan=haskey(scan_info, :PATREFSCAN),
+        external_weights=!isnothing(get_or(:coil_weights, nothing)),
         frequency_drift_correction=haskey(passed, :frequency_drift) ? get_or(:frequency_drift_correction, :per_TI) : nothing,
         lipid_decon=get_or(:lipid_decon, nothing),
         combine=get_or(:combine, true), combine_method=get_or(:combine_method, :musical),
