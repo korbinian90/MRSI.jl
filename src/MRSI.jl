@@ -21,6 +21,7 @@ include("mmap.jl")
 include("masking.jl")
 include("density_weighted.jl")
 include("tmppca.jl")
+include("plan.jl")
 include("provenance.jl")
 include("reconstruct.jl")
 include("lipid_decon/lipid_suppression.jl")
@@ -33,7 +34,7 @@ include("patient_affine.jl")
 
 export reconstruct, reconstruct_uncombined, reconstruct_like_ICE, reconstruct_deuterium, reconstruct_like_MATLAB_full,
     reconstruct_density_weighted, denoise_tmppca,
-    write_provenance,
+    write_provenance, reconstruction_plan,
     read_scan_info,
     read_twix_protocol,
     coil_combine, coil_combine_weights, apply_coil_weights_and_combine,

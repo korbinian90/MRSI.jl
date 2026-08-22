@@ -81,7 +81,7 @@ function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=t
         lipid_suppression!(csi, brain_mask, scan_info[:ONLINE]; type=lipid_decon, kw...)
     end
 
-    if do_hamming_filter_z === :matlab && size(csi, 3) > 1
+    if applies_matlab_z_apodization(do_hamming_filter_z, size(csi, 3))
         hamming_filter_z!(csi)
     end
 
@@ -252,7 +252,13 @@ function reconstruct_like_ICE(scan_info::MeasurementInfo; ice=true, prescan=true
     reco_scans[:ONLINE] = [reconstruct_repetition(scan_info, i_rep; ice, kw...) for i_rep in 1:scan_info[:ONLINE][:n_rep]]
 
     if !isnothing(provenance)
-        write_provenance(provenance, ice_provenance(scan_info, reco_scans[:ONLINE]; ice, hash_input, kw))
+        # kw has already been through handle_prescans, so drop the two entries that
+        # are computed data rather than settings
+        passed = Base.structdiff(NamedTuple(kw), (; frequency_drift=0, channel_mixing_matrix=0))
+        plan = reconstruction_plan(:ice, scan_info; ice, passed...)
+        write_provenance(provenance, ice_provenance(plan, scan_info, reco_scans[:ONLINE];
+            call=reproduce_block("reconstruct_like_ICE", scan_info[:filename], merge((; ice), passed)),
+            hash_input))
     end
 
     return reco_scans
@@ -353,8 +359,14 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
     end
 
     if !isnothing(provenance)
-        write_provenance(provenance, deuterium_provenance(scan_info, main_scan, csi_list;
-            ice, do_freq_cor, gradient_delay, zero_fill, denoise, density_weighted, hash_input, kw))
+        plan = with_denoise_options(
+            reconstruction_plan(:deuterium, scan_info; ice, do_freq_cor,
+                gradient_delay_us=gradient_delay, zero_fill, kw...),
+            denoise_provenance(csi_list, denoise))
+        write_provenance(provenance, deuterium_provenance(plan, scan_info, csi_list;
+            call=reproduce_block("reconstruct_deuterium", scan_info[:filename],
+                merge((; ice, do_freq_cor, gradient_delay, zero_fill, denoise), NamedTuple(kw))),
+            hash_input))
     end
 
     return Dict{Symbol,Any}(:ONLINE => csi_list)
