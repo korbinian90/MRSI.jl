@@ -113,7 +113,7 @@ function reconstruct_density_weighted(info::ScanInfo; datatype=ComplexF32, mmap=
     # applies); the opt-in effective-area path needs the measured radii instead.
     # With the default no radius list is used at all, which is what lets ICE
     # reproduce this weighting from a single circle's MDH.
-    accumulate_circles!(kz_data, slices, circles) do circle
+    accumulate_into_grid!(kz_data, slices, circles) do circle
         reconstruct(circle; datatype, ice=!effective_area, effective_area,
                     do_hamming_filter, do_hamming_filter_z=false, kw...)
     end

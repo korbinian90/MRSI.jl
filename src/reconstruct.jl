@@ -92,10 +92,9 @@ end
 function reconstruct(info::ScanInfo; datatype=ComplexF32, mmap=:auto, i_rep=1, kw...)
     sz = (info[:n_frequency], info[:n_frequency], info[:n_part], info[:n_fid], get_channel_size(info, kw))
     csi = mmaped_image(sz, datatype, mmap)
-    circle_array = sort_into_circles(info, i_rep)
+    circles = sort_into_circles(info, i_rep)
 
-    circles = [circle for part in circle_array for circle in part]
-    accumulate_circles!(csi, [circle[:part] for circle in circles], circles) do circle
+    accumulate_into_grid!(csi, [circle[:part] for circle in circles], circles) do circle
         reconstruct(circle; datatype, kw...)
     end
 
@@ -105,20 +104,16 @@ function reconstruct(info::ScanInfo; datatype=ComplexF32, mmap=:auto, i_rep=1, k
 end
 
 """
-    accumulate_circles!(reconstruct_circle, target, slices, circles; budget)
+    accumulate_into_grid!(reconstruct_circle, target, slices, circles; budget)
 
-Reconstruct each circle and add it into `selectdim(target, 3, slice)`.
+Reconstruct each circle and add it into `selectdim(target, 3, slice)`. Summing the
+per-circle transforms is where the regridding onto the Cartesian grid happens.
 
-Circles are reconstructed a chunk at a time over `Threads.nthreads()`; the
-additions stay serial and in circle order. Several circles land on the same slice,
-so a fixed summation order is what keeps the result independent of the thread
-count, which this path needs to stay comparable with ICE.
-
-The chunk is sized so the reconstructed circles held between accumulations stay
-inside `budget`. One circle bigger than that on its own falls back to one at a
-time, which is what the serial version did anyway.
+Circles are reconstructed a chunk at a time over `Threads.nthreads()`, and the
+chunk is sized to keep the circles held between accumulations inside `budget`;
+one circle larger than that falls back to one at a time.
 """
-function accumulate_circles!(reconstruct_circle, target, slices, circles;
+function accumulate_into_grid!(reconstruct_circle, target, slices, circles;
         budget=256 * 1024^2, desc="reconstruct: ")
     isempty(circles) && return target
 
@@ -131,6 +126,10 @@ function accumulate_circles!(reconstruct_circle, target, slices, circles;
     for chunk_start in 1:chunk:length(circles)
         chunk_stop = min(chunk_start + chunk - 1, length(circles))
 
+        # chunked rather than one @threads loop with a lock: several circles land on
+        # the same slice, and summing them in a fixed order makes the output exactly
+        # reproducible instead of thread-count dependent. A lock would be simpler if
+        # that ever stops mattering.
         Threads.@threads for k in chunk_start:chunk_stop
             buffers[k-chunk_start+1] = reconstruct_circle(circles[k])
         end

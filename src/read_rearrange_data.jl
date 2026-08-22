@@ -99,5 +99,5 @@ end
 function read_circles_flat(info::ScanInfo)
     circles = sort_into_circles(info);
     reshape2D(d) = reshape(d, (size(d,1) * size(d,2), size(d,3)))
-    return vcat((reshape2D(read_data(c)) for cs in circles for c in cs)...)
+    return vcat((reshape2D(read_data(c)) for c in circles)...)
 end
