@@ -76,3 +76,17 @@ end
     @test MRSI.uses_old_headers(true, hs, info) == true
     @test MRSI.uses_old_headers(false, hs, info) == false
 end
+
+@testitem "old header layout: the setting reaches the DMI path, and is recorded" begin
+    file = "$(@__DIR__)/data/test.dat"
+
+    # reconstruct_deuterium used to drop its keywords before read_scan_info, so
+    # old_headers was accepted and silently ignored
+    @test read_scan_info(file; old_headers=false)[:ONLINE][:old_headers_applied] == false
+    @test read_scan_info(file; old_headers=true)[:ONLINE][:old_headers_applied] == true
+    @test read_scan_info(file)[:ONLINE][:old_headers_applied] == false
+
+    # the NOISADJSCAN is left alone whatever the setting
+    info = read_scan_info(file; old_headers=true)
+    haskey(info, :NOISADJSCAN) && @test info[:NOISADJSCAN][:old_headers_applied] == false
+end

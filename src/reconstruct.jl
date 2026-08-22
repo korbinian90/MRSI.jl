@@ -258,6 +258,9 @@ per-ADC kz in the MDH) are dispatched to `reconstruct_density_weighted`.
 
 - `n_fid=nothing` (default) takes the FID length from `alICEProgramPara[7]` and
   derives it from the ADC data only if the protocol leaves it at 0; pass an integer to override.
+- `old_headers=:auto` (default) detects the header layout from the data; `false`
+  forces the newer layout, `true` the older one. The nucleus is not a keyword here:
+  this path is 2H by definition and sets the gyromagnetic ratio itself.
 - `gradient_delay=[0,0,0]` disables gradient-delay correction (1H-tuned delays are
   meaningless for 3T 2H). Pass a complex vector to apply a calibration.
 - `do_freq_cor=true` (default) applies the frequency-offset correction;
@@ -268,7 +271,8 @@ per-ADC kz in the MDH) are dispatched to `reconstruct_density_weighted`.
   (a `nx/4` cubic patch, modes `{t, rep, xy, z}`, all repetitions denoised
   together); pass a NamedTuple to override any `denoise_tmppca` keyword.
 """
-reconstruct_deuterium(f::AbstractString; kw...) = reconstruct_deuterium(read_scan_info(f); kw...)
+reconstruct_deuterium(f::AbstractString; old_headers=:auto, kw...) =
+    reconstruct_deuterium(read_scan_info(f; old_headers); kw...)
 function reconstruct_deuterium(scan_info::MeasurementInfo;
         n_fid = nothing,
         gradient_delay = [0.0+0.0im, 0.0+0.0im, 0.0+0.0im],
