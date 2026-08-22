@@ -65,10 +65,11 @@ julia --project=. -e 'using Pkg; Pkg.add("MAT")'
 ## 4. Reconstruct
 
 ```sh
-julia --project=. examples/dmi/reconstruct_dmi.jl /path/to/meas_MID00020_....dat
+julia --project=. --threads=auto examples/dmi/reconstruct_dmi.jl /path/to/meas_MID00020_....dat
 ```
 
-On your density-weighted 7T dataset this prints:
+`--threads=auto` matters: reconstruction and denoising both use every core, and
+without it you get one. On your density-weighted 7T dataset this prints:
 
 ```
 grid              22 x 22 x 21
@@ -77,10 +78,10 @@ larmor frequency  45.625552 MHz
 gyromagnetic ratio  6.536 MHz/T (2H = 6.536, 1H = 42.577)
 density weighted  true
 repetitions       1
-csi (22, 22, 21, 96)  = (x, y, z, FID, repetition)
+wrote meas_MID00020_..._provenance.json
+csi (22, 22, 21, 96, 1)  = (x, y, z, FID, repetition), same order as csi.Data in MRSI_Reconstruction.m
 spectral width    380.23 Hz over 96 points
 central voxel peak at 4.89 ppm
-wrote meas_MID00020_..._provenance.json
 wrote meas_MID00020_..._csi.mat
 ```
 
@@ -97,8 +98,9 @@ measurement loads as `22 22 21 96 8`.
 
 Note the array is `single` precision, so use `double(d.csi)` if you need doubles.
 
-Expect roughly a minute for the first reconstruction, most of which is Julia
-compiling itself. A second run in the same session takes about 15 seconds.
+Expect about 25 seconds for the first reconstruction, most of which is Julia
+compiling itself. A second run in the same session takes 3 to 4 seconds. Times are
+from 16 cores; see section 8 for keeping a session open.
 
 
 ## 5. What you get
@@ -144,8 +146,8 @@ redundant axis in a dynamic series, so denoising them one at a time gives away
 most of the effect. The port was checked against your MATLAB code on both of your
 datasets and agrees to 8e-15, so it is the same numbers, not an approximation. On
 the single-repetition density-weighted volume it removes about 9 % of the norm at a
-median estimated SNR gain of 1.5 and takes roughly 90 seconds; a series with more
-repetitions costs correspondingly more.
+median estimated SNR gain of 1.5, and takes about 10 seconds on 16 cores. A series
+with more repetitions costs more: your 8-repetition set takes about a minute.
 
 It is **off by default** on purpose, so the Julia and ICE reconstructions stay
 bit-comparable. Turn it on when you want denoised output.
