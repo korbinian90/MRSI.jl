@@ -278,9 +278,12 @@ across the whole slab and SEG is unused, rather than the per-partition circle
 index the newer sequences write.
 
 `setting` is `true` or `false` to force the answer, or `:auto` (the default) to
-decide from the data. Detection is unambiguous rather than heuristic: a new
-layout numbers circles within one partition, so its LIN can never exceed
-`max_n_circles`, while the old layout counts up to `sum(circles_per_part)`.
+decide from the data, on every part of that definition: more than one partition,
+LIN running past `max_n_circles` towards `sum(circles_per_part)`, *and* SEG
+carrying a single value throughout. Scans that break the nominal circle count
+without changing the layout are excluded by the rest: a density-weighted
+acquisition and a 3D PATREFANDIMASCAN still write SEG, and a 2D one has no slab
+for a slab-wide counter to run across.
 
 Needed for sequences such as `lh_csi_fid_crt_release2`, which write the old
 layout; without the fix every header resolves to the centre partition and the
@@ -289,7 +292,17 @@ circle index runs past the end of the circle vector.
 function uses_old_headers(setting, headers, info)
     setting === :auto || return setting
     isempty(headers) && return false
-    return maximum(h -> h.dims[LIN], headers) > max_n_circles(info)
+    # Every part of the definition has to hold, because the circle counter alone
+    # misfires wherever max_n_circles is not the right bound for that scan: a
+    # density-weighted acquisition samples more radii than the nominal count, and a
+    # PATREFANDIMASCAN carries its own, smaller geometry.
+    #
+    # There is no slab-wide counter to unpick without a slab, and a 2D scan makes
+    # the SEG test vacuous, so single-partition data is never the old layout.
+    info[:n_part] > 1 || return false
+    maximum(h -> h.dims[LIN], headers) > max_n_circles(info) || return false
+    seg = first(headers).dims[SEG]
+    return all(h -> h.dims[SEG] == seg, headers)   # the old layout leaves SEG unused
 end
 
 function fix_old_headers!(headers, info)

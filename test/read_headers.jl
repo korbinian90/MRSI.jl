@@ -26,10 +26,53 @@ end
     @test MRSI.uses_old_headers(true, headers, info) == true
     @test MRSI.uses_old_headers(false, headers, info) == false
 
-    # A circle counter running past max_n_circles is the old, slab-wide one.
+    # A counter past max_n_circles is not on its own the old layout: the bundled dat
+    # is 2D, where there is no slab for a slab-wide counter to run across. The next
+    # testitem covers what does and does not qualify.
     over = deepcopy(headers)
     over[1].dims[MRSI.LIN] = MRSI.max_n_circles(info) + 1
-    @test MRSI.uses_old_headers(:auto, over, info) == true
+    @test MRSI.uses_old_headers(:auto, over, info) == false
 
     @test MRSI.uses_old_headers(:auto, MRSI.ScanHeaderVD[], info) == false
+end
+
+
+@testitem "old header layout: what the counter alone gets wrong" begin
+    file = "$(@__DIR__)/data/test.dat"
+    base = read_scan_info(file)[:ONLINE]
+
+    # variants of the same headers, so only the property under test differs
+    function variant(; n_part, over_bound=true, seg_constant=true)
+        hs = deepcopy(base[:headers])
+        info = MRSI.ScanInfo(base.general, merge(base.individual, Dict(:headers => hs, :n_part => n_part)))
+        bound = MRSI.max_n_circles(info)
+        for (i, h) in enumerate(hs)
+            h.dims[MRSI.LIN] = over_bound ? bound + i : 1
+            h.dims[MRSI.SEG] = seg_constant ? 0 : i
+        end
+        return hs, info
+    end
+
+    # the real thing: a slab, a counter past the per-partition bound, SEG unused
+    hs, info = variant(n_part=13)
+    @test MRSI.uses_old_headers(:auto, hs, info) == true
+
+    # a scan whose circle count simply is not the nominal one still writes SEG.
+    # This is the density-weighted acquisition and the 3D PATREFANDIMASCAN.
+    hs, info = variant(n_part=13, seg_constant=false)
+    @test MRSI.uses_old_headers(:auto, hs, info) == false
+
+    # 2D has no slab for a slab-wide counter to run across, and SEG is constant
+    # there whatever the layout, so the SEG test cannot speak for it
+    hs, info = variant(n_part=1)
+    @test MRSI.uses_old_headers(:auto, hs, info) == false
+
+    # and a counter inside the bound is the current layout regardless
+    hs, info = variant(n_part=13, over_bound=false)
+    @test MRSI.uses_old_headers(:auto, hs, info) == false
+
+    # an explicit setting still short-circuits all of it
+    hs, info = variant(n_part=1)
+    @test MRSI.uses_old_headers(true, hs, info) == true
+    @test MRSI.uses_old_headers(false, hs, info) == false
 end
