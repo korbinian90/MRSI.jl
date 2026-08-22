@@ -241,7 +241,7 @@ function kspace_steps(o)
     steps, skipped = Step[], Skipped[]
 
     push!(steps, Step("Raw data reading",
-        "Siemens TWIX (VD/VE). Concentric ring trajectory; circle radii $(o.ice ? "calculated analytically" : "read from the MDH headers") (ice=$(o.ice)). $(o.n_fid) FID points, $(o.n_rep) repetition(s), $(o.n_channels) channel(s).",
+        "Siemens TWIX (VD/VE). Concentric ring trajectory; circle radii $(o.ice ? "calculated analytically" : "read from the MDH headers") (ice=$(o.ice)). $(o.n_fid) FID points, $(o.n_rep) repetition(s), $(o.n_channels) channel(s). Header layout: $(o.old_headers_applied ? "old, slab-wide circle counter, remapped onto (partition, circle)" : "current, per-partition circle index").",
         ["crt"]))
 
     if o.do_fov_shift
@@ -364,6 +364,9 @@ zero_fill_steps(o) = o.zero_fill ?
 
 ## Record
 ##############################
+
+"""Whether `read_scan_info` remapped the old header layout for this scan."""
+old_headers_applied(scan) = haskey(scan, :old_headers_applied) && scan[:old_headers_applied]
 
 """Nucleus label for a gamma/2pi in MHz/T, from the table the detection uses."""
 function nucleus_name(gamma)
@@ -506,6 +509,7 @@ function deuterium_provenance(scan_info, scan, csi_list;
         ice, do_freq_cor, do_fov_shift=true, gradient_delay, zero_fill, density_weighted,
         n_fid=scan[:n_fid], n_rep=scan[:n_rep], n_channels=scan[:n_channels],
         vec_size=scan[:vec_size], grid=(scan[:n_frequency], scan[:n_frequency], scan[:n_part]),
+        old_headers_applied=old_headers_applied(scan),
         denoise_options=denoise_provenance(csi_list, denoise)))
 
     steps, skipped = deuterium_steps(o)
@@ -530,6 +534,7 @@ function ice_provenance(scan_info, csi_list; ice, hash_input, kw)
         ice, gradient_delay=get_or(:gradient_delay_us, [12.42 + 10.27im, 12.38 + 10.75im, 10.14 + 8.99im]),
         density_weighted=is_density_weighted(scan),
         n_fid=scan[:n_fid], n_rep=scan[:n_rep], n_channels=scan[:n_channels],
+        old_headers_applied=old_headers_applied(scan),
         n_compressed_coils=scan_info[:n_compressed_coils],
         vec_size=scan[:vec_size], grid=(scan[:n_frequency], scan[:n_frequency], scan[:n_part]),
         do_noise_decorrelation=get_or(:do_noise_decorrelation, true),

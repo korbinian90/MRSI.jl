@@ -100,9 +100,11 @@ function read_scan_info(filename; old_headers=:auto, gyromagnetic_ratio=nothing,
 
         scanInfo = ScanInfo(general_scan_info, individual_scan_info)
         
-        if type != :NOISADJSCAN && uses_old_headers(old_headers, headers[type], scanInfo)
-            fix_old_headers!(headers[type], scanInfo)
-        end
+        # kept on the scan so the provenance record can report it: whether the fix
+        # ran depends on the data, and it changes the reconstruction
+        applied = type != :NOISADJSCAN && uses_old_headers(old_headers, headers[type], scanInfo)
+        applied && fix_old_headers!(headers[type], scanInfo)
+        individual_scan_info[:old_headers_applied] = applied
 
         ## Info obtained after having seen all headers (not possible in ICE)
         if (type in [:ONLINE, :PATREFSCAN, :PATREFANDIMASCAN])
