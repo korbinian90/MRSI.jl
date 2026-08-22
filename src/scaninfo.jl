@@ -67,7 +67,7 @@ function detect_gyromagnetic_ratio(twix)
     end
 end
 
-function read_scan_info(filename; old_headers=false, gyromagnetic_ratio=nothing, _...)
+function read_scan_info(filename; old_headers=:auto, gyromagnetic_ratio=nothing, _...)
     measurement_info = Dict{Symbol, ScanInfo}()
     checkVD(filename) || error("only implemented for VD files")
         
@@ -100,7 +100,7 @@ function read_scan_info(filename; old_headers=false, gyromagnetic_ratio=nothing,
 
         scanInfo = ScanInfo(general_scan_info, individual_scan_info)
         
-        if old_headers && type != :NOISADJSCAN
+        if type != :NOISADJSCAN && uses_old_headers(old_headers, headers[type], scanInfo)
             fix_old_headers!(headers[type], scanInfo)
         end
 
@@ -269,6 +269,28 @@ get_n_points_on_circle(c::Circle) = get_n_points_on_circle(c[:first_head], c[:ov
 get_n_points_on_circle(h::ScanHeaderVD, oversampling_factor) = round(Int, max(h.dims[IDC] - 1, h.ice_param[6]) * oversampling_factor)
 part_from_one(h::ScanHeaderVD, info) = h[:SEG] + info[:n_part] ÷ 2 + 1
 get_dwelltime(c::Circle) = c[:wipMemBlock_alFree_59] * get_n_points_on_circle(c) / c[:oversampling_factor]
+
+"""
+    uses_old_headers(setting, headers, info)
+
+Whether `headers` use the old layout, where LIN holds a circle counter running
+across the whole slab and SEG is unused, rather than the per-partition circle
+index the newer sequences write.
+
+`setting` is `true` or `false` to force the answer, or `:auto` (the default) to
+decide from the data. Detection is unambiguous rather than heuristic: a new
+layout numbers circles within one partition, so its LIN can never exceed
+`max_n_circles`, while the old layout counts up to `sum(circles_per_part)`.
+
+Needed for sequences such as `lh_csi_fid_crt_release2`, which write the old
+layout; without the fix every header resolves to the centre partition and the
+circle index runs past the end of the circle vector.
+"""
+function uses_old_headers(setting, headers, info)
+    setting === :auto || return setting
+    isempty(headers) && return false
+    return maximum(h -> h.dims[LIN], headers) > max_n_circles(info)
+end
 
 function fix_old_headers!(headers, info)
     circle_order = vcat((1:c for c in circles_per_part(info))...)
