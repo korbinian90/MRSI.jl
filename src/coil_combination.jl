@@ -1,7 +1,10 @@
 """
-    coil_combine(data, refscan; ref_point_for_combine=5, combine_method=:musical)
+    coil_combine_weights(refscan; ref_point_for_combine=5, combine_method=:musical)
 
-Coil-combine `data` against `refscan` weights taken at FID point `ref_point_for_combine`.
+Per-channel weights taken from `refscan` at FID point `ref_point_for_combine`, ready
+for [`apply_coil_weights_and_combine`](@ref). Deriving them is a function of the
+reference scan alone, so they can be computed once and reused: a water reference can
+combine a metabolite scan measured without its own reference.
 
 `combine_method`:
 - `:musical` (default): sensitivity-corrected MUSICAL, `data * conj(refscan_pt) / sum_c |refscan_pt|^2`.
@@ -10,7 +13,7 @@ Coil-combine `data` against `refscan` weights taken at FID point `ref_point_for_
   fires for single-channel acquisitions (volume-coil scans). Reproduces a `CombinedCSI.mat`
   written by the full MATLAB pipeline only when the dataset has `n_channels == 1`.
 """
-function coil_combine(data, refscan; ref_point_for_combine=5, combine_method=:musical)
+function coil_combine_weights(refscan; ref_point_for_combine=5, combine_method=:musical)
     pt = max(1, min(ref_point_for_combine, size(refscan, 4))) # between 1 and length of time dimension
     coil_weight = conj(refscan[:, :, :, [pt], :])
     if combine_method === :phase_only
@@ -19,9 +22,25 @@ function coil_combine(data, refscan; ref_point_for_combine=5, combine_method=:mu
     elseif combine_method !== :musical
         throw(ArgumentError("combine_method must be :musical or :phase_only, got $(repr(combine_method))"))
     end
-    combined = combine(data, coil_weight)
-    return combined .* scaling(coil_weight)
+    return coil_weight .* scaling(coil_weight)
 end
+
+"""
+    apply_coil_weights_and_combine(data, weights)
+
+Combine `data` over its channels with `weights` from [`coil_combine_weights`](@ref).
+"""
+apply_coil_weights_and_combine(data, weights) = combine(data, weights)
+
+"""
+    coil_combine(data, refscan; ref_point_for_combine=5, combine_method=:musical)
+
+Coil-combine `data` against weights derived from `refscan`. Equivalent to
+`apply_coil_weights_and_combine(data, coil_combine_weights(refscan; ...))`, which is
+the form to use when the same weights serve more than one scan.
+"""
+coil_combine(data, refscan; kw...) =
+    apply_coil_weights_and_combine(data, coil_combine_weights(refscan; kw...))
 
 function scaling(coil_weight)
     scale = 1 ./ sum(abs.(coil_weight) .^ 2; dims=5)

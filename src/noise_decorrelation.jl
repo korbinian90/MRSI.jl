@@ -9,9 +9,13 @@ function coil_compression_and_noise_decorrelation(scan_info, n_compressed_coils=
         I(scan_info[:ONLINE][:n_channels])
     end
 
-    if do_noise_decorrelation
+    # The NOISADJSCAN is optional: a short water-reference acquisition can be
+    # measured without one, and then there is nothing to decorrelate against.
+    if do_noise_decorrelation && haskey(scan_info, :NOISADJSCAN)
         noise_matrix_cholesky = noise_decorrelation(scan_info, channel_mixing_matrix)
         channel_mixing_matrix /= noise_matrix_cholesky
+    elseif do_noise_decorrelation
+        @warn "No NOISADJSCAN in this measurement: skipping the noise decorrelation"
     end
 
     return channel_mixing_matrix

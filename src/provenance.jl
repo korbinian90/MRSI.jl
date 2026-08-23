@@ -252,8 +252,12 @@ function kspace_steps(o)
         push!(skipped, Skipped("FOV shift", "do_fov_shift=false"))
     end
 
-    o.conj_in_beginning && push!(steps, Step("Conjugation",
-        "k-space data conjugated before gridding, matching the ICE spectral convention."))
+    if o.conj_in_beginning
+        push!(steps, Step("Conjugation",
+            "k-space data conjugated before gridding, matching the ICE spectral convention."))
+    else
+        push!(skipped, Skipped("Conjugation", "conj_in_beginning=false"))
+    end
 
     if o.do_freq_cor
         push!(steps, Step("Frequency and phase correction",
@@ -269,11 +273,19 @@ function kspace_steps(o)
             ["crt"]))
     elseif o.do_dens_comp
         push!(steps, Step("Density compensation",
-            "Sample-density compensation from the effective area per circle (effective_area=$(o.effective_area), ice=$(o.ice)).",
+            "Sample-density compensation by the number of points per circle" *
+            (o.effective_area ? ", weighted by the effective area per circle" : "") * " (ice=$(o.ice)).",
             ["crt"]))
-        (o.do_hamming_filter || o.do_hamming_filter_z !== false) && push!(steps, Step("Apodization",
-            "Hamming filter in plane $(onoff(o.do_hamming_filter)), along z $(o.do_hamming_filter_z).",
-            ["keywords"]))
+        # the z filter rides along with the density compensation, but only in k-space
+        # mode and only when there is a z to filter; :matlab is a separate stage
+        z_in_kspace = (o.do_hamming_filter_z === true || o.do_hamming_filter_z === :ice) && o.grid[3] > 1
+        if o.do_hamming_filter || z_in_kspace
+            push!(steps, Step("Apodization",
+                "Hamming filter in plane $(onoff(o.do_hamming_filter)), along z " *
+                (z_in_kspace ? "on, per-partition scalar in k-space" :
+                 o.grid[3] > 1 ? "off" : "not applicable, single partition") * ".",
+                ["keywords"]))
+        end
     else
         push!(skipped, Skipped("Density compensation", "do_dens_comp=false"))
     end
@@ -293,9 +305,13 @@ end
 function deuterium_steps(o)
     steps, skipped = kspace_steps(o)
 
-    push!(skipped, Skipped("Frequency drift correction", "no PHASCOR prescan in the DMI protocol"))
-    push!(skipped, Skipped("RF coil combination", "single 2H channel, nothing to combine"))
-    push!(skipped, Skipped("Noise decorrelation and coil compression", "single 2H channel"))
+    single_channel = o.n_channels == 1 ? "single 2H channel, nothing to combine" :
+                     "the 2H path does not coil-combine ($(o.n_channels) channels kept separate)"
+    push!(skipped, Skipped("Frequency drift correction",
+        o.has_phascor ? "prescan path bypassed on the 2H route" : "no PHASCOR prescan in this measurement"))
+    push!(skipped, Skipped("RF coil combination", single_channel))
+    push!(skipped, Skipped("Noise decorrelation and coil compression",
+        "prescan path bypassed on the 2H route"))
 
     append!(steps, denoise_steps(o))
     isnothing(o.denoise_options) && push!(skipped, Skipped("Denoising", "denoise=false"))
@@ -308,13 +324,18 @@ end
 function ice_steps(o)
     steps, skipped = kspace_steps(o)
 
-    if o.n_compressed_coils < o.n_channels || o.do_noise_decorrelation
+    # decorrelation needs the NOISADJSCAN, which is optional; report what ran
+    decorrelated = o.do_noise_decorrelation && o.has_noisadjscan
+    compressed = o.n_compressed_coils < o.n_channels
+    if decorrelated || compressed
         push!(steps, Step("Noise decorrelation and coil compression",
-            "Noise decorrelation $(onoff(o.do_noise_decorrelation)) from the NOISADJSCAN; $(o.n_channels) channels compressed to $(o.n_compressed_coils)."))
-    else
-        push!(skipped, Skipped("Noise decorrelation and coil compression",
-            "do_noise_decorrelation=false and no compression requested"))
+            "Noise decorrelation $(onoff(decorrelated))$(decorrelated ? " from the NOISADJSCAN" : ""); $(o.n_channels) channels compressed to $(o.n_compressed_coils)."))
     end
+    if !decorrelated
+        push!(skipped, Skipped("Noise decorrelation",
+            o.do_noise_decorrelation ? "no NOISADJSCAN in the measurement" : "do_noise_decorrelation=false"))
+    end
+    compressed || push!(skipped, Skipped("Coil compression", "no compression requested"))
 
     if isnothing(o.frequency_drift_correction)
         push!(skipped, Skipped("Frequency drift correction",
@@ -322,6 +343,12 @@ function ice_steps(o)
     else
         push!(steps, Step("Frequency and phase correction",
             "Frequency drift correction, mode $(o.frequency_drift_correction), fitted on the PHASCOR navigator.",
+            ["keywords"]))
+    end
+
+    if o.do_hamming_filter_z === :matlab && o.grid[3] > 1
+        push!(steps, Step("Apodization",
+            "Hamming filter along z applied after the transform and before coil combination, matching MRSI_Reconstruction.m.",
             ["keywords"]))
     end
 
@@ -333,16 +360,24 @@ function ice_steps(o)
             ["lipid"]))
     end
 
-    if o.combine
-        push!(steps, Step("RF coil combination",
-            "$(o.combine_method === :musical ? "MUSICAL, sensitivity-corrected" : "phase-only (unit-magnitude weights)") against the PATREFSCAN at FID point $(o.ref_point_for_combine).",
-            ["musical"]))
+    # the weights come from the PATREFSCAN, or from a caller who derived them
+    # elsewhere; either way the PATREFSCAN itself is optional
+    if o.combine && (o.external_weights || o.has_patrefscan)
+        source = o.external_weights ?
+                 "weights supplied by the caller, derived from another scan" :
+                 "$(o.combine_method === :musical ? "MUSICAL, sensitivity-corrected" : "phase-only (unit-magnitude weights)") from the PATREFSCAN at FID point $(o.ref_point_for_combine)"
+        push!(steps, Step("RF coil combination", uppercasefirst(source) * ".", ["musical"]))
     else
-        push!(skipped, Skipped("RF coil combination", "combine=false, channels kept separate"))
+        push!(skipped, Skipped("RF coil combination",
+            o.combine ? "no PATREFSCAN and no weights supplied" : "combine=false, channels kept separate"))
     end
 
-    o.do_B0_correction && push!(steps, Step("Frequency and phase correction",
-        "B0 correction of the FIDs from a field map estimated on the reference scan.", ["keywords"]))
+    if o.do_B0_correction && o.has_patrefscan
+        push!(steps, Step("Frequency and phase correction",
+            "B0 correction of the FIDs from a field map estimated on the reference scan.", ["keywords"]))
+    elseif o.do_B0_correction
+        push!(skipped, Skipped("B0 correction", "no PATREFSCAN to estimate the field map from"))
+    end
 
     append!(steps, denoise_steps(o))
     append!(steps, zero_fill_steps(o))
@@ -509,7 +544,7 @@ function deuterium_provenance(scan_info, scan, csi_list;
         ice, do_freq_cor, do_fov_shift=true, gradient_delay, zero_fill, density_weighted,
         n_fid=scan[:n_fid], n_rep=scan[:n_rep], n_channels=scan[:n_channels],
         vec_size=scan[:vec_size], grid=(scan[:n_frequency], scan[:n_frequency], scan[:n_part]),
-        old_headers_applied=old_headers_applied(scan),
+        old_headers_applied=old_headers_applied(scan), has_phascor=haskey(scan_info, :PHASCOR),
         denoise_options=denoise_provenance(csi_list, denoise)))
 
     steps, skipped = deuterium_steps(o)
@@ -539,6 +574,9 @@ function ice_provenance(scan_info, csi_list; ice, hash_input, kw)
         vec_size=scan[:vec_size], grid=(scan[:n_frequency], scan[:n_frequency], scan[:n_part]),
         do_noise_decorrelation=get_or(:do_noise_decorrelation, true),
         has_phascor=haskey(scan_info, :PHASCOR),
+        has_noisadjscan=haskey(scan_info, :NOISADJSCAN),
+        has_patrefscan=haskey(scan_info, :PATREFSCAN),
+        external_weights=!isnothing(get_or(:coil_weights, nothing)),
         frequency_drift_correction=haskey(passed, :frequency_drift) ? get_or(:frequency_drift_correction, :per_TI) : nothing,
         lipid_decon=get_or(:lipid_decon, nothing),
         combine=get_or(:combine, true), combine_method=get_or(:combine_method, :musical),

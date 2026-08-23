@@ -112,3 +112,29 @@ end
 
     @test MRSI.tmppca_mode_sizes(size(csi), (2, 2, 2), [[4], [5], [1, 2], [3]]) == [6, 4, 2]
 end
+
+@testitem "provenance: apodization reports what ran, not what was asked" setup = [ProvenanceData] begin
+    path = tempname() * ".json"
+    reconstruct_like_ICE(datfile; provenance=path)
+    json = read(path, String)
+    rm(path)
+
+    # test.dat is 2D, so the z filter cannot run whatever do_hamming_filter_z says
+    @test occursin("along z not applicable, single partition", json)
+    @test !occursin("along z ice", json)
+end
+
+@testitem "provenance: optional prescans are reported as skipped, with the reason" setup = [ProvenanceData] begin
+    info = read_scan_info(datfile)
+    online = MRSI.MeasurementInfo(Dict(:ONLINE => info[:ONLINE]))
+
+    path = tempname() * ".json"
+    MRSI.reconstruct_like_ICE(online; provenance=path, combine=false)
+    json = read(path, String)
+    rm(path)
+
+    # neither step may claim a prescan the measurement does not have
+    @test occursin("no NOISADJSCAN in the measurement", json)
+    @test !occursin("from the NOISADJSCAN", json)
+    @test !occursin("from the PATREFSCAN", json)
+end

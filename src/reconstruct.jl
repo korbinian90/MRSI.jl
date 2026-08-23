@@ -7,6 +7,7 @@ Set `mmap` to `:auto` (default), `false` (compute in RAM), or a filename/folder 
 Set `datatype` to the desired output type (default: `ComplexF32`).
 Coil combine is performed automatically for AC datasets. Set `combine=true` (default) or `false` to force coil combination (including normalization by the patrefscan).
 Set `ref_point_for_combine=5` (default) to choose the reference point for coil combination.
+Set `coil_weights` to the result of `coil_combine_weights(refscan)` to combine with those instead of deriving new ones from the patrefscan.
 Set `combine_method=:musical` (default) for sensitivity-corrected MUSICAL, or `:phase_only` to apply only the refscan phase (`|weights|=1`) — matches `MRSI_Reconstruction.m` single-channel "Phase VC" branch.
 Set `ice=false` (default) to read radii for density compensation from headers, or `true` to use calculated radii.
 Set `old_headers=:auto` (default) to detect the header layout from the data; `false` forces the newer layout, `true` the older one with part and circle stored in LIN.
@@ -57,12 +58,24 @@ function handle_prescans(scan_info::MeasurementInfo; frequency_drift_correction=
     return kw
 end
 
-function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=true, ref_point_for_combine=5, combine_method=:musical, zero_fill=false, brain_mask=nothing, do_B0_correction=false, do_hamming_filter_z=true, kw...)
-    refscan = reconstruct(scan_info[:PATREFSCAN]; i_rep, do_hamming_filter_z, kw...)
+function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=true, ref_point_for_combine=5, combine_method=:musical, coil_weights=nothing, zero_fill=false, brain_mask=nothing, do_B0_correction=false, do_hamming_filter_z=true, kw...)
+    # The PATREFSCAN is optional: a short water-reference acquisition can be
+    # measured without one. It supplies the coil-combine weights and the B0
+    # reference, so without it those two steps are skipped instead of erroring.
+    has_refscan = haskey(scan_info, :PATREFSCAN)
+    has_weights = !isnothing(coil_weights)
+    if !has_refscan && ((combine == true && !has_weights) || do_B0_correction)
+        @warn "No PATREFSCAN in this measurement: skipping coil combination and B0 correction"
+    end
+
+    refscan = has_refscan ? reconstruct(scan_info[:PATREFSCAN]; i_rep, do_hamming_filter_z, kw...) : nothing
     csi = reconstruct(scan_info[:ONLINE]; i_rep, do_hamming_filter_z, kw...)
 
     if !isnothing(lipid_decon)
         if isnothing(brain_mask)
+            # The mask is derived from the water reference, so without a
+            # PATREFSCAN the caller has to supply `brain_mask` itself.
+            has_refscan || throw(ArgumentError("lipid_decon needs a brain_mask when the measurement has no PATREFSCAN"))
             brain_mask = brain_mask_from_csi(csi, refscan, scan_info[:ONLINE])
         end
         lipid_suppression!(csi, brain_mask, scan_info[:ONLINE]; type=lipid_decon, kw...)
@@ -72,12 +85,16 @@ function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=t
         hamming_filter_z!(csi)
     end
 
-    if combine == true
+    if combine == true && has_weights
+        # Weights from another pass (a water reference), so no refscan is needed.
+        csi = apply_coil_weights_and_combine(csi, coil_weights)
+        GC.gc() # Garbage collection should delete the temporary mmap file
+    elseif combine == true && has_refscan
         csi = coil_combine(csi, refscan; ref_point_for_combine, combine_method)
         GC.gc() # Garbage collection should delete the temporary mmap file
     end
 
-    if do_B0_correction
+    if do_B0_correction && has_refscan
         B0 = calculate_B0(refscan, scan_info[:PATREFSCAN][:dwelltime])
         B0_correction_fids!(csi, B0, scan_info[:ONLINE][:dwelltime])
     end
@@ -224,9 +241,14 @@ function reconstruct_like_ICE(scan_info::MeasurementInfo; ice=true, prescan=true
     end
     # combine_patrefscan takes an RSOS over channels and discards the phase, so
     # the uncombined scans are kept as well: B0 estimation needs the phase.
-    patrefscans = [reconstruct(scan_info[:PATREFSCAN]; i_rep, ice, kw...) for i_rep in 1:scan_info[:PATREFSCAN][:n_rep]]
-    reco_scans[:PATREFSCAN_UNCOMBINED] = patrefscans
-    reco_scans[:PATREFSCAN] = combine_patrefscan.(patrefscans)
+    # The PATREFSCAN is optional, so both keys stay absent without one.
+    if haskey(scan_info, :PATREFSCAN)
+        patrefscans = [reconstruct(scan_info[:PATREFSCAN]; i_rep, ice, kw...) for i_rep in 1:scan_info[:PATREFSCAN][:n_rep]]
+        reco_scans[:PATREFSCAN_UNCOMBINED] = patrefscans
+        reco_scans[:PATREFSCAN] = combine_patrefscan.(patrefscans)
+    else
+        @warn "No PATREFSCAN in this measurement: no reference scan is returned"
+    end
     reco_scans[:ONLINE] = [reconstruct_repetition(scan_info, i_rep; ice, kw...) for i_rep in 1:scan_info[:ONLINE][:n_rep]]
 
     if !isnothing(provenance)
