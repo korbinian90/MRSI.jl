@@ -21,50 +21,22 @@ Package for CRT MRSI reconstruction with low RAM requirement.
 
 1. [Download](https://julialang.org/downloads/) and install a recent version of Julia (1.11+ recommended)
 
-2. Install MRSI, either straight from GitHub (Option A) or from a local copy of the source (Option B). This repository is private, so either way you need a GitHub account that has been granted access to it.
-
-### Option A: straight from GitHub
-
-Julia clones the repository itself here, so it needs git credentials it can use without prompting: an SSH key registered with your GitHub account, or an HTTPS credential helper such as [Git Credential Manager](https://github.com/git-ecosystem/git-credential-manager) or the [GitHub CLI](https://cli.github.com/) (`gh auth login`, followed by `gh auth setup-git`).
+2. The repository is private, so Julia needs git credentials it can use without prompting. An SSH key is the least trouble: [generate one and add it to the agent](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/generating-a-new-ssh-key-and-adding-it-to-the-ssh-agent), then [add it to your GitHub account](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/adding-a-new-ssh-key-to-your-github-account).
 
 ```julia-repl
 julia> ] # enters the package manager
-(@v1.11) pkg> add https://github.com/korbinian90/MRSI.jl
+(@v1.11) pkg> add "git@github.com:korbinian90/MRSI.jl.git"
 ```
 
-All dependencies will be installed automatically
+The quotes are needed because the URL contains `@`. All dependencies install automatically.
 
-### Option B: from local source (no SSH key or credential helper needed)
-
-Get the source once, then point Julia at the folder.
-
-**Get the source.** Open <https://github.com/korbinian90/MRSI.jl>, sign in, then *Code -> Download ZIP*, and unpack it anywhere. Signing in to the website is all the authentication this needs. If git is already set up, cloning works just as well:
-
-```sh
-gh repo clone korbinian90/MRSI.jl     # GitHub CLI, handles the login for you
-git clone https://github.com/korbinian90/MRSI.jl.git
-```
-
-**Install from that folder.** Either register it in your default environment, so `using MRSI` works from anywhere:
+Julia ships its own git client, which does not always find an ssh-agent or an ed25519 key. If the clone fails, tell it to use yours instead and repeat the `add`:
 
 ```julia-repl
-julia> ] # enters the package manager
-(@v1.11) pkg> dev C:\path\to\MRSI.jl
+julia> ENV["JULIA_PKG_USE_CLI_GIT"] = "true"
 ```
 
-Or use the folder itself as the environment, leaving your default one untouched:
-
-```sh
-cd MRSI.jl
-julia --project=. -e 'using Pkg; Pkg.instantiate()'   # installs the dependencies, a few minutes once
-julia --project=.                                     # start a session, every later call needs --project=. too
-```
-
-A few things worth knowing about this route:
-
-- Use `dev` for a local folder, not `add`. `add C:\path\to\MRSI.jl` expects the folder to be a git repository and fails on an unpacked ZIP.
-- `dev` records the path rather than copying the code, so don't move or delete the folder afterwards. `pkg> rm MRSI` undoes it.
-- To update later, unpack a newer ZIP over the folder or `git pull` inside it. Julia picks up the new source in the next session, no reinstall needed.
+HTTPS works too if you already have a credential helper, for example the [GitHub CLI](https://cli.github.com/) (`gh auth login`, then `gh auth setup-git`) or [Git Credential Manager](https://github.com/git-ecosystem/git-credential-manager): `pkg> add https://github.com/korbinian90/MRSI.jl`.
 
 ## Quick Start
 
@@ -203,7 +175,7 @@ dat_file = "path-to-dat-file/file.dat"
 image = reconstruct(dat_file) # uses changed package
 ```
 
-This form clones from GitHub and therefore needs the git credentials described in Option A. If you installed via Option B, you already have exactly this setup: the folder you downloaded *is* the editable source, so just add `using Revise` before `using MRSI`.
+This clones from GitHub, so it needs the same credentials as the install above. If you already have a local clone, `Pkg.dev("C:\path\to\MRSI.jl")` points at that instead.
 
 ## Questions
 
