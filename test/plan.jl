@@ -1,0 +1,110 @@
+using TestItemRunner
+
+@testsnippet PlanData begin
+    using MRSI
+    datfile = "$(@__DIR__)/data/test.dat"
+end
+
+@testitem "plan: the z apodization predicate is what the recon branches on" setup = [PlanData] begin
+    # a table test, no reconstruction needed: this is the rule that put a filter
+    # into the provenance record on 2D data, where it cannot run
+    for mode in (true, :ice)
+        @test MRSI.applies_z_apodization(mode, 13) == true
+        @test MRSI.applies_z_apodization(mode, 1) == false      # no slab, no filter
+    end
+    @test MRSI.applies_z_apodization(false, 13) == false
+    @test MRSI.applies_z_apodization(:matlab, 13) == false      # a different stage
+
+    @test MRSI.applies_matlab_z_apodization(:matlab, 13) == true
+    @test MRSI.applies_matlab_z_apodization(:matlab, 1) == false
+    for mode in (true, false, :ice)
+        @test MRSI.applies_matlab_z_apodization(mode, 13) == false
+    end
+end
+
+@testitem "plan: resolves the measurement, not just the options" setup = [PlanData] begin
+    info = read_scan_info(datfile)
+    plan = reconstruction_plan(:ice, info)
+
+    @test plan.pipeline == "reconstruct_like_ICE"
+    @test reconstruction_plan(:deuterium, info).pipeline == "reconstruct_deuterium"
+    @test_throws ArgumentError reconstruction_plan(:spectroscopy, info)
+    @test plan.grid == (info[:ONLINE][:n_frequency], info[:ONLINE][:n_frequency], info[:ONLINE][:n_part])
+    @test plan.n_fid == info[:ONLINE][:n_fid]
+    @test plan.has_patrefscan == haskey(info, :PATREFSCAN)
+    @test plan.has_noisadjscan == haskey(info, :NOISADJSCAN)
+    @test plan.has_phascor == haskey(info, :PHASCOR)
+    @test plan.old_headers_applied == info[:ONLINE][:old_headers_applied]
+
+    # test.dat is 2D, so no z filter can run whatever the mode asks for
+    @test plan.z_apodization == false
+    @test reconstruction_plan(:ice, info; do_hamming_filter_z=:matlab).matlab_z_apodization == false
+
+    # test.dat carries no navigator, so no drift correction can be fitted
+    @test plan.has_phascor == false
+    @test isnothing(plan.frequency_drift_correction)
+end
+
+@testitem "plan: the 2H route is 2H whatever the caller asks" setup = [PlanData] begin
+    info = read_scan_info(datfile)
+    plan = reconstruction_plan(:deuterium, info; combine=true, lipid_decon=:L2,
+                               do_noise_decorrelation=true)
+
+    # the deuterium path bypasses the prescans entirely, so these cannot be turned on
+    @test plan.combine == false
+    @test isnothing(plan.lipid_decon)
+    @test plan.do_noise_decorrelation == false
+    @test isnothing(plan.frequency_drift_correction)
+    @test plan.ice == true                      # the 2H default, unlike the 1H path
+end
+
+@testitem "plan: density weighting overrides the apodization options" setup = [PlanData] begin
+    info = read_scan_info(datfile)
+
+    # the bundled dat is equidistant, so the options are honoured
+    plain = reconstruction_plan(:deuterium, info; do_hamming_filter=true, do_hamming_filter_z=:ice)
+    @test plain.density_weighted == false
+    @test plain.do_dens_comp == true
+    @test plain.do_hamming_filter == true
+
+    # the same measurement with a kz written into the MDH is density weighted, and
+    # there the sampling is the apodization, so the options must not be honoured
+    scan = info[:ONLINE]
+    heads = deepcopy(scan[:headers])
+    for h in heads
+        h.ice_param[10:12] .= Int16[0, 5, 0]     # |kz| = 5 partitions
+    end
+    dw_scan = MRSI.ScanInfo(scan.general, merge(scan.individual, Dict(:headers => heads)))
+    dw_info = MRSI.MeasurementInfo(Dict(:ONLINE => dw_scan))
+    @test MRSI.is_density_weighted(dw_scan)
+
+    dw = reconstruction_plan(:deuterium, dw_info; do_hamming_filter=true, do_hamming_filter_z=:ice)
+    @test dw.density_weighted
+    @test dw.do_dens_comp == false
+    @test dw.effective_area == false
+    @test dw.do_hamming_filter == false
+    @test dw.z_apodization == false
+    @test dw.matlab_z_apodization == false
+end
+
+@testitem "plan: refuses combinations that would fail deeper in" setup = [PlanData] begin
+    info = read_scan_info(datfile)
+
+    @test_throws ArgumentError reconstruction_plan(:ice, info; combine_method=:nonsense)
+    @test_throws ArgumentError reconstruction_plan(:ice, info; do_hamming_filter_z=:sideways)
+    @test_throws ArgumentError reconstruction_plan(:ice, info; lipid_decon=:L3)
+
+    # and accepts the valid ones
+    for m in (:musical, :phase_only)
+        @test reconstruction_plan(:ice, info; combine_method=m).combine_method == m
+    end
+    for z in (true, false, :ice, :matlab)
+        @test reconstruction_plan(:ice, info; do_hamming_filter_z=z).do_hamming_filter_z == z
+    end
+end
+
+@testitem "plan: RECON_DEFAULTS still match the real defaults" setup = [PlanData] begin
+    # the plan reports these for options the caller never passed, so passing them
+    # explicitly has to leave the reconstruction bit-identical
+    @test reconstruct(datfile) == reconstruct(datfile; MRSI.RECON_DEFAULTS...)
+end

@@ -20,12 +20,6 @@ using Dates, SHA, TOML
 const PKG_ROOT = normpath(joinpath(@__DIR__, ".."))
 const PROVENANCE_SCHEMA_VERSION = "1.0"
 
-# Mirrors the keyword defaults of `reconstruct(c::Circle)`, so the record can
-# report the effective value of an option the caller never passed.
-const RECON_DEFAULTS = (; ice=false, do_fov_shift=true, do_freq_cor=true, do_dens_comp=true,
-    do_hamming_filter=true, do_hamming_filter_z=true, effective_area=true,
-    conj_in_beginning=true, frequency_offset_correction_fill_factor=2)
-
 ## Minimal JSON writer
 ##############################
 # A `Vector{Pair{String,Any}}` is an object and keeps insertion order, so two
@@ -278,7 +272,7 @@ function kspace_steps(o)
             ["crt"]))
         # the z filter rides along with the density compensation, but only in k-space
         # mode and only when there is a z to filter; :matlab is a separate stage
-        z_in_kspace = (o.do_hamming_filter_z === true || o.do_hamming_filter_z === :ice) && o.grid[3] > 1
+        z_in_kspace = o.z_apodization   # resolved in the plan, so it cannot disagree
         if o.do_hamming_filter || z_in_kspace
             push!(steps, Step("Apodization",
                 "Hamming filter in plane $(onoff(o.do_hamming_filter)), along z " *
@@ -346,7 +340,7 @@ function ice_steps(o)
             ["keywords"]))
     end
 
-    if o.do_hamming_filter_z === :matlab && o.grid[3] > 1
+    if o.matlab_z_apodization
         push!(steps, Step("Apodization",
             "Hamming filter along z applied after the transform and before coil combination, matching MRSI_Reconstruction.m.",
             ["keywords"]))
@@ -530,64 +524,26 @@ end
 ##############################
 
 """
-    deuterium_provenance(scan_info, scan, csi_list; options...)
+    deuterium_provenance(plan, scan_info, csi_list; call, hash_input)
 
-Provenance record for a `reconstruct_deuterium` run. `kw` carries the options the
-caller passed through to the lower-level recon; anything absent is reported at
-its `RECON_DEFAULTS` value.
+Provenance record for a `reconstruct_deuterium` run. Every value the steps report
+comes from `plan`, which is what drove the reconstruction, so the record cannot
+describe something other than what ran.
 """
-function deuterium_provenance(scan_info, scan, csi_list;
-        ice, do_freq_cor, gradient_delay, zero_fill, denoise, density_weighted, hash_input, kw)
-
-    passed = NamedTuple(kw)
-    o = merge(RECON_DEFAULTS, passed, (;
-        ice, do_freq_cor, do_fov_shift=true, gradient_delay, zero_fill, density_weighted,
-        n_fid=scan[:n_fid], n_rep=scan[:n_rep], n_channels=scan[:n_channels],
-        vec_size=scan[:vec_size], grid=(scan[:n_frequency], scan[:n_frequency], scan[:n_part]),
-        old_headers_applied=old_headers_applied(scan), has_phascor=haskey(scan_info, :PHASCOR),
-        denoise_options=denoise_provenance(csi_list, denoise)))
-
-    steps, skipped = deuterium_steps(o)
-    reported = merge((; ice, do_freq_cor, gradient_delay, zero_fill, denoise), passed)
-    return provenance_record("reconstruct_deuterium", scan_info, scan, steps, skipped;
-        options=reproduce_block("reconstruct_deuterium", scan_info[:filename], reported),
-        output=output_info(csi_list), hash_input, density_weighted, n_fid=scan[:n_fid])
-end
+deuterium_provenance(plan, scan_info, csi_list; call=nothing, hash_input=false) =
+    pipeline_provenance(deuterium_steps, plan, scan_info, csi_list, call, hash_input)
 
 """
-    ice_provenance(scan_info, csi_list; options...)
+    ice_provenance(plan, scan_info, csi_list; call, hash_input)
 
-Provenance record for a `reconstruct_like_ICE` run. The protocol-derived defaults
-this pipeline applies are already resolved in `kw` by the time it is called.
+Provenance record for a `reconstruct_like_ICE` run.
 """
-function ice_provenance(scan_info, csi_list; ice, hash_input, kw)
-    scan = scan_info[:ONLINE]
-    passed = NamedTuple(kw)
-    get_or(key, default) = get(passed, key, default)
+ice_provenance(plan, scan_info, csi_list; call=nothing, hash_input=false) =
+    pipeline_provenance(ice_steps, plan, scan_info, csi_list, call, hash_input)
 
-    o = merge(RECON_DEFAULTS, Base.structdiff(passed, (; frequency_drift=0, channel_mixing_matrix=0)), (;
-        ice, gradient_delay=get_or(:gradient_delay_us, [12.42 + 10.27im, 12.38 + 10.75im, 10.14 + 8.99im]),
-        density_weighted=is_density_weighted(scan),
-        n_fid=scan[:n_fid], n_rep=scan[:n_rep], n_channels=scan[:n_channels],
-        old_headers_applied=old_headers_applied(scan),
-        n_compressed_coils=scan_info[:n_compressed_coils],
-        vec_size=scan[:vec_size], grid=(scan[:n_frequency], scan[:n_frequency], scan[:n_part]),
-        do_noise_decorrelation=get_or(:do_noise_decorrelation, true),
-        has_phascor=haskey(scan_info, :PHASCOR),
-        has_noisadjscan=haskey(scan_info, :NOISADJSCAN),
-        has_patrefscan=haskey(scan_info, :PATREFSCAN),
-        external_weights=!isnothing(get_or(:coil_weights, nothing)),
-        frequency_drift_correction=haskey(passed, :frequency_drift) ? get_or(:frequency_drift_correction, :per_TI) : nothing,
-        lipid_decon=get_or(:lipid_decon, nothing),
-        combine=get_or(:combine, true), combine_method=get_or(:combine_method, :musical),
-        ref_point_for_combine=get_or(:ref_point_for_combine, 5),
-        do_B0_correction=get_or(:do_B0_correction, false),
-        zero_fill=get_or(:zero_fill, false),
-        denoise_options=nothing))
-
-    steps, skipped = ice_steps(o)
-    return provenance_record("reconstruct_like_ICE", scan_info, scan, steps, skipped;
-        options=reproduce_block("reconstruct_like_ICE", scan_info[:filename],
-            merge((; ice), Base.structdiff(passed, (; frequency_drift=0, channel_mixing_matrix=0)))),
-        output=output_info(csi_list), hash_input, density_weighted=o.density_weighted, n_fid=scan[:n_fid])
+function pipeline_provenance(build_steps, plan, scan_info, csi_list, call, hash_input)
+    steps, skipped = build_steps(plan)
+    return provenance_record(plan.pipeline, scan_info, scan_info[:ONLINE], steps, skipped;
+        options=call, output=output_info(csi_list), hash_input,
+        density_weighted=plan.density_weighted, n_fid=plan.n_fid)
 end
