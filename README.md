@@ -38,6 +38,8 @@ julia> ENV["JULIA_PKG_USE_CLI_GIT"] = "true"
 
 HTTPS works too if you already have a credential helper, for example the [GitHub CLI](https://cli.github.com/) (`gh auth login`, then `gh auth setup-git`) or [Git Credential Manager](https://github.com/git-ecosystem/git-credential-manager): `pkg> add https://github.com/korbinian90/MRSI.jl`.
 
+There are no releases yet, so this tracks the `main` branch. `pkg> update MRSI` moves to the newest commit on it.
+
 ## Quick Start
 
 It is recommended to use [Julia with VS Code](https://code.visualstudio.com/docs/languages/julia#_getting-started).
@@ -177,6 +179,8 @@ julia> ] # enters the package manager
 ```
 
 Same credentials as the install above, and `pkg> dev C:/path/to/MRSI.jl` uses a clone you already have. Then, with `--project=.` from that folder:
+
+Update that checkout with `git pull` in `~/.julia/dev/MRSI`, then `pkg> update`.
 
 ```julia
 using Revise    # picks up your edits without restarting julia

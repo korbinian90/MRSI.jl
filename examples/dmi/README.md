@@ -50,6 +50,13 @@ julia> ENV["JULIA_PKG_USE_CLI_GIT"] = "true"
 
 Optional, to write `.mat` files: `pkg> add MAT`
 
+There are no releases yet, so this follows the `main` branch. To pick up a newer
+version later:
+
+```julia-repl
+(@v1.11) pkg> update MRSI
+```
+
 
 ## 3. Reconstruct
 
