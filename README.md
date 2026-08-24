@@ -164,18 +164,26 @@ prescan = reconstruct(scan_info[:PATREFANDIMASCAN])
 
 ## Work with the source code
 
-This downloads the package to the `.julia/dev` directory, usually in `home` directory. The source code can be easily modified and used.
+`add` installs a fixed, read-only copy. `dev` checks out an editable one instead, into `~/.julia/dev/MRSI`. Do it in an environment of its own, so your default one keeps the released version:
 
-```julia
-import Pkg; Pkg.dev(url="https://github.com/korbinian90/MRSI.jl")
-using Revise # makes sure that changed code is immediately available in running session
-using MRSI
-# <Perform some modification in MRSI/src>
-dat_file = "path-to-dat-file/file.dat"
-image = reconstruct(dat_file) # uses changed package
+```sh
+mkdir mrsi-work && cd mrsi-work
+julia --project=.
 ```
 
-This clones from GitHub, so it needs the same credentials as the install above. If you already have a local clone, `Pkg.dev("C:\path\to\MRSI.jl")` points at that instead. After pulling into a `dev`ed folder, run `pkg> resolve` once, so the environment picks up any dependency the pull added.
+```julia-repl
+julia> ] # enters the package manager
+(mrsi-work) pkg> dev "git@github.com:korbinian90/MRSI.jl.git"
+```
+
+Same credentials as the install above, and `pkg> dev C:/path/to/MRSI.jl` uses a clone you already have. Then, with `--project=.` from that folder:
+
+```julia
+using Revise    # picks up your edits without restarting julia
+using MRSI
+# <modify something in ~/.julia/dev/MRSI/src>
+image = reconstruct("path-to-dat-file/file.dat")   # uses the changed code
+```
 
 ## Questions
 

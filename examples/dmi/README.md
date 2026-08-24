@@ -51,24 +51,7 @@ julia> ENV["JULIA_PKG_USE_CLI_GIT"] = "true"
 Optional, to write `.mat` files: `pkg> add MAT`
 
 
-## 3. To change the code, or to run the example script
-
-`add` installs a fixed, read-only copy. `dev` checks out an editable folder instead,
-at `~/.julia/dev/MRSI`, which is also where the example script below lives:
-
-```julia-repl
-(@v1.11) pkg> dev "git@github.com:korbinian90/MRSI.jl.git"
-```
-
-Then `using Revise` before `using MRSI` picks up your edits without restarting
-julia. `pkg> free MRSI` goes back to the fixed copy.
-
-After a `git pull` in that folder, run `pkg> resolve` once. A pull can add a
-dependency, and your environment does not learn about it on its own; the symptom is
-`Package MRSI does not have <something> in its dependencies`.
-
-
-## 4. Reconstruct
+## 3. Reconstruct
 
 Either call the function directly:
 
@@ -77,16 +60,12 @@ julia> using MRSI
 julia> csi_list = reconstruct_deuterium("/path/to/meas.dat")[:ONLINE]
 ```
 
-or run the example script, which also prints the protocol and writes a `.mat`. It
-sits in the `dev` folder from step 3, `~/.julia/dev/MRSI` (`%USERPROFILE%\.julia\dev\MRSI`
-on Windows):
+or run the example script that ships with the package, which also prints the
+protocol and writes a `.mat`:
 
 ```sh
-julia --threads=auto ~/.julia/dev/MRSI/examples/dmi/reconstruct_dmi.jl /path/to/meas_MID00020_....dat
+julia --threads=auto -e 'using MRSI; include(joinpath(pkgdir(MRSI), "examples/dmi/reconstruct_dmi.jl"))' /path/to/meas_MID00020_....dat
 ```
-
-No `--project` flag: `dev` registered MRSI in your default environment, which is the
-one julia starts in.
 
 `--threads=auto` matters either way: reconstruction and denoising both use every
 core, and without it you get one. Start julia itself with `julia --threads=auto`
@@ -121,10 +100,10 @@ Note the array is `single` precision, so use `double(d.csi)` if you need doubles
 
 Expect about 25 seconds for the first reconstruction, most of which is Julia
 compiling itself. A second run in the same session takes 3 to 4 seconds. Times are
-from 16 cores; see section 8 for keeping a session open.
+from 16 cores; see section 7 for keeping a session open.
 
 
-## 5. What you get
+## 4. What you get
 
 `csi` has dimensions **(x, y, z, FID, repetition)**, the same order as `csi.Data`
 in your `MRSI_Reconstruction.m`. The library itself returns one volume per
@@ -151,7 +130,7 @@ Two things are handled automatically and need no flags:
   which path ran.
 
 
-## 6. Denoising
+## 5. Denoising
 
 `denoise=true` runs tensor MP-PCA, the same `denoise_recursive_tensor.m` you sent,
 with the settings from your `MRSI_Reconstruction.m` (an `nx/4` cubic patch,
@@ -194,7 +173,7 @@ csi_list = reconstruct_deuterium(dat; denoise=(; window=(3, 3, 3)))[:ONLINE]
 ```
 
 
-## 7. Provenance
+## 6. Provenance
 
 Every run can write a JSON sidecar naming what it did:
 
@@ -225,7 +204,7 @@ The format follows the `ProcessingApplied` convention of NIfTI-MRS, so it can be
 carried into a NIfTI-MRS header or a BIDS sidecar as is.
 
 
-## 8. Working interactively
+## 7. Working interactively
 
 Re-running the script recompiles and re-reads the file every time. For real work
 it is nicer to keep a session open so the data stays in memory:
@@ -249,7 +228,7 @@ For an editor, VS Code with the Julia extension is the usual choice:
 https://code.visualstudio.com/docs/languages/julia
 
 
-## 9. If something goes wrong
+## 8. If something goes wrong
 
 - **`reconstruct_deuterium` not defined** - `using MRSI` was not run, or step 2
   installed into a different environment than the one you started.
