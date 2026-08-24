@@ -175,7 +175,7 @@ dat_file = "path-to-dat-file/file.dat"
 image = reconstruct(dat_file) # uses changed package
 ```
 
-This clones from GitHub, so it needs the same credentials as the install above. If you already have a local clone, `Pkg.dev("C:\path\to\MRSI.jl")` points at that instead.
+This clones from GitHub, so it needs the same credentials as the install above. If you already have a local clone, `Pkg.dev("C:\path\to\MRSI.jl")` points at that instead. After pulling into a `dev`ed folder, run `pkg> resolve` once, so the environment picks up any dependency the pull added.
 
 ## Questions
 

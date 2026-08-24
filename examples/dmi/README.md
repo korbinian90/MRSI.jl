@@ -24,52 +24,73 @@ Close and reopen the terminal afterwards, then check it worked:
 julia --version
 ```
 
-Nothing else needs installing. Julia fetches its own dependencies in step 3.
+Nothing else needs installing. Julia fetches its own dependencies in step 2.
 
 
-## 2. Get the code
+## 2. Install
 
-The repository is private, so GitHub will ask you to authenticate. Nothing needs
-setting up for that if you download it in the browser: open
-https://github.com/korbinian90/MRSI.jl, sign in, then *Code -> Download ZIP*, and
-unpack it. Being logged in to the website is enough. The folder is called
-`MRSI.jl-main`, `cd` into that instead of `MRSI.jl` below.
+The repository is private, so Julia needs an SSH key it can use without prompting:
+[generate one and add it to the agent](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/generating-a-new-ssh-key-and-adding-it-to-the-ssh-agent),
+then [add it to your GitHub account](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/adding-a-new-ssh-key-to-your-github-account).
 
-If you would rather clone, use the GitHub CLI (`brew install gh` on macOS, then
-`gh auth login`), or an SSH key if you already have one set up:
-
-```sh
-git clone https://github.com/korbinian90/MRSI.jl.git
-cd MRSI.jl
+```julia-repl
+julia> ] # enters the package manager
+(@v1.11) pkg> add "git@github.com:korbinian90/MRSI.jl.git"
 ```
 
+The quotes are needed because the URL contains `@`. Dependencies install
+automatically, a few minutes the first time.
 
-## 3. Install the dependencies
+If the clone fails, Julia's own git client probably cannot see your key. Point it at
+yours and repeat the `add`:
 
-From inside the `MRSI.jl` folder:
-
-```sh
-julia --project=. -e 'using Pkg; Pkg.instantiate()'
+```julia-repl
+julia> ENV["JULIA_PKG_USE_CLI_GIT"] = "true"
 ```
 
-`--project=.` tells Julia to use this repository's environment. You need it on
-every command below. This step downloads packages and takes a few minutes once.
+Optional, to write `.mat` files: `pkg> add MAT`
 
-Optional, if you want the result written as a `.mat` file:
 
-```sh
-julia --project=. -e 'using Pkg; Pkg.add("MAT")'
+## 3. To change the code, or to run the example script
+
+`add` installs a fixed, read-only copy. `dev` checks out an editable folder instead,
+at `~/.julia/dev/MRSI`, which is also where the example script below lives:
+
+```julia-repl
+(@v1.11) pkg> dev "git@github.com:korbinian90/MRSI.jl.git"
 ```
+
+Then `using Revise` before `using MRSI` picks up your edits without restarting
+julia. `pkg> free MRSI` goes back to the fixed copy.
+
+After a `git pull` in that folder, run `pkg> resolve` once. A pull can add a
+dependency, and your environment does not learn about it on its own; the symptom is
+`Package MRSI does not have <something> in its dependencies`.
 
 
 ## 4. Reconstruct
 
-```sh
-julia --project=. --threads=auto examples/dmi/reconstruct_dmi.jl /path/to/meas_MID00020_....dat
+Either call the function directly:
+
+```julia-repl
+julia> using MRSI
+julia> csi_list = reconstruct_deuterium("/path/to/meas.dat")[:ONLINE]
 ```
 
-`--threads=auto` matters: reconstruction and denoising both use every core, and
-without it you get one. On your density-weighted 7T dataset this prints:
+or run the example script, which also prints the protocol and writes a `.mat`. It
+sits in the `dev` folder from step 3, `~/.julia/dev/MRSI` (`%USERPROFILE%\.julia\dev\MRSI`
+on Windows):
+
+```sh
+julia --threads=auto ~/.julia/dev/MRSI/examples/dmi/reconstruct_dmi.jl /path/to/meas_MID00020_....dat
+```
+
+No `--project` flag: `dev` registered MRSI in your default environment, which is the
+one julia starts in.
+
+`--threads=auto` matters either way: reconstruction and denoising both use every
+core, and without it you get one. Start julia itself with `julia --threads=auto`
+when working in the REPL. On your density-weighted 7T dataset the script prints:
 
 ```
 grid              22 x 22 x 21
@@ -152,13 +173,8 @@ with more repetitions costs more: your 8-repetition set takes about a minute.
 It is **off by default** on purpose, so the Julia and ICE reconstructions stay
 bit-comparable. Turn it on when you want denoised output.
 
-Denoising is threaded, so start julia with `--threads`:
-
-```sh
-julia --project=. --threads=auto examples/dmi/reconstruct_dmi.jl /path/to/meas.dat
-```
-
-Reconstruction is threaded too. On the 8-repetition `22x22x21x96` dataset, on 16
+Denoising is threaded, so start julia with `--threads=auto`. Reconstruction is
+threaded too. On the 8-repetition `22x22x21x96` dataset, on 16
 cores:
 
 | stage                      | serial | threaded |
@@ -215,7 +231,7 @@ Re-running the script recompiles and re-reads the file every time. For real work
 it is nicer to keep a session open so the data stays in memory:
 
 ```sh
-julia --project=.
+julia --threads=auto
 ```
 
 ```julia
@@ -235,8 +251,8 @@ https://code.visualstudio.com/docs/languages/julia
 
 ## 9. If something goes wrong
 
-- **`reconstruct_deuterium` not defined** - the `--project=.` flag is missing, or
-  step 3 was not run.
+- **`reconstruct_deuterium` not defined** - `using MRSI` was not run, or step 2
+  installed into a different environment than the one you started.
 - **Reconstruction looks like noise** - check the `density weighted` line matches
   what you acquired, and that `FID points` is what you expect. That number comes
   from `alICEProgramPara[7]` (`YAPS.alICEProgramPara[6]` in xbuilder) and falls
