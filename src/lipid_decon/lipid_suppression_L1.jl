@@ -2,7 +2,7 @@ function lipid_decontamination_L1(csi, lipid_basis, brain_mask, n_loops=5; args.
     FT_mask = elliptical_mask(size(csi)[1:2], [1, 1], size(csi, 1) / 2 + 1) # why unsymmetrical?
     FT0 = FT(csi, FT_mask)
     for i in 1:n_loops
-        println("Decontamination Loop $i of $n_loops. Norm Results: ")
+        @info "L1 lipid decontamination loop" loop = i n_loops
         csi = lipid_suppression_L1(csi, lipid_basis, brain_mask, FT_mask, FT0; args...)
     end
     return csi
@@ -40,11 +40,11 @@ function lipid_suppression_L1(x0::AbstractArray{Complex{T}}, lipid_basis, brain_
         elseif line_iter < 1
             t0 /= beta
         elseif line_iter == maximum_line_iterations
-            println("Reached max line search,.... not so good... might have a bug in operators. exiting... ")
+            @warn "L1 lipid suppression hit the line-search limit and returned nothing" maximum_line_iterations
             return
         end
 
-        @show iteration f1 consis lip
+        @debug "L1 line search" iteration f1 consis lip
 
         x += t * dx
         g1 = w_gradient(x, FT0, lipid_basis, FT_mask, brain_mask, xfm_weight)
@@ -57,8 +57,7 @@ function lipid_suppression_L1(x0::AbstractArray{Complex{T}}, lipid_basis, brain_
         end
     end
 
-    println("L2 of consistency: $(sqrt(consis))")
-    println("L1 of lipid: $(lip/xfm_weight)")
+    @debug "L1 lipid suppression converged" consistency_l2 = sqrt(consis) lipid_l1 = lip / xfm_weight
     return x
 end
 
