@@ -1,7 +1,7 @@
 function lipid_suppression!(csi::AbstractArray{T,4}, brain_mask, info; type=:L2, L2_beta=0.2f0, L1_n_loops=5, channel=nothing, args...) where T
     lipid_mask = lipid_mask_from_mrsi_pipeline(csi, brain_mask, info; fat_range_ppm=[1.65, 0.35])
     if sum(lipid_mask) == 0
-        println("No lipid found in channel $channel")
+        @info "Lipid suppression: no lipid found, leaving the data unchanged" channel
         return csi
     end
     lipid_basis = generate_lipid_basis(csi, lipid_mask)
@@ -14,7 +14,7 @@ end
 function lipid_suppression!(csi::AbstractArray{T,5}, brain_mask, info; args...) where T
     scale = 1.1047e+09 / norm(csi)
     for channel in axes(csi, 5)
-        @show "decontaminating channel $channel"
+        @info "Lipid suppression" channel n_channels = size(csi, 5)
         csi_temp = csi[:, :, :, :, channel] .* scale
         csi_temp = lipid_suppression!(csi_temp, brain_mask, info; channel, args...)
         csi[:, :, :, :, channel] = csi_temp ./ scale
