@@ -24,16 +24,15 @@ end
     weights = coil_combine_weights(refscan)
     @test size(weights) == (size(data)[1:3]..., 1, size(data, 5))
 
-    # weights derived once can combine a scan with no reference of its own. They
-    # agree to round-off but are NOT bit-identical: coil_combine normalises after
-    # the channel sum, the weights fold the factor in beforehand, and that path
-    # keeps the original order so it stays comparable with ICE.
+    # weights derived once can combine a scan with no reference of its own, and
+    # take the same code path as coil_combine, so the two agree bit for bit.
     reused = apply_coil_weights_and_combine(data, weights)
     classic = coil_combine(data, refscan)
-    @test reused ≈ classic
-    @test reused != classic || size(data, 5) == 0
-    @test classic == MRSI.combine(data, MRSI.raw_coil_weights(refscan)) .*
-                     MRSI.scaling(MRSI.raw_coil_weights(refscan))
+    @test reused == classic
+
+    # the plain conj(refscan_pt), the array MRSI_Reconstruction.m stores as
+    # weights.Data in WaterReference.mat, with no normalisation folded in
+    @test weights == conj(refscan[:, :, :, [5], :])
 
     # the keywords reach the derivation
     @test coil_combine_weights(refscan; combine_method=:phase_only) != weights
