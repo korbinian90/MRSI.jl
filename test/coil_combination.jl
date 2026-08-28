@@ -39,3 +39,20 @@ end
     @test coil_combine_weights(refscan; ref_point_for_combine=2) != weights
     @test_throws ArgumentError coil_combine_weights(refscan; combine_method=:nonsense)
 end
+
+@testitem "weights taken from a file reproduce the reconstruction's own combination" begin
+    using MRSI
+    file = "$(@__DIR__)/data/test.dat"
+
+    # MRSI_Reconstruction.m combines at FID point 4, so that is the point to use
+    # when the weights are meant to be interchangeable with its WaterReference.mat
+    weights = coil_combine_weights(file; ref_point_for_combine=4)
+    @test !isnothing(weights)
+    @test size(weights, 4) == 1
+
+    # deriving and applying is the same path coil_combine takes, so handing the
+    # weights in has to give back exactly what deriving them internally gives
+    internal = MRSI.reconstruct(file; ref_point_for_combine=4)
+    external = MRSI.reconstruct(file; coil_weights=weights)
+    @test internal == external
+end
