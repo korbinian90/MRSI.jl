@@ -33,9 +33,9 @@ using TestItemRunner
     frobenius(a) = sqrt(sum(abs2, a))
 end
 
-# Reference values from denoise_recursive_tensor.m (Olesen/Jespersen) run in
-# MATLAB R2026a on exactly this input; see gen_analytic_golden.m in
-# a scratch folder
+# Reference values from denoise_recursive_tensor.m (Olesen/Jespersen,
+# https://github.com/sunenj/Tensor-MP-PCA) run in MATLAB R2026a on exactly this
+# input. Regenerating requires MATLAB.
 @testitem "tmppca: matches the MATLAB reference (real)" setup = [TMPPCAData] begin
     den, sig, p, gain = denoise_tmppca(golden_data(), (3, 3, 3))
 
