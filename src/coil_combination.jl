@@ -1,16 +1,16 @@
 """
     coil_combine_weights(refscan; ref_point_for_combine=5, combine_method=:musical)
 
-Per-channel weights from `refscan` at FID point `ref_point_for_combine`, with the
-normalisation folded in, ready for [`apply_coil_weights_and_combine`](@ref).
-Deriving them is a function of the reference scan alone, so they can be computed
-once and reused: a water reference can combine a metabolite scan measured without
-one of its own.
+Per-channel weights from `refscan` at FID point `ref_point_for_combine`, ready for
+[`apply_coil_weights_and_combine`](@ref). Deriving them is a function of the
+reference scan alone, so they can be computed once and reused: a water reference
+can combine a metabolite scan measured without one of its own.
 
-Note this is not bit-identical to [`coil_combine`](@ref), which normalises after
-summing over channels rather than folding the factor into the weights. The two
-agree to round-off; `coil_combine` keeps the original order so that path stays
-comparable with ICE.
+The normalisation belongs to applying the weights, not to deriving them, so what
+comes back is the plain `conj(refscan_pt)`. That is the same array
+`MRSI_Reconstruction.m` stores as `weights.Data` in `WaterReference.mat`, so the
+two pipelines can read and write each other's weights. Note it uses FID point 4
+(`ref_point_for_combine=4`), while the default here is the ICE point 5.
 
 `combine_method`:
 - `:musical` (default): sensitivity-corrected MUSICAL, `data * conj(refscan_pt) / sum_c |refscan_pt|^2`.
@@ -19,12 +19,7 @@ comparable with ICE.
   fires for single-channel acquisitions (volume-coil scans). Reproduces a `CombinedCSI.mat`
   written by the full MATLAB pipeline only when the dataset has `n_channels == 1`.
 """
-coil_combine_weights(refscan; kw...) =
-    (w = raw_coil_weights(refscan; kw...); w .* scaling(w))
-
-# the weights before normalisation. Separate because coil_combine applies the
-# normalisation after the channel sum and has to keep doing so, bit for bit.
-function raw_coil_weights(refscan; ref_point_for_combine=5, combine_method=:musical)
+function coil_combine_weights(refscan; ref_point_for_combine=5, combine_method=:musical)
     pt = max(1, min(ref_point_for_combine, size(refscan, 4))) # between 1 and length of time dimension
     coil_weight = conj(refscan[:, :, :, [pt], :])
     if combine_method === :phase_only
@@ -37,23 +32,38 @@ function raw_coil_weights(refscan; ref_point_for_combine=5, combine_method=:musi
 end
 
 """
+    coil_combine_weights(file::AbstractString; ref_point_for_combine=5, combine_method=:musical, kw...)
+
+The weights a reconstruction of `file` would derive, from its PATREFSCAN and with
+the same prescan handling, or `nothing` when it has no PATREFSCAN. Hands the
+weights of a water reference to a metabolite scan measured without one.
+"""
+function coil_combine_weights(file::AbstractString; old_headers=:auto,
+                              ref_point_for_combine=5, combine_method=:musical, kw...)
+    scan_info = read_scan_info(file; old_headers)
+    haskey(scan_info, :PATREFSCAN) || return nothing
+    kw = handle_prescans(scan_info; kw...)
+    refscan = reconstruct(scan_info[:PATREFSCAN]; kw...)
+    return coil_combine_weights(refscan; ref_point_for_combine, combine_method)
+end
+
+"""
     apply_coil_weights_and_combine(data, weights)
 
-Combine `data` over its channels with `weights` from [`coil_combine_weights`](@ref).
+Combine `data` over its channels with `weights` from [`coil_combine_weights`](@ref),
+normalising after the channel sum as `MRSI_Reconstruction.m` does.
 """
-apply_coil_weights_and_combine(data, weights) = combine(data, weights)
+apply_coil_weights_and_combine(data, weights) = combine(data, weights) .* scaling(weights)
 
 """
     coil_combine(data, refscan; ref_point_for_combine=5, combine_method=:musical)
 
-Coil-combine `data` against weights derived from `refscan`, normalising after the
-channel sum. See [`coil_combine_weights`](@ref) for the form that hands the weights
-back for reuse.
+Coil-combine `data` against weights derived from `refscan`. Identical to deriving
+the weights with [`coil_combine_weights`](@ref) and applying them, so a scan
+combined from stored weights matches one combined from its own reference.
 """
-function coil_combine(data, refscan; kw...)
-    coil_weight = raw_coil_weights(refscan; kw...)
-    return combine(data, coil_weight) .* scaling(coil_weight)
-end
+coil_combine(data, refscan; kw...) =
+    apply_coil_weights_and_combine(data, coil_combine_weights(refscan; kw...))
 
 function scaling(coil_weight)
     scale = 1 ./ sum(abs.(coil_weight) .^ 2; dims=5)

@@ -29,7 +29,9 @@ end
     combined = MRSI.reconstruct_repetition(online_only, 1; coil_weights=weights)
 
     @test size(combined) == size(uncombined)[1:4]
-    @test combined ≈ MRSI.combine(uncombined, weights)
+    # the normalisation is applied when the weights are used, so supplying them
+    # gives the same result as deriving them from a reference of its own
+    @test combined ≈ apply_coil_weights_and_combine(uncombined, weights)
 end
 
 @testitem "lipid_decon without a PATREFSCAN needs a brain_mask" begin
