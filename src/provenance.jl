@@ -255,7 +255,8 @@ function kspace_steps(o)
 
     if o.do_freq_cor
         push!(steps, Step("Frequency and phase correction",
-            "Frequency offset correction against the protocol reference frequency, fill factor $(o.frequency_offset_correction_fill_factor).",
+            "Frequency offset correction against the protocol reference frequency, fill factor $(o.frequency_offset_correction_fill_factor)" *
+            (o.unalias_lipids ? ", lipids aliased above water rolled at their true frequency." : "."),
             ["keywords"]))
     else
         push!(skipped, Skipped("Frequency and phase correction", "do_freq_cor=false"))

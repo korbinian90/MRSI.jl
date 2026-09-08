@@ -71,6 +71,7 @@ Base.@kwdef struct ReconstructionPlan
     conj_in_beginning::Bool
     do_freq_cor::Bool
     frequency_offset_correction_fill_factor::Int
+    unalias_lipids::Bool
     do_dens_comp::Bool
     effective_area::Bool
     do_hamming_filter::Bool
@@ -95,7 +96,7 @@ end
 # has to know them; covered by a test that reconstructs with and without them.
 const RECON_DEFAULTS = (; ice=false, do_fov_shift=true, do_freq_cor=true, do_dens_comp=true,
     do_hamming_filter=true, do_hamming_filter_z=true, effective_area=true,
-    conj_in_beginning=true, frequency_offset_correction_fill_factor=2)
+    conj_in_beginning=true, frequency_offset_correction_fill_factor=2, unalias_lipids=true)
 
 function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoise=false, kw...)
     scan = scan_info[:ONLINE]
@@ -138,6 +139,7 @@ function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoi
                     opt(:do_freq_cor, protocol(:protocol_do_freq_offset_correction)),
         frequency_offset_correction_fill_factor=opt(:frequency_offset_correction_fill_factor,
             RECON_DEFAULTS.frequency_offset_correction_fill_factor),
+        unalias_lipids=opt(:unalias_lipids, RECON_DEFAULTS.unalias_lipids),
 
         # density weighting is its own apodization, so the compensation and the
         # filters are off on that path whatever the caller asked for
