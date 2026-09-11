@@ -22,6 +22,13 @@ function calculate_frequency(info, fill_factor=2; unalias_lipids=true)
 end
 
 """
+    lipids_alias(scan, fill_factor)
+
+Whether the un-aliasing acts on this scan: the zero-filled spectrum folds the lipids.
+"""
+lipids_alias(scan, fill_factor) = !isnothing(chemical_shift_axis(scan, round(Int, scan[:n_fid] * fill_factor)))
+
+"""
     unalias_lipid_frequencies!(freq, info, vecsize)
 
 Give lipids that alias above water the frequency of their true position.

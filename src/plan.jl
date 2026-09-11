@@ -72,6 +72,7 @@ Base.@kwdef struct ReconstructionPlan
     do_freq_cor::Bool
     frequency_offset_correction_fill_factor::Int
     unalias_lipids::Bool
+    lipids_alias::Bool           # resolved: the spectrum folds the lipids, so the un-aliasing acts
     do_dens_comp::Bool
     effective_area::Bool
     do_hamming_filter::Bool
@@ -116,6 +117,8 @@ function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoi
     combine = deuterium ? false : opt(:combine, true)
     external_weights = !deuterium && !isnothing(opt(:coil_weights, nothing))
     has_phascor = haskey(scan_info, :PHASCOR)
+    fill_factor = opt(:frequency_offset_correction_fill_factor,
+        RECON_DEFAULTS.frequency_offset_correction_fill_factor)
 
     plan = ReconstructionPlan(;
         pipeline=pipeline_name(pipeline),
@@ -137,9 +140,9 @@ function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoi
         conj_in_beginning=opt(:conj_in_beginning, RECON_DEFAULTS.conj_in_beginning),
         do_freq_cor=deuterium ? opt(:do_freq_cor, RECON_DEFAULTS.do_freq_cor) :
                     opt(:do_freq_cor, protocol(:protocol_do_freq_offset_correction)),
-        frequency_offset_correction_fill_factor=opt(:frequency_offset_correction_fill_factor,
-            RECON_DEFAULTS.frequency_offset_correction_fill_factor),
+        frequency_offset_correction_fill_factor=fill_factor,
         unalias_lipids=opt(:unalias_lipids, RECON_DEFAULTS.unalias_lipids),
+        lipids_alias=lipids_alias(scan, fill_factor),
 
         # density weighting is its own apodization, so the compensation and the
         # filters are off on that path whatever the caller asked for

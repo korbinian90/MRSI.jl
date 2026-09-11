@@ -254,10 +254,15 @@ function kspace_steps(o)
     end
 
     if o.do_freq_cor
+        unaliased = o.unalias_lipids && o.lipids_alias
         push!(steps, Step("Frequency and phase correction",
             "Frequency offset correction against the protocol reference frequency, fill factor $(o.frequency_offset_correction_fill_factor)" *
-            (o.unalias_lipids ? ", lipids aliased above water rolled at their true frequency." : "."),
+            (unaliased ? ", lipids aliased above water rolled at their true frequency." : "."),
             ["keywords"]))
+        if o.unalias_lipids && !o.lipids_alias
+            push!(skipped, Skipped("Lipid un-aliasing",
+                "outside the correction's condition: a proton spectrum of more than 80 points whose lower edge lies between 1.1 and 1.95 ppm"))
+        end
     else
         push!(skipped, Skipped("Frequency and phase correction", "do_freq_cor=false"))
     end

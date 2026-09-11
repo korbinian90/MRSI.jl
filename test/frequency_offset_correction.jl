@@ -42,3 +42,34 @@ end
     @test_logs (:warn, r"Larmor frequency overridden") match_mode = :any reconstruct(file; larmor_frequency=header_larmor)
     @test reconstruct(file; larmor_frequency=header_larmor) == native
 end
+
+@testitem "provenance records the override and whether lipids aliased" begin
+    file = "$(@__DIR__)/data/test.dat"
+    header_larmor = MRSI.read_scan_info(file)[:larmor_frequency]
+
+    path = tempname() * ".json"
+    reconstruct_like_ICE(file; provenance=path)
+    native = read(path, String)
+    rm(path)
+    @test !occursin("rolled at their true frequency", native)
+    @test occursin("Lipid un-aliasing", native)
+    @test !occursin("larmor_frequency=", native)
+
+    hacked = header_larmor * 10.5 / 7
+    path = tempname() * ".json"
+    reconstruct_like_ICE(file; larmor_frequency=hacked, provenance=path)
+    overridden = read(path, String)
+    rm(path)
+    @test occursin("rolled at their true frequency", overridden)
+    @test !occursin("Lipid un-aliasing", overridden)
+    @test occursin("larmor_frequency=$(repr(hacked))", overridden)
+end
+
+@testitem "lipids_alias mirrors the correction's condition" begin
+    info(dwelltime, larmor) = Dict(:n_fid => 840, :dwelltime => dwelltime, :larmor_frequency => larmor,
+                                   :gyromagnetic_ratio => MRSI.GYRO_MAGNETIC_RATIO_OVER_TWO_PI)
+    @test !MRSI.lipids_alias(info(360000.0, 297.2e6), 2)   # 7 T at 2778 Hz reaches below 0 ppm
+    @test MRSI.lipids_alias(info(360000.0, 445.8e6), 2)    # 10.5 T at 2778 Hz folds the lipids
+    @test !MRSI.lipids_alias(info(500000.0, 445.8e6), 2)   # lower edge above 1.95 ppm: unsupported
+    @test !MRSI.lipids_alias(info(360000.0, 445.8e6), 0.05) # too short a spectrum
+end

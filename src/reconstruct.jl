@@ -270,6 +270,8 @@ function reconstruct_like_ICE(scan_info::MeasurementInfo; ice=true, prescan=true
         # kw has already been through handle_prescans, so drop the two entries that
         # are computed data rather than settings
         passed = Base.structdiff(NamedTuple(kw), (; frequency_drift=0, channel_mixing_matrix=0))
+        # An explicit keyword, so it is not in kw; the replay needs it.
+        isnothing(larmor_frequency) || (passed = merge(passed, (; larmor_frequency)))
         plan = reconstruction_plan(:ice, scan_info; ice, passed...)
         write_provenance(provenance, ice_provenance(plan, scan_info, reco_scans[:ONLINE];
             call=reproduce_block("reconstruct_like_ICE", scan_info[:filename], merge((; ice), passed)),
