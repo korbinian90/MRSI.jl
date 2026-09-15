@@ -51,3 +51,19 @@ end
     @test !haskey(scan_info, :NOISADJSCAN)
     @test MRSI.coil_compression_and_noise_decorrelation(scan_info) == MRSI.I(4)
 end
+
+@testitem "reconstruct_deuterium preserves detected gyromagnetic ratio by default" begin
+    file = "$(@__DIR__)/data/test.dat"
+    info = MRSI.read_scan_info(file)
+    detected_gyro = MRSI.gyromagnetic_ratio(info[:ONLINE])
+    @test detected_gyro ≈ MRSI.GYRO_MAGNETIC_RATIO_OVER_TWO_PI
+
+    # reconstruct_deuterium on MeasurementInfo should keep the detected ratio when :auto
+    MRSI.reconstruct_deuterium(info)
+    @test MRSI.gyromagnetic_ratio(info[:ONLINE]) ≈ detected_gyro
+
+    # explicit override should update it
+    MRSI.reconstruct_deuterium(info; gyromagnetic_ratio=MRSI.GYRO_MAGNETIC_RATIO_OVER_TWO_PI_2H)
+    @test MRSI.gyromagnetic_ratio(info[:ONLINE]) ≈ MRSI.GYRO_MAGNETIC_RATIO_OVER_TWO_PI_2H
+end
+

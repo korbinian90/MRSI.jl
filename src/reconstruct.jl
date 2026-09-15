@@ -287,8 +287,10 @@ per-ADC kz in the MDH) are dispatched to `reconstruct_density_weighted`.
 - `n_fid=nothing` (default) takes the FID length from `alICEProgramPara[7]` and
   derives it from the ADC data only if the protocol leaves it at 0; pass an integer to override.
 - `old_headers=:auto` (default) detects the header layout from the data; `false`
-  forces the newer layout, `true` the older one. The nucleus is not a keyword here:
-  this path is 2H by definition and sets the gyromagnetic ratio itself.
+  forces the newer layout, `true` the older one.
+- `gyromagnetic_ratio=:auto` (default) preserves the nucleus gyromagnetic ratio
+  auto-detected from the protocol (e.g. 6.536 for 2H DMI, or 42.577 for 1H phantom tests);
+  pass an explicit number to override.
 - `gradient_delay=[0,0,0]` disables gradient-delay correction (1H-tuned delays are
   meaningless for 3T 2H). Pass a complex vector to apply a calibration.
 - `do_freq_cor=true` (default) applies the frequency-offset correction;
@@ -299,9 +301,11 @@ per-ADC kz in the MDH) are dispatched to `reconstruct_density_weighted`.
   (a `nx/4` cubic patch, modes `{t, rep, xy, z}`, all repetitions denoised
   together); pass a NamedTuple to override any `denoise_tmppca` keyword.
 """
-reconstruct_deuterium(f::AbstractString; old_headers=:auto, kw...) =
-    reconstruct_deuterium(read_scan_info(f; old_headers); kw...)
+reconstruct_deuterium(f::AbstractString; old_headers=:auto, gyromagnetic_ratio=:auto, kw...) =
+    reconstruct_deuterium(read_scan_info(f; old_headers, gyromagnetic_ratio=(gyromagnetic_ratio === :auto ? nothing : gyromagnetic_ratio));
+                          gyromagnetic_ratio, kw...)
 function reconstruct_deuterium(scan_info::MeasurementInfo;
+        gyromagnetic_ratio = :auto,
         n_fid = nothing,
         gradient_delay = [0.0+0.0im, 0.0+0.0im, 0.0+0.0im],
         ice = true,
@@ -314,11 +318,13 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
 
     main_scan = scan_info[:ONLINE]
 
-    # Radii / k-space scaling are nucleus-dependent. The file entry parses with the
-    # 2H gyromagnetic ratio (read_scan_info), so the radii are already correct here.
-    # This guard only fires if a caller hands in an info parsed with a different
-    # (e.g. 1H) ratio -- then fix it and recompute; the normal path is a no-op.
-    if gyromagnetic_ratio(main_scan) != GYRO_MAGNETIC_RATIO_OVER_TWO_PI_2H
+    # Radii / k-space scaling are nucleus-dependent.
+    # Auto-detected by read_scan_info from the protocol by default (gyromagnetic_ratio=:auto).
+    # If the caller requested an explicit gyromagnetic ratio override, apply it and recompute radii.
+    if gyromagnetic_ratio !== :auto && gyromagnetic_ratio != MRSI.gyromagnetic_ratio(main_scan)
+        scan_info[:gyromagnetic_ratio] = gyromagnetic_ratio
+        main_scan[:radii] = read_radii(main_scan)
+    elseif !haskey(main_scan, :gyromagnetic_ratio)
         scan_info[:gyromagnetic_ratio] = GYRO_MAGNETIC_RATIO_OVER_TWO_PI_2H
         main_scan[:radii] = read_radii(main_scan)
     end
@@ -363,9 +369,11 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
             reconstruction_plan(:deuterium, scan_info; ice, do_freq_cor,
                 gradient_delay_us=gradient_delay, zero_fill, kw...),
             denoise_provenance(csi_list, denoise))
+        kw_call = merge((; ice, do_freq_cor, gradient_delay, zero_fill, denoise),
+                        gyromagnetic_ratio === :auto ? (;) : (; gyromagnetic_ratio),
+                        NamedTuple(kw))
         write_provenance(provenance, deuterium_provenance(plan, scan_info, csi_list;
-            call=reproduce_block("reconstruct_deuterium", scan_info[:filename],
-                merge((; ice, do_freq_cor, gradient_delay, zero_fill, denoise), NamedTuple(kw))),
+            call=reproduce_block("reconstruct_deuterium", scan_info[:filename], kw_call),
             hash_input))
     end
 
