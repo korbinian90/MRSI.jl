@@ -41,6 +41,25 @@ end
     @test MRSI.is_density_weighted(dw_info(weighted))
 end
 
+@testitem "density weighted: the protocol circle count decides when it is set" setup = [DWHeaders] begin
+    using MRSI
+    weighted = [dw_header(z=z) for z in (-10.4897, -0.0433, 0.3939, 10.0)]
+    protocol(n_circles) = MRSI.ScanInfo(Dict{Symbol,Any}(:wipMemBlock_alFree_1 => n_circles),
+                                        Dict{Symbol,Any}(:n_frequency => 22, :headers => weighted))
+    @test MRSI.is_density_weighted(protocol(31))
+    @test !MRSI.is_density_weighted(protocol(11))
+    @test MRSI.is_density_weighted(protocol(nothing))   # unset: the headers decide
+
+    # ASCCONV omits unset entries; the parser's padding must not read as a circle count
+    prot = Dict()
+    MRSI.parse_ascconv!(prot, "sWipMemBlock.alFree[1] = 252\n")
+    twix = Dict("MeasYaps" => prot)
+    @test isnothing(MRSI.wip_mem_block_free(twix, 1))
+    @test MRSI.wip_mem_block_free(twix, 2) == 252
+    @test isnothing(MRSI.wip_mem_block_free(twix, 59))
+    @test isnothing(MRSI.wip_mem_block_free(Dict("MeasYaps" => Dict()), 1))
+end
+
 @testitem "density weighted: dft_z matches the uniform slice FFT" begin
     using MRSI
     for n_slices in (8, 21)
