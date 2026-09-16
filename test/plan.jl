@@ -74,7 +74,9 @@ end
     for h in heads
         h.ice_param[10:12] .= Int16[0, 5, 0]     # |kz| = 5 partitions
     end
-    dw_scan = MRSI.ScanInfo(scan.general, merge(scan.individual, Dict(:headers => heads)))
+    dw_general = copy(scan.general)
+    dw_general[:wipMemBlock_alFree_1] = 12     # density-weighted protocol: circles != n_grid / 2
+    dw_scan = MRSI.ScanInfo(dw_general, merge(scan.individual, Dict(:headers => heads)))
     dw_info = MRSI.MeasurementInfo(Dict(:ONLINE => dw_scan))
     @test MRSI.is_density_weighted(dw_scan)
 

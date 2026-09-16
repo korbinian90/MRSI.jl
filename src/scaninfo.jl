@@ -120,6 +120,23 @@ function read_scan_info(filename; old_headers=:auto, gyromagnetic_ratio=nothing,
 end
 
 function create_general_dict_from_twix(twix)
+    wip = get(twix["MeasYaps"], "sWipMemBlock", Dict())
+    alFree = get(wip, "alFree", nothing)
+    alFree_1 = if alFree isa AbstractVector && length(alFree) >= 1
+        alFree[1]
+    elseif alFree isa AbstractDict
+        get(alFree, 1, nothing)
+    else
+        nothing
+    end
+    alFree_59 = if alFree isa AbstractVector && length(alFree) >= 59
+        alFree[59]
+    elseif alFree isa AbstractDict
+        get(alFree, 59, nothing)
+    else
+        nothing
+    end
+
     return Dict{Symbol, Any}(
         :oversampling_factor => twix["Dicom"]["flReadoutOSFactor"],
         :fov_readout => twix["MeasYaps"]["sSpecPara"]["sVoI"]["dReadoutFOV"],
@@ -131,7 +148,8 @@ function create_general_dict_from_twix(twix)
         :slice_normal => pos_as_vector(twix["MeasYaps"]["sSliceArray"]["asSlice"][1], "sNormal"),
         :in_plane_rotation => get(twix["MeasYaps"]["sSliceArray"]["asSlice"][1], "dInPlaneRot", 0), # defaults to 0 if dInPlaneRot is not present
         :larmor_frequency => twix["MeasYaps"]["sTXSPEC"]["asNucleusInfo"][1]["lFrequency"],
-        :wipMemBlock_alFree_59 => twix["MeasYaps"]["sWipMemBlock"]["alFree"][59],
+        :wipMemBlock_alFree_1 => alFree_1,
+        :wipMemBlock_alFree_59 => alFree_59,
         :vec_size => twix["MeasYaps"]["sSpecPara"]["lVectorSize"],
         :n_compressed_coils => twix["Meas"]["alICEProgramPara"][10],
         # ICE protocol flags — inverted logic mirroring the ICE protocol configuration.

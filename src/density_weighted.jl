@@ -29,6 +29,18 @@ read_z_density_weighted(h::ScanHeaderVD) =
 const DENSITY_WEIGHTED_Z_TOLERANCE = 0.5
 
 function is_density_weighted(info::ScanInfo)
+    # 1. Primary check: Siemens ICE protocol rule.
+    # In equidistant CRT acquisitions, alFree[0] == nGrid / 2.
+    # In density-weighted CRT acquisitions, more circles are sampled non-uniformly (alFree[0] != nGrid / 2).
+    # This matches ICE's stream-friendly check before any ADC is received.
+    if haskey(info, :wipMemBlock_alFree_1) && info[:wipMemBlock_alFree_1] !== nothing
+        n_grid = haskey(info, :n_frequency) ? info[:n_frequency] : (haskey(info, :n_phase_encoding) ? info[:n_phase_encoding] : nothing)
+        if n_grid !== nothing
+            return info[:wipMemBlock_alFree_1] != n_grid ÷ 2
+        end
+    end
+
+    # 2. Fallback check for synthetic/unit-test headers lacking twix protocol dict:
     headers = info[:headers]
     maximum(abs(read_z_density_weighted(h)) for h in headers) > DENSITY_WEIGHTED_Z_TOLERANCE || return false
 
