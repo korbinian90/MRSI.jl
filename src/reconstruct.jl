@@ -19,6 +19,8 @@ Set `do_hamming_filter=true` (default) to apply a Hamming filter in-plane.
 Set `do_hamming_filter_z` to `true`/`:ice` (default, per-partition scalar in k-space), `:matlab` (post-FT, pre-coil-combine), or `false` to disable.
 Set `do_fov_shift=true` (default) to apply FOV shift correction.
 Set `do_freq_cor=true` (default) to apply frequency correction.
+Set `unalias_lipids=true` (default) to roll lipids that alias above water at their true frequency; only acts when the spectrum does not reach 1.3 ppm.
+Set `larmor_frequency` to reconstruct as if measured at that Larmor frequency in Hz (a test hook: 7 T data with the 10.5 T frequency gets the 10.5 T ppm scale).
 Set `do_dens_comp=true` (default) to apply density compensation.
 Set `conj_in_beginning=true` (default) to conjugate k-space data at the beginning.
 Set `zero_fill=false` (default) to disable zero-filling; set to `true` to enable.
@@ -27,8 +29,9 @@ Set settings for lipid decontamination: `L2_beta=0.1f0`, `L1_n_loops=5`.
 
     csi = reconstruct(filename; options...)
 """
-function reconstruct(file::AbstractString; old_headers=:auto, kw...)
+function reconstruct(file::AbstractString; old_headers=:auto, larmor_frequency=nothing, kw...)
     scan_info = read_scan_info(file; old_headers)
+    override_larmor_frequency!(scan_info, larmor_frequency)
 
     kw = handle_prescans(scan_info; kw...)
 
@@ -39,6 +42,17 @@ function reconstruct(file::AbstractString; old_headers=:auto, kw...)
     else
         return csi_list
     end
+end
+
+"""
+Reconstruct as if the measurement had this Larmor frequency, in Hz. Every scan
+type shares the general info, so one write reaches every circle.
+"""
+function override_larmor_frequency!(scan_info::MeasurementInfo, larmor_frequency)
+    isnothing(larmor_frequency) && return scan_info
+    @warn "Larmor frequency overridden: $(scan_info[:larmor_frequency]) Hz in the header, using $(larmor_frequency) Hz"
+    scan_info[:larmor_frequency] = Float64(larmor_frequency)
+    return scan_info
 end
 
 function handle_prescans(scan_info::MeasurementInfo; frequency_drift_correction=:per_TI, n_compressed_coils=:from_dat, do_noise_decorrelation=true, old_headers=false, kw...)
@@ -161,7 +175,7 @@ function accumulate_into_grid!(reconstruct_circle, target, slices, circles;
 end
 
 # Returns [n_freq, n_phase, n_points, n_channels]
-function reconstruct(c::Circle; datatype=ComplexF32, channel_mixing_matrix=I(c[:n_channels]), ice=false, do_fov_shift=true, do_freq_cor=true, do_dens_comp=true, do_hamming_filter=true, do_hamming_filter_z=true, effective_area=true, conj_in_beginning=true, gradient_delay_us=[12.42+10.27im, 12.38+10.75im, 10.14+8.99im], frequency_offset_correction_fill_factor=2, frequency_drift=nothing, kw...)
+function reconstruct(c::Circle; datatype=ComplexF32, channel_mixing_matrix=I(c[:n_channels]), ice=false, do_fov_shift=true, do_freq_cor=true, do_dens_comp=true, do_hamming_filter=true, do_hamming_filter_z=true, effective_area=true, conj_in_beginning=true, gradient_delay_us=[12.42+10.27im, 12.38+10.75im, 10.14+8.99im], frequency_offset_correction_fill_factor=2, unalias_lipids=true, frequency_drift=nothing, kw...)
     kdata = read_data(c, channel_mixing_matrix, frequency_drift, datatype)
 
     if do_fov_shift
@@ -171,7 +185,7 @@ function reconstruct(c::Circle; datatype=ComplexF32, channel_mixing_matrix=I(c[:
         kdata = conj.(kdata)
     end
     if do_freq_cor
-        frequency_offset_correction!(kdata, c; fill_factor=frequency_offset_correction_fill_factor)
+        frequency_offset_correction!(kdata, c; fill_factor=frequency_offset_correction_fill_factor, unalias_lipids)
     end
     if do_dens_comp
         density_compensation!(kdata, c; do_hamming_filter, do_hamming_filter_z, ice, effective_area)
@@ -209,7 +223,8 @@ end
 
 reconstruct_like_ICE(f::AbstractString; kw...) = reconstruct_like_ICE(MRSI.read_scan_info(f; kw...); kw...)
 function reconstruct_like_ICE(scan_info::MeasurementInfo; ice=true, prescan=true,
-        provenance=nothing, hash_input=false, kw...)
+        provenance=nothing, hash_input=false, larmor_frequency=nothing, kw...)
+    override_larmor_frequency!(scan_info, larmor_frequency)
     # DAT protocol as default; caller can still override by passing the kwarg.
     # Mirrors ICE's `m_b*Correction = !alICEProgramPara[N]`
     # but only when the caller hasn't expressed a preference. Julia 1-indexed
@@ -255,6 +270,8 @@ function reconstruct_like_ICE(scan_info::MeasurementInfo; ice=true, prescan=true
         # kw has already been through handle_prescans, so drop the two entries that
         # are computed data rather than settings
         passed = Base.structdiff(NamedTuple(kw), (; frequency_drift=0, channel_mixing_matrix=0))
+        # An explicit keyword, so it is not in kw; the replay needs it.
+        isnothing(larmor_frequency) || (passed = merge(passed, (; larmor_frequency)))
         plan = reconstruction_plan(:ice, scan_info; ice, passed...)
         write_provenance(provenance, ice_provenance(plan, scan_info, reco_scans[:ONLINE];
             call=reproduce_block("reconstruct_like_ICE", scan_info[:filename], merge((; ice), passed)),
