@@ -291,6 +291,8 @@ per-ADC kz in the MDH) are dispatched to `reconstruct_density_weighted`.
 - `gyromagnetic_ratio=:auto` (default) preserves the nucleus gyromagnetic ratio
   auto-detected from the protocol (e.g. 6.536 for 2H DMI, or 42.577 for 1H phantom tests);
   pass an explicit number to override.
+- `density_weighted=:auto` (default) detects density-weighted partition sampling
+  from the per-ADC kz coordinates in MDH; pass `true` or `false` to override.
 - `gradient_delay=[0,0,0]` disables gradient-delay correction (1H-tuned delays are
   meaningless for 3T 2H). Pass a complex vector to apply a calibration.
 - `do_freq_cor=true` (default) applies the frequency-offset correction;
@@ -301,11 +303,12 @@ per-ADC kz in the MDH) are dispatched to `reconstruct_density_weighted`.
   (a `nx/4` cubic patch, modes `{t, rep, xy, z}`, all repetitions denoised
   together); pass a NamedTuple to override any `denoise_tmppca` keyword.
 """
-reconstruct_deuterium(f::AbstractString; old_headers=:auto, gyromagnetic_ratio=:auto, kw...) =
+reconstruct_deuterium(f::AbstractString; old_headers=:auto, gyromagnetic_ratio=:auto, density_weighted=:auto, kw...) =
     reconstruct_deuterium(read_scan_info(f; old_headers, gyromagnetic_ratio=(gyromagnetic_ratio === :auto ? nothing : gyromagnetic_ratio));
-                          gyromagnetic_ratio, kw...)
+                          gyromagnetic_ratio, density_weighted, kw...)
 function reconstruct_deuterium(scan_info::MeasurementInfo;
         gyromagnetic_ratio = :auto,
+        density_weighted = :auto,
         n_fid = nothing,
         gradient_delay = [0.0+0.0im, 0.0+0.0im, 0.0+0.0im],
         ice = true,
@@ -339,15 +342,15 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
     shared = (; do_fov_shift=true, do_freq_cor, gradient_delay_us=gradient_delay,
               channel_mixing_matrix=I(main_scan[:n_channels]), frequency_drift=nothing)
 
-    density_weighted = is_density_weighted(main_scan)
-    if density_weighted
+    is_dw = density_weighted === :auto ? is_density_weighted(main_scan) : Bool(density_weighted)
+    if is_dw
         # The nominal n_frequency/2 circles and the analytic circles-per-partition
         # layout do not hold here, so the radii have to cover every acquired circle.
         main_scan[:radii] = read_radii(main_scan, n_circles_acquired(main_scan))
     end
 
     csi_list = map(1:main_scan[:n_rep]) do i_rep
-        if density_weighted
+        if is_dw
             reconstruct_density_weighted(main_scan; i_rep, shared..., kw...)
         else
             reconstruct(main_scan; i_rep, ice, shared..., kw...)
@@ -367,10 +370,11 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
     if !isnothing(provenance)
         plan = with_denoise_options(
             reconstruction_plan(:deuterium, scan_info; ice, do_freq_cor,
-                gradient_delay_us=gradient_delay, zero_fill, kw...),
+                gradient_delay_us=gradient_delay, zero_fill, density_weighted=is_dw, kw...),
             denoise_provenance(csi_list, denoise))
         kw_call = merge((; ice, do_freq_cor, gradient_delay, zero_fill, denoise),
                         gyromagnetic_ratio === :auto ? (;) : (; gyromagnetic_ratio),
+                        density_weighted === :auto ? (;) : (; density_weighted),
                         NamedTuple(kw))
         write_provenance(provenance, deuterium_provenance(plan, scan_info, csi_list;
             call=reproduce_block("reconstruct_deuterium", scan_info[:filename], kw_call),

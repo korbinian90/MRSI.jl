@@ -23,10 +23,27 @@ read_z_density_weighted(h::ScanHeaderVD) =
 
 # Equidistant protocols leave the field at |z| < 0.01 (rounding of an unset value),
 # a density-weighted one spans about +-n_part/2 partitions.
+# However, sequences with averages can store the average index in ice_param[11].
+# In a density-weighted 3D acquisition, kz varies across partitions within a single
+# average. If |z| simply tracks the average index, it is an equidistant acquisition.
 const DENSITY_WEIGHTED_Z_TOLERANCE = 0.5
 
-is_density_weighted(info::ScanInfo) =
-    maximum(abs(read_z_density_weighted(h)) for h in info[:headers]) > DENSITY_WEIGHTED_Z_TOLERANCE
+function is_density_weighted(info::ScanInfo)
+    headers = info[:headers]
+    maximum(abs(read_z_density_weighted(h)) for h in headers) > DENSITY_WEIGHTED_Z_TOLERANCE || return false
+
+    # Guard against sequences that store the average index in ice_param[11]
+    if any(h -> h[:ave] > 1, headers)
+        rep1_ave1 = filter(h -> h[:REP] == 1 && h[:ave] == 1, headers)
+        if !isempty(rep1_ave1) && length(unique(read_z_density_weighted(h) for h in rep1_ave1)) == 1
+            if all(h -> (z = abs(read_z_density_weighted(h)); z <= DENSITY_WEIGHTED_Z_TOLERANCE || isapprox(z, h[:ave]) || isapprox(z, h[:ave] - 1)), headers)
+                return false
+            end
+        end
+    end
+
+    return true
+end
 
 # A density-weighted acquisition also samples more radii than the nominal
 # n_frequency/2, so the circle count has to come from the headers.

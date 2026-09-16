@@ -4,12 +4,12 @@ using TestItemRunner
     using MRSI
     # Minimal ScanHeaderVD carrying only what the density-weighted code reads:
     # the circle index (LIN), the repetition, and the kz split-integer triple.
-    function dw_header(; circle=1, z=0.0, rep=1)
+    function dw_header(; circle=1, z=0.0, rep=1, ave=1)
         dims = zeros(Int, 16)
         dims[Int(MRSI.LIN)] = circle
         dims[Int(MRSI.REP)] = rep
         dims[Int(MRSI.IDB)] = 1   # TI
-        dims[Int(MRSI.SET)] = 1   # average
+        dims[Int(MRSI.SET)] = ave # average
         ice = zeros(Int16, 24)
         ice[10] = z < 0 ? 1 : 0
         ice[11] = Int16(floor(abs(z)))
@@ -31,8 +31,10 @@ end
 @testitem "density weighted: detection" setup = [DWHeaders] begin
     using MRSI
     equidist = [dw_header(z=z) for z in (0.0, 0.0078, -0.0078)]
+    equidist_averages = [dw_header(z=Float64(ave), ave=ave) for ave in 1:12]
     weighted = [dw_header(z=z) for z in (-10.4897, -0.0433, 0.3939, 10.0)]
     @test !MRSI.is_density_weighted(dw_info(equidist))
+    @test !MRSI.is_density_weighted(dw_info(equidist_averages))
     @test MRSI.is_density_weighted(dw_info(weighted))
 end
 
