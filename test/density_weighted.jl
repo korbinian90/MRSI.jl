@@ -3,7 +3,8 @@ using TestItemRunner
 @testsnippet DWHeaders begin
     using MRSI
     # Minimal ScanHeaderVD carrying only what the density-weighted code reads:
-    # the circle index (LIN), the repetition, and the kz split-integer triple.
+    # the circle index (LIN), the partition slot (SEG), the repetition, and the kz
+    # split-integer triple.
     function dw_header(; circle=1, z=0.0, rep=1, ave=1, seg=0)
         dims = zeros(Int, 16)
         dims[Int(MRSI.LIN)] = circle
@@ -31,22 +32,27 @@ end
 
 @testitem "density weighted: detection" setup = [DWHeaders] begin
     using MRSI
-    equidist = [dw_header(z=z) for z in (0.0, 0.0078, -0.0078)]
-    equidist_averages = [dw_header(z=Float64(ave), ave=ave) for ave in 1:12]
-    equidist_slices = [dw_header(z=Float64(s), seg=s) for s in -8:8]
-    weighted = [dw_header(z=z) for z in (-10.4897, -0.0433, 0.3939, 10.0)]
-    @test !MRSI.is_density_weighted(dw_info(equidist))
-    @test !MRSI.is_density_weighted(dw_info(equidist_averages))
-    @test !MRSI.is_density_weighted(dw_info(equidist_slices))
-    @test MRSI.is_density_weighted(dw_info(weighted))
+    slab(headers) = MRSI.ScanInfo(Dict{Symbol,Any}(), Dict{Symbol,Any}(:headers => headers, :n_part => 21))
+    equidist = [dw_header(z=z, seg=s) for s in -10:10 for z in (0.0, 0.0078)]
+    equidist_averages = [dw_header(z=Float64(ave), ave=ave, seg=s) for s in -10:10 for ave in 1:12]
+    equidist_slices = [dw_header(z=Float64(s), seg=s) for s in -10:10]
+    # an equidistant 3T sequence left piecewise constant non-integer values in the field
+    equidist_kz_values = [dw_header(z=-5.7209 + (s > 0) * 0.5252, seg=s) for s in -10:10]
+    weighted = [dw_header(z=-10.4897 + 20.4897 * (s + 15) / 30, seg=s) for s in -15:15]
+    @test !MRSI.is_density_weighted(slab(equidist))
+    @test !MRSI.is_density_weighted(slab(equidist_averages))
+    @test !MRSI.is_density_weighted(slab(equidist_slices))
+    @test !MRSI.is_density_weighted(slab(equidist_kz_values))
+    @test MRSI.is_density_weighted(slab(weighted))
+    @test MRSI.n_partitions_acquired(slab(weighted)) == 31
 end
 
 @testitem "density weighted: the protocol circle count decides when it is set" setup = [DWHeaders] begin
     using MRSI
-    weighted = [dw_header(z=z) for z in (-10.4897, -0.0433, 0.3939, 10.0)]
-    equidist = [dw_header(z=z) for z in (0.0, 0.0078, -0.0078)]
+    weighted = [dw_header(z=-10.4897 + 20.4897 * (s + 15) / 30, seg=s) for s in -15:15]
+    equidist = [dw_header(z=z, seg=s) for s in -10:10 for z in (0.0, 0.0078)]
     protocol(n_circles, headers=weighted) = MRSI.ScanInfo(Dict{Symbol,Any}(:wipMemBlock_alFree_1 => n_circles),
-                                                          Dict{Symbol,Any}(:n_frequency => 22, :headers => headers))
+                                                          Dict{Symbol,Any}(:n_frequency => 22, :n_part => 21, :headers => headers))
     @test MRSI.is_density_weighted(protocol(31))
     @test !MRSI.is_density_weighted(protocol(11))
     @test MRSI.is_density_weighted(protocol(nothing))   # unset: the headers decide
@@ -64,21 +70,37 @@ end
     @test isnothing(MRSI.wip_mem_block_free(Dict("MeasYaps" => Dict()), 1))
 end
 
-@testitem "density weighted: an integer counter in the kz field is not density weighting" begin
+@testitem "density weighted: values in the kz field alone are not density weighting" begin
     using MRSI
-    # an equidistant multi-average scan with a counter in ice_param[10..12] was
-    # reconstructed as density weighted
+    # equidistant multi-average scans were reconstructed as density weighted because
+    # of what their sequence left in ice_param[10..12]
     scan = read_scan_info("$(@__DIR__)/data/test.dat")[:ONLINE]
-    heads = deepcopy(scan[:headers])
-    for (i, h) in enumerate(heads)
-        h.ice_param[10:12] .= Int16[0, mod1(i, 12), 0]
+    with_kz(kz_field) = begin
+        heads = deepcopy(scan[:headers])
+        for (i, h) in enumerate(heads)
+            h.ice_param[10:12] .= kz_field(i)
+        end
+        MRSI.ScanInfo(scan.general, merge(scan.individual, Dict(:headers => heads)))
     end
-    counters = MRSI.ScanInfo(scan.general, merge(scan.individual, Dict(:headers => heads)))
-    @test scan[:wipMemBlock_alFree_1] == scan[:n_frequency] ÷ 2
-    @test !MRSI.is_density_weighted(counters)
+    without_protocol(info) = MRSI.ScanInfo(delete!(copy(info.general), :wipMemBlock_alFree_1), info.individual)
 
-    no_protocol = MRSI.ScanInfo(delete!(copy(scan.general), :wipMemBlock_alFree_1), counters.individual)
-    @test !MRSI.is_density_weighted(no_protocol)
+    counters = with_kz(i -> Int16[0, mod1(i, 12), 0])
+    non_integer = with_kz(i -> Int16[1, 5, isodd(i) ? 7209 : 1957])   # kz -5.7209 and -5.1957
+    @test scan[:wipMemBlock_alFree_1] == scan[:n_frequency] ÷ 2
+    for info in (counters, non_integer)
+        @test !MRSI.is_density_weighted(info)
+        @test !MRSI.is_density_weighted(without_protocol(info))
+    end
+
+    # more partition slots than the protocol's partitions is density weighting
+    slots = deepcopy(scan[:headers])
+    for (i, h) in enumerate(slots)
+        h.dims[MRSI.SEG] = mod(i, scan[:n_part] + 2) + 1
+    end
+    more_slots = MRSI.ScanInfo(scan.general, merge(scan.individual, Dict(:headers => slots)))
+    @test MRSI.n_partitions_acquired(more_slots) == scan[:n_part] + 2
+    @test MRSI.is_density_weighted(without_protocol(more_slots))
+    @test !MRSI.is_density_weighted(more_slots)   # the protocol still decides when it is set
 end
 
 @testitem "density weighted: dft_z matches the uniform slice FFT" begin
