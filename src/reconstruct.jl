@@ -265,7 +265,7 @@ function reconstruct_like_ICE(scan_info::MeasurementInfo; ice=true, prescan=true
 end
 
 """
-    reco = reconstruct_deuterium(file; n_fid=nothing, gyromagnetic_ratio=6.536,
+    reco = reconstruct_deuterium(file; n_fid=nothing, gyromagnetic_ratio=:auto, density_weighted=:auto,
                                  gradient_delay=[0,0,0], datatype=ComplexF32, mmap=false, kw...)
 
 Reconstruct a single-channel deuterium (2H) CRT-MRSI dat file. It

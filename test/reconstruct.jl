@@ -53,17 +53,22 @@ end
 end
 
 @testitem "reconstruct_deuterium preserves detected gyromagnetic ratio by default" begin
+    # a 1H phantom through this path came out as a blurred blob: forcing the 2H ratio
+    # shrinks every k-space radius by a factor of 6.5
     file = "$(@__DIR__)/data/test.dat"
+    reference = MRSI.read_scan_info(file)[:ONLINE]
+    @test MRSI.gyromagnetic_ratio(reference) == MRSI.GYRO_MAGNETIC_RATIO_OVER_TWO_PI
+
     info = MRSI.read_scan_info(file)
-    detected_gyro = MRSI.gyromagnetic_ratio(info[:ONLINE])
-    @test detected_gyro ≈ MRSI.GYRO_MAGNETIC_RATIO_OVER_TWO_PI
+    csi = MRSI.reconstruct_deuterium(info)[:ONLINE][1]
+    @test MRSI.gyromagnetic_ratio(info[:ONLINE]) == MRSI.GYRO_MAGNETIC_RATIO_OVER_TWO_PI
+    @test info[:ONLINE][:radii] == reference[:radii]
+    @test MRSI.reconstruct_deuterium(file)[:ONLINE][1] == csi
 
-    # reconstruct_deuterium on MeasurementInfo should keep the detected ratio when :auto
-    MRSI.reconstruct_deuterium(info)
-    @test MRSI.gyromagnetic_ratio(info[:ONLINE]) ≈ detected_gyro
-
-    # explicit override should update it
+    # an explicit ratio still wins, and the radii follow it
+    ratio = MRSI.GYRO_MAGNETIC_RATIO_OVER_TWO_PI_2H / MRSI.GYRO_MAGNETIC_RATIO_OVER_TWO_PI
     MRSI.reconstruct_deuterium(info; gyromagnetic_ratio=MRSI.GYRO_MAGNETIC_RATIO_OVER_TWO_PI_2H)
-    @test MRSI.gyromagnetic_ratio(info[:ONLINE]) ≈ MRSI.GYRO_MAGNETIC_RATIO_OVER_TWO_PI_2H
+    @test MRSI.gyromagnetic_ratio(info[:ONLINE]) == MRSI.GYRO_MAGNETIC_RATIO_OVER_TWO_PI_2H
+    @test info[:ONLINE][:radii] ≈ reference[:radii] .* ratio
 end
 
