@@ -30,7 +30,7 @@ const DENSITY_WEIGHTED_KZ_TOLERANCE = 0.05
 
 function is_density_weighted(info::ScanInfo)
     n_circles = haskey(info, :wipMemBlock_alFree_1) ? info[:wipMemBlock_alFree_1] : nothing
-    n_circles isa Integer && return n_circles != info[:n_frequency] ÷ 2
+    n_circles isa Integer && n_circles > 0 && return n_circles != info[:n_frequency] ÷ 2
     distance_to_integer(h) = (z = read_z_density_weighted(h); abs(z - round(z)))
     return maximum(distance_to_integer, info[:headers]) > DENSITY_WEIGHTED_KZ_TOLERANCE
 end

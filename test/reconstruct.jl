@@ -72,3 +72,22 @@ end
     @test info[:ONLINE][:radii] ≈ reference[:radii] .* ratio
 end
 
+@testitem "reconstruct_deuterium density_weighted overrides the detection" begin
+    file = "$(@__DIR__)/data/test.dat"
+    @test !MRSI.is_density_weighted(MRSI.read_scan_info(file)[:ONLINE])
+
+    auto = MRSI.reconstruct_deuterium(file)[:ONLINE][1]
+    @test MRSI.reconstruct_deuterium(file; density_weighted=false)[:ONLINE][1] == auto
+
+    # the density-weighted path skips the density compensation and the Hamming filter
+    forced = MRSI.reconstruct_deuterium(MRSI.read_scan_info(file); density_weighted=true)[:ONLINE][1]
+    @test size(forced) == size(auto)
+    @test forced != auto
+
+    provenance = tempname() * ".json"
+    MRSI.reconstruct_deuterium(file; density_weighted=true, provenance)
+    record = read(provenance, String)
+    @test occursin(r"\"DensityWeighted\":\s*true", record)
+    @test occursin("density_weighted=true", record)   # the reproduction command keeps the override
+end
+

@@ -44,11 +44,15 @@ end
 @testitem "density weighted: the protocol circle count decides when it is set" setup = [DWHeaders] begin
     using MRSI
     weighted = [dw_header(z=z) for z in (-10.4897, -0.0433, 0.3939, 10.0)]
-    protocol(n_circles) = MRSI.ScanInfo(Dict{Symbol,Any}(:wipMemBlock_alFree_1 => n_circles),
-                                        Dict{Symbol,Any}(:n_frequency => 22, :headers => weighted))
+    equidist = [dw_header(z=z) for z in (0.0, 0.0078, -0.0078)]
+    protocol(n_circles, headers=weighted) = MRSI.ScanInfo(Dict{Symbol,Any}(:wipMemBlock_alFree_1 => n_circles),
+                                                          Dict{Symbol,Any}(:n_frequency => 22, :headers => headers))
     @test MRSI.is_density_weighted(protocol(31))
     @test !MRSI.is_density_weighted(protocol(11))
     @test MRSI.is_density_weighted(protocol(nothing))   # unset: the headers decide
+    # zero circles is no circle count either, so the headers decide
+    @test !MRSI.is_density_weighted(protocol(0, equidist))
+    @test MRSI.is_density_weighted(protocol(0))
 
     # ASCCONV omits unset entries; the parser's padding must not read as a circle count
     prot = Dict()
