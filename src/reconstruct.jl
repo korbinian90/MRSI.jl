@@ -282,7 +282,8 @@ per repetition, matching `reconstruct_like_ICE`'s `:ONLINE` entry so it is a dro
 sibling. A single-repetition file therefore gives a one-element list.
 
 Density-weighted acquisitions (non-uniform partition sampling, detected from the
-per-ADC kz in the MDH) are dispatched to `reconstruct_density_weighted`.
+protocol as ICE does, see `is_density_weighted`) are dispatched to
+`reconstruct_density_weighted`.
 
 - `n_fid=nothing` (default) takes the FID length from `alICEProgramPara[7]` and
   derives it from the ADC data only if the protocol leaves it at 0; pass an integer to override.
@@ -292,7 +293,8 @@ per-ADC kz in the MDH) are dispatched to `reconstruct_density_weighted`.
   auto-detected from the protocol (e.g. 6.536 for 2H DMI, or 42.577 for 1H phantom tests);
   pass an explicit number to override.
 - `density_weighted=:auto` (default) detects density-weighted partition sampling
-  from the per-ADC kz coordinates in MDH; pass `true` or `false` to override.
+  from the protocol circle count (`alFree[0]` against half the grid); pass `true`
+  or `false` to override.
 - `gradient_delay=[0,0,0]` disables gradient-delay correction (1H-tuned delays are
   meaningless for 3T 2H). Pass a complex vector to apply a calibration.
 - `do_freq_cor=true` (default) applies the frequency-offset correction;

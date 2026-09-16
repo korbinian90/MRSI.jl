@@ -60,6 +60,23 @@ end
     @test isnothing(MRSI.wip_mem_block_free(Dict("MeasYaps" => Dict()), 1))
 end
 
+@testitem "density weighted: an integer counter in the kz field is not density weighting" begin
+    using MRSI
+    # an equidistant multi-average scan with a counter in ice_param[10..12] was
+    # reconstructed as density weighted
+    scan = read_scan_info("$(@__DIR__)/data/test.dat")[:ONLINE]
+    heads = deepcopy(scan[:headers])
+    for (i, h) in enumerate(heads)
+        h.ice_param[10:12] .= Int16[0, mod1(i, 12), 0]
+    end
+    counters = MRSI.ScanInfo(scan.general, merge(scan.individual, Dict(:headers => heads)))
+    @test scan[:wipMemBlock_alFree_1] == scan[:n_frequency] ÷ 2
+    @test !MRSI.is_density_weighted(counters)
+
+    no_protocol = MRSI.ScanInfo(delete!(copy(scan.general), :wipMemBlock_alFree_1), counters.individual)
+    @test !MRSI.is_density_weighted(no_protocol)
+end
+
 @testitem "density weighted: dft_z matches the uniform slice FFT" begin
     using MRSI
     for n_slices in (8, 21)

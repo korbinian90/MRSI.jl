@@ -131,10 +131,11 @@ Two things are handled automatically and need no flags:
 
 - **The nucleus.** The gyromagnetic ratio is detected from the larmor frequency
   and B0, so the mislabelled `tNucleus` entry in the protocol does no harm.
-- **Density weighting.** If the sequence wrote per-ADC kz into ICE parameters
-  9/10/11, the reconstruction detects it and does a non-uniform DFT along z
-  instead of the slice FFT. `density weighted true/false` in the output tells you
-  which path ran.
+- **Density weighting.** If the protocol samples more circles than half the grid
+  (`sWipMemBlock.alFree[0]`), the reconstruction reads the per-ADC kz from ICE
+  parameters 9/10/11 and does a non-uniform DFT along z instead of the slice FFT,
+  as ICE does. `density weighted true/false` in the output tells you which path
+  ran; `reconstruct_deuterium(dat; density_weighted=false)` overrides it.
 
 
 ## 5. Denoising

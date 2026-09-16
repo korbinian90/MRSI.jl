@@ -21,44 +21,18 @@
 read_z_density_weighted(h::ScanHeaderVD) =
     (h.ice_param[10] == 1 ? -1 : 1) * parse_to_float(h.ice_param[11], h.ice_param[12])
 
-# Equidistant protocols leave the field at |z| < 0.01 (rounding of an unset value),
-# a density-weighted one spans about +-n_part/2 partitions.
-# However, sequences with averages can store the average index in ice_param[11].
-# In a density-weighted 3D acquisition, kz varies across partitions within a single
-# average. If |z| simply tracks the average index, it is an equidistant acquisition.
-const DENSITY_WEIGHTED_Z_TOLERANCE = 0.5
+# The protocol decides, as in ICE: equidistant protocols set the
+# circle count alFree[0] to exactly half the grid, a density-weighted one samples
+# more circles. Without that entry the headers decide: density-weighted kz fall
+# between the integer partitions, while equidistant sequences leave the field unset
+# (|kz| < 0.01) or write an integer counter such as the average into it.
+const DENSITY_WEIGHTED_KZ_TOLERANCE = 0.05
 
 function is_density_weighted(info::ScanInfo)
-    # 1. Primary check: Siemens ICE protocol rule.
-    # In equidistant CRT acquisitions, alFree[0] == nGrid / 2.
-    # In density-weighted CRT acquisitions, more circles are sampled non-uniformly (alFree[0] != nGrid / 2).
-    # This matches ICE's stream-friendly check before any ADC is received.
     n_circles = haskey(info, :wipMemBlock_alFree_1) ? info[:wipMemBlock_alFree_1] : nothing
-    if n_circles isa Integer
-        return n_circles != info[:n_frequency] ÷ 2
-    end
-
-    # 2. Fallback check for synthetic/unit-test headers lacking twix protocol dict:
-    headers = info[:headers]
-    maximum(abs(read_z_density_weighted(h)) for h in headers) > DENSITY_WEIGHTED_Z_TOLERANCE || return false
-
-    # If z simply matches the uniform integer partition index (h[:SEG]) for all headers,
-    # the sequence wrote equidistant slice indices rather than non-uniform kz coordinates.
-    if all(h -> isapprox(read_z_density_weighted(h), h[:SEG]), headers)
-        return false
-    end
-
-    # Guard against sequences that store the average index in ice_param[11]
-    if any(h -> h[:ave] > 1, headers)
-        rep1_ave1 = filter(h -> h[:REP] == 1 && h[:ave] == 1, headers)
-        if !isempty(rep1_ave1) && length(unique(read_z_density_weighted(h) for h in rep1_ave1)) == 1
-            if all(h -> (z = abs(read_z_density_weighted(h)); z <= DENSITY_WEIGHTED_Z_TOLERANCE || isapprox(z, h[:ave]) || isapprox(z, h[:ave] - 1)), headers)
-                return false
-            end
-        end
-    end
-
-    return true
+    n_circles isa Integer && return n_circles != info[:n_frequency] ÷ 2
+    distance_to_integer(h) = (z = read_z_density_weighted(h); abs(z - round(z)))
+    return maximum(distance_to_integer, info[:headers]) > DENSITY_WEIGHTED_KZ_TOLERANCE
 end
 
 # A density-weighted acquisition also samples more radii than the nominal
