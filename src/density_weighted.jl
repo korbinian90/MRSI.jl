@@ -32,6 +32,12 @@ function is_density_weighted(info::ScanInfo)
     headers = info[:headers]
     maximum(abs(read_z_density_weighted(h)) for h in headers) > DENSITY_WEIGHTED_Z_TOLERANCE || return false
 
+    # If z simply matches the uniform integer partition index (h[:SEG]) for all headers,
+    # the sequence wrote equidistant slice indices rather than non-uniform kz coordinates.
+    if all(h -> isapprox(read_z_density_weighted(h), h[:SEG]), headers)
+        return false
+    end
+
     # Guard against sequences that store the average index in ice_param[11]
     if any(h -> h[:ave] > 1, headers)
         rep1_ave1 = filter(h -> h[:REP] == 1 && h[:ave] == 1, headers)
