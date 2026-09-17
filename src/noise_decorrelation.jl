@@ -4,6 +4,7 @@ function coil_compression_and_noise_decorrelation(scan_info, n_compressed_coils=
     end
 
     channel_mixing_matrix = if 0 < scan_info[:n_compressed_coils] < scan_info[:ONLINE][:n_channels]
+        haskey(scan_info, :PATREFANDIMASCAN) || error("Coil compression needs a PATREFANDIMASCAN, and the measurement has none")
         calculate_coil_compression_matrix(scan_info[:PATREFANDIMASCAN])
     else
         I(scan_info[:ONLINE][:n_channels])

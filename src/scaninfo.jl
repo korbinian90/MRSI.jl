@@ -85,18 +85,8 @@ function read_scan_info(filename; old_headers=:auto, gyromagnetic_ratio=nothing,
     general_scan_info[:gyromagnetic_ratio] = isnothing(gyromagnetic_ratio) ? detect_gyromagnetic_ratio(twix) : gyromagnetic_ratio
 
     headers = read_scan_headers(filename)
-    scan_types = keys(headers)
 
-    # only compress if strictly between 0 and n_channels;
-    # otherwise no compression (keep all channels).
-    n_req = general_scan_info[:n_compressed_coils]
-    n_ch  = general_scan_info[:n_channels]
-    if 0 < n_req < n_ch && :PHASCOR ∉ scan_types
-        @warn "Coil compression to $n_req channels requested, but the measurement has no PHASCOR: keeping all $n_ch channels"
-    end
-    general_scan_info[:n_compressed_coils] = :PHASCOR in scan_types && 0 < n_req < n_ch ? n_req : n_ch
-
-    for type in scan_types
+    for type in keys(headers)
         individual_scan_info = create_individual_dict_from_twix(twix, type)
         individual_scan_info[:headers] = headers[type]
 
@@ -106,6 +96,10 @@ function read_scan_info(filename; old_headers=:auto, gyromagnetic_ratio=nothing,
         # ran depends on the data, and they change the reconstruction
         individual_scan_info[:old_headers_applied] =
             type == :NOISADJSCAN ? String[] : fix_old_headers!(headers[type], scanInfo, old_headers)
+        if haskey(individual_scan_info, :left_out)
+            @warn "$type left out, the reconstruction continues without it: $(individual_scan_info[:left_out])"
+            continue
+        end
 
         ## Info obtained after having seen all headers (not possible in ICE)
         if type in CIRCLE_SCANS
@@ -118,6 +112,16 @@ function read_scan_info(filename; old_headers=:auto, gyromagnetic_ratio=nothing,
 
         measurement_info[type] = scanInfo
     end
+
+    # only compress if strictly between 0 and n_channels;
+    # otherwise no compression (keep all channels).
+    n_req = general_scan_info[:n_compressed_coils]
+    n_ch  = general_scan_info[:n_channels]
+    missing_scans = filter(s -> !haskey(measurement_info, s), [:PHASCOR, :PATREFANDIMASCAN])
+    if 0 < n_req < n_ch && !isempty(missing_scans)
+        @warn "Coil compression to $n_req channels requested, but the measurement has no $(join(missing_scans, " or ")): keeping all $n_ch channels"
+    end
+    general_scan_info[:n_compressed_coils] = 0 < n_req < n_ch && isempty(missing_scans) ? n_req : n_ch
     return MeasurementInfo(measurement_info)
 end
 
@@ -166,26 +170,12 @@ function create_individual_dict_from_twix(twix, type)
             :dwelltime => round(twix["MeasYaps"]["sRXSPEC"]["alDwellTime"][1] * twix["Dicom"]["flReadoutOSFactor"] / 1e4) * 1e4, # in ns
         )
     elseif type == :PATREFANDIMASCAN
-        dwelltime = twix["Meas"]["alICEProgramPara"][18] * 1e3 # in ns
-        n_fid =  twix["Meas"]["alICEProgramPara"][19]
-        n_frequency = twix["Meas"]["alICEProgramPara"][20]
-        n_part = twix["Meas"]["alICEProgramPara"][21]
-
-        # fix for old dats
-        if n_fid == 0
-            n_fid = twix["Meas"]["alICEProgramPara"][7] # old dats
-        end
-        if n_frequency == 0
-            n_frequency = twix["Meas"]["alICEProgramPara"][8] # old dats
-        end
-        if n_part == 0
-            n_part = twix["MeasYaps"]["sKSpace"]["lPartitions"]
-        end
+        # all 0 in builds that predate them, see fix_unset_prescan!
         return Dict{Symbol, Any}(
-            :n_fid => n_fid,
-            :n_frequency => n_frequency,
-            :n_part => n_part,
-            :dwelltime => dwelltime,
+            :n_fid => twix["Meas"]["alICEProgramPara"][19],
+            :n_frequency => twix["Meas"]["alICEProgramPara"][20],
+            :n_part => twix["Meas"]["alICEProgramPara"][21],
+            :dwelltime => twix["Meas"]["alICEProgramPara"][18] * 1e3, # in ns
         )
     else
         return Dict{Symbol, Any}(
@@ -328,14 +318,16 @@ Correct in place what older sequence builds write wrongly into the headers of on
 scan, and return a description of each correction applied.
 
 Each correction runs only where the header values identify its defect, and raises
-an error where they are inconsistent in a way it cannot resolve. `setting` is
-passed on to `uses_old_headers`.
+an error where they are inconsistent in a way it cannot resolve. A scan the
+reconstruction can do without is instead marked `:left_out` with the reason, and
+`read_scan_info` drops it. `setting` is passed on to `uses_old_headers`.
 """
 function fix_old_headers!(headers, info, setting=:auto)
     # in this order: later corrections read what earlier ones fixed
     fixes = [fix_points_on_circle_in_idc!(headers, info),
              fix_slab_wide_circle_counter!(headers, info, setting),
              fix_comm1818_points_on_circle!(headers, info),
+             fix_unset_prescan!(headers, info),
              fix_unset_n_fid!(headers, info),
              fix_protocol_dwelltime!(headers, info)]
     return String[f for f in fixes if !isnothing(f)]
@@ -390,10 +382,49 @@ function fix_comm1818_points_on_circle!(headers, info)
            "$(info[:wipMemBlock_alFree_59]) ns (csi_fidesi_crt_comm1818)"
 end
 
+# The revolution time in ns of the coil-compression prescan, by the points on its first
+# circle. 1430 us is what later builds write for the 110-point table; 1080 us was
+# measured from the phase each revolution adds off resonance.
+const PRESCAN_REVOLUTION_NS = Dict(110 => 1_430_000, 90 => 1_080_000)
+
+# Builds before alICEProgramPara[18..21] leave the coil-compression prescan unset. The
+# MDH gives its grid and FID length, the points per circle its ADC table and so the
+# dwell. Where the headers do not fit that, the prescan is left out.
+function fix_unset_prescan!(headers, info)
+    (isempty(headers) || first(headers).type != :PATREFANDIMASCAN) && return nothing
+    function leave_out(reason)
+        info[:left_out] = reason
+        return "prescan left out: $reason"
+    end
+    unset = iszero.((info[:dwelltime], info[:n_fid], info[:n_frequency], info[:n_part]))
+    any(unset) || return nothing
+    all(unset) || return leave_out("alICEProgramPara[18..21] are only partly set")
+
+    seg_min, seg_max = extrema(h -> h[:SEG], headers)
+    n_part, n_circles = seg_max - seg_min + 1, maximum(h -> h[:circle], headers)
+    counts = [length(unique(h[:circle] for h in headers if h[:SEG] == s)) for s in seg_min:seg_max]
+    seg_min == -seg_max && counts == vcat(calculate_n_circles_per_part(n_part, n_circles)) ||
+        return leave_out("the circles per partition are not the concentric ring layout")
+
+    first_points = first(h for h in headers if h[:circle] == 1).ice_param[6]
+    revolution = get(PRESCAN_REVOLUTION_NS, first_points, nothing)
+    isnothing(revolution) && return leave_out("no known dwell for $first_points points on the first circle")
+    all(h -> revolution % h.ice_param[6] == 0, headers) ||
+        return leave_out("the points per circle do not fit the $first_points-point ADC table")
+
+    info[:n_frequency], info[:n_part], info[:dwelltime] = 2n_circles, n_part, revolution
+    n_fid = calculate_n_fid(info; divisible_by=1)
+    n_fid > 0 || return leave_out("the first circle holds less than one revolution")
+    info[:n_fid] = n_fid
+    return "prescan unset in the protocol: $(2n_circles) x $(2n_circles) x $n_part and $n_fid FID points from the headers, " *
+           "dwell $(revolution ÷ 1000) us for the $first_points-point ADC table"
+end
+
 # Builds that write the points per circle only into Idc, and early DMI builds,
 # leave alICEProgramPara empty. The ADCs of the first circle then say how long the FID is.
 function fix_unset_n_fid!(headers, info)
-    (isempty(headers) || first(headers).type ∉ CIRCLE_SCANS || info[:n_fid] > 0) && return nothing
+    # the prescan has fix_unset_prescan!
+    (isempty(headers) || first(headers).type ∉ (:ONLINE, :PATREFSCAN) || info[:n_fid] > 0) && return nothing
     n_fid = calculate_n_fid(info)
     n_fid > 0 || error("n_fid is unset in the protocol, and the first circle does not hold a single FID point")
     info[:n_fid] = n_fid
@@ -438,7 +469,8 @@ function fix_slab_wide_circle_counter!(headers, info, setting)
     return "old layout: slab-wide circle counter remapped onto (partition, circle), n_fid from the acquired samples"
 end
 
-function calculate_n_fid(info)
+# The FID points the first circle holds, rounded down to a multiple of `divisible_by`
+function calculate_n_fid(info; divisible_by=6)
     heads = filter(h -> h[:circle] == 1, info[:headers])
     h1 = heads[1]
 
@@ -446,8 +478,6 @@ function calculate_n_fid(info)
     n_TI = maximum(h[:TI] for h in heads)
     n_points_on_circle = get_n_points_on_circle(h1, info[:oversampling_factor])
 
-    n_fid = round(Int, h1[:n_adc_points] *  n_adcs / n_points_on_circle * n_TI - 0.5)
-    lcm = 6
-    n_fid = floor(Int, n_fid / lcm) * lcm
-    return n_fid
+    n_fid = floor(Int, h1[:n_adc_points] * n_adcs / n_points_on_circle * n_TI)
+    return n_fid - n_fid % divisible_by
 end

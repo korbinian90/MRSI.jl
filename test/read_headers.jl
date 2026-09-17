@@ -220,3 +220,62 @@ end
     headers, info = old_build_scan(points=37, adc_dwell=10000, n_fid=12, n_adcs=1, samples=444, acquisition_ms=4)
     @test_throws ErrorException MRSI.fix_old_headers!(headers, info)
 end
+
+@testitem "old builds: unset coil-compression prescan" setup = [OldBuildHeaders] begin
+    function prescan(; points=90, kw...)
+        headers, info = old_build_scan(; type=:PATREFANDIMASCAN, n_circles=4, n_adcs=1, samples=480, points,
+            n_fid=0, dwelltime=0.0, kw...)
+        info[:n_frequency] = 0
+        info[:n_part] = 0
+        return headers, info
+    end
+
+    # 480 samples hold 5 revolutions of 90 points
+    headers, info = prescan()
+    @test MRSI.fix_old_headers!(headers, info) == ["prescan unset in the protocol: 8 x 8 x 1 and 5 FID points " *
+                                                   "from the headers, dwell 1080 us for the 90-point ADC table"]
+    @test (info[:n_fid], info[:n_frequency], info[:n_part], info[:dwelltime]) == (5, 8, 1, 1_080_000)
+    @test !haskey(info, :left_out)
+
+    # the partitions come from SEG: 3 partitions of 2, 4 and 2 circles
+    headers, info = prescan()
+    h1 = headers[1]
+    function header(seg, circle)
+        dims = copy(h1.dims)
+        dims[Int(MRSI.SEG)], dims[Int(MRSI.LIN)] = seg + 1, circle
+        return MRSI.ScanHeaderVD(h1.mask, h1.type, dims, copy(h1.ice_param), h1.data_position)
+    end
+    headers = [header(seg, circle) for (seg, n) in ((-1, 2), (0, 4), (1, 2)) for circle in 1:n]
+    info[:headers] = headers
+    MRSI.fix_old_headers!(headers, info)
+    @test (info[:n_fid], info[:n_frequency], info[:n_part]) == (5, 8, 3)
+
+    # a protocol that sets them is left alone
+    headers, info = old_build_scan(type=:PATREFANDIMASCAN, n_circles=4, n_adcs=1, samples=440, points=110,
+        n_fid=4, dwelltime=1.43e6)
+    @test isempty(MRSI.fix_old_headers!(headers, info))
+
+    # what the headers cannot settle leaves the prescan out, with the reason
+    headers, info = prescan(points=100)
+    @test MRSI.fix_old_headers!(headers, info) == ["prescan left out: no known dwell for 100 points on the first circle"]
+    @test info[:left_out] == "no known dwell for 100 points on the first circle"
+
+    headers, info = prescan()
+    info[:n_part] = 1
+    MRSI.fix_old_headers!(headers, info)
+    @test info[:left_out] == "alICEProgramPara[18..21] are only partly set"
+
+    headers, info = prescan()
+    filter!(h -> h[:circle] != 3, headers)
+    MRSI.fix_old_headers!(headers, info)
+    @test info[:left_out] == "the circles per partition are not the concentric ring layout"
+
+    headers, info = prescan()
+    headers[end].ice_param[6] = 97
+    MRSI.fix_old_headers!(headers, info)
+    @test info[:left_out] == "the points per circle do not fit the 90-point ADC table"
+
+    headers, info = prescan(samples=60)
+    MRSI.fix_old_headers!(headers, info)
+    @test info[:left_out] == "the first circle holds less than one revolution"
+end
