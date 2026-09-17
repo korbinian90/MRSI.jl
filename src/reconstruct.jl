@@ -282,7 +282,7 @@ function reconstruct_like_ICE(scan_info::MeasurementInfo; ice=true, prescan=true
 end
 
 """
-    reco = reconstruct_deuterium(file; n_fid=nothing, gyromagnetic_ratio=6.536,
+    reco = reconstruct_deuterium(file; n_fid=nothing, gyromagnetic_ratio=:auto, density_weighted=:auto,
                                  gradient_delay=[0,0,0], datatype=ComplexF32, mmap=false, kw...)
 
 Reconstruct a single-channel deuterium (2H) CRT-MRSI dat file. It
@@ -299,13 +299,19 @@ per repetition, matching `reconstruct_like_ICE`'s `:ONLINE` entry so it is a dro
 sibling. A single-repetition file therefore gives a one-element list.
 
 Density-weighted acquisitions (non-uniform partition sampling, detected from the
-per-ADC kz in the MDH) are dispatched to `reconstruct_density_weighted`.
+protocol as ICE does, see `is_density_weighted`) are dispatched to
+`reconstruct_density_weighted`.
 
 - `n_fid=nothing` (default) takes the FID length from `alICEProgramPara[7]` and
   derives it from the ADC data only if the protocol leaves it at 0; pass an integer to override.
 - `old_headers=:auto` (default) detects the header layout from the data; `false`
-  forces the newer layout, `true` the older one. The nucleus is not a keyword here:
-  this path is 2H by definition and sets the gyromagnetic ratio itself.
+  forces the newer layout, `true` the older one.
+- `gyromagnetic_ratio=:auto` (default) preserves the nucleus gyromagnetic ratio
+  auto-detected from the protocol (e.g. 6.536 for 2H DMI, or 42.577 for 1H phantom tests);
+  pass an explicit number to override.
+- `density_weighted=:auto` (default) detects density-weighted partition sampling
+  from the protocol circle count (`alFree[0]` against half the grid); pass `true`
+  or `false` to override.
 - `gradient_delay=[0,0,0]` disables gradient-delay correction (1H-tuned delays are
   meaningless for 3T 2H). Pass a complex vector to apply a calibration.
 - `do_freq_cor=true` (default) applies the frequency-offset correction;
@@ -316,9 +322,12 @@ per-ADC kz in the MDH) are dispatched to `reconstruct_density_weighted`.
   (a `nx/4` cubic patch, modes `{t, rep, xy, z}`, all repetitions denoised
   together); pass a NamedTuple to override any `denoise_tmppca` keyword.
 """
-reconstruct_deuterium(f::AbstractString; old_headers=:auto, kw...) =
-    reconstruct_deuterium(read_scan_info(f; old_headers); kw...)
+reconstruct_deuterium(f::AbstractString; old_headers=:auto, gyromagnetic_ratio=:auto, density_weighted=:auto, kw...) =
+    reconstruct_deuterium(read_scan_info(f; old_headers, gyromagnetic_ratio=(gyromagnetic_ratio === :auto ? nothing : gyromagnetic_ratio));
+                          gyromagnetic_ratio, density_weighted, kw...)
 function reconstruct_deuterium(scan_info::MeasurementInfo;
+        gyromagnetic_ratio = :auto,
+        density_weighted = :auto,
         n_fid = nothing,
         gradient_delay = [0.0+0.0im, 0.0+0.0im, 0.0+0.0im],
         ice = true,
@@ -331,11 +340,13 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
 
     main_scan = scan_info[:ONLINE]
 
-    # Radii / k-space scaling are nucleus-dependent. The file entry parses with the
-    # 2H gyromagnetic ratio (read_scan_info), so the radii are already correct here.
-    # This guard only fires if a caller hands in an info parsed with a different
-    # (e.g. 1H) ratio -- then fix it and recompute; the normal path is a no-op.
-    if gyromagnetic_ratio(main_scan) != GYRO_MAGNETIC_RATIO_OVER_TWO_PI_2H
+    # Radii / k-space scaling are nucleus-dependent.
+    # Auto-detected by read_scan_info from the protocol by default (gyromagnetic_ratio=:auto).
+    # If the caller requested an explicit gyromagnetic ratio override, apply it and recompute radii.
+    if gyromagnetic_ratio !== :auto && gyromagnetic_ratio != MRSI.gyromagnetic_ratio(main_scan)
+        scan_info[:gyromagnetic_ratio] = gyromagnetic_ratio
+        main_scan[:radii] = read_radii(main_scan)
+    elseif !haskey(main_scan, :gyromagnetic_ratio)
         scan_info[:gyromagnetic_ratio] = GYRO_MAGNETIC_RATIO_OVER_TWO_PI_2H
         main_scan[:radii] = read_radii(main_scan)
     end
@@ -350,15 +361,15 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
     shared = (; do_fov_shift=true, do_freq_cor, gradient_delay_us=gradient_delay,
               channel_mixing_matrix=I(main_scan[:n_channels]), frequency_drift=nothing)
 
-    density_weighted = is_density_weighted(main_scan)
-    if density_weighted
+    is_dw = density_weighted === :auto ? is_density_weighted(main_scan) : Bool(density_weighted)
+    if is_dw
         # The nominal n_frequency/2 circles and the analytic circles-per-partition
         # layout do not hold here, so the radii have to cover every acquired circle.
         main_scan[:radii] = read_radii(main_scan, n_circles_acquired(main_scan))
     end
 
     csi_list = map(1:main_scan[:n_rep]) do i_rep
-        if density_weighted
+        if is_dw
             reconstruct_density_weighted(main_scan; i_rep, shared..., kw...)
         else
             reconstruct(main_scan; i_rep, ice, shared..., kw...)
@@ -378,11 +389,14 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
     if !isnothing(provenance)
         plan = with_denoise_options(
             reconstruction_plan(:deuterium, scan_info; ice, do_freq_cor,
-                gradient_delay_us=gradient_delay, zero_fill, kw...),
+                gradient_delay_us=gradient_delay, zero_fill, density_weighted=is_dw, kw...),
             denoise_provenance(csi_list, denoise))
+        kw_call = merge((; ice, do_freq_cor, gradient_delay, zero_fill, denoise),
+                        gyromagnetic_ratio === :auto ? (;) : (; gyromagnetic_ratio),
+                        density_weighted === :auto ? (;) : (; density_weighted),
+                        NamedTuple(kw))
         write_provenance(provenance, deuterium_provenance(plan, scan_info, csi_list;
-            call=reproduce_block("reconstruct_deuterium", scan_info[:filename],
-                merge((; ice, do_freq_cor, gradient_delay, zero_fill, denoise), NamedTuple(kw))),
+            call=reproduce_block("reconstruct_deuterium", scan_info[:filename], kw_call),
             hash_input))
     end
 

@@ -21,12 +21,19 @@
 read_z_density_weighted(h::ScanHeaderVD) =
     (h.ice_param[10] == 1 ? -1 : 1) * parse_to_float(h.ice_param[11], h.ice_param[12])
 
-# Equidistant protocols leave the field at |z| < 0.01 (rounding of an unset value),
-# a density-weighted one spans about +-n_part/2 partitions.
-const DENSITY_WEIGHTED_Z_TOLERANCE = 0.5
+# The protocol decides, as in ICE: equidistant protocols set the
+# circle count alFree[0] to exactly half the grid, a density-weighted one samples
+# more circles. Without that entry the headers decide: a density-weighted sequence
+# acquires one partition slot (SEG) per circle, more than the protocol's partitions.
+# The kz field does not decide it, equidistant sequences also leave non-integer
+# values in it.
+function is_density_weighted(info::ScanInfo)
+    n_circles = haskey(info, :wipMemBlock_alFree_1) ? info[:wipMemBlock_alFree_1] : nothing
+    n_circles isa Integer && n_circles > 0 && return n_circles != info[:n_frequency] ÷ 2
+    return n_partitions_acquired(info) > info[:n_part]
+end
 
-is_density_weighted(info::ScanInfo) =
-    maximum(abs(read_z_density_weighted(h)) for h in info[:headers]) > DENSITY_WEIGHTED_Z_TOLERANCE
+n_partitions_acquired(info::ScanInfo) = length(unique(h[:SEG] for h in info[:headers]))
 
 # A density-weighted acquisition also samples more radii than the nominal
 # n_frequency/2, so the circle count has to come from the headers.

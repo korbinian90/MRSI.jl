@@ -51,3 +51,43 @@ end
     @test !haskey(scan_info, :NOISADJSCAN)
     @test MRSI.coil_compression_and_noise_decorrelation(scan_info) == MRSI.I(4)
 end
+
+@testitem "reconstruct_deuterium preserves detected gyromagnetic ratio by default" begin
+    # a 1H phantom through this path came out as a blurred blob: forcing the 2H ratio
+    # shrinks every k-space radius by a factor of 6.5
+    file = "$(@__DIR__)/data/test.dat"
+    reference = MRSI.read_scan_info(file)[:ONLINE]
+    @test MRSI.gyromagnetic_ratio(reference) == MRSI.GYRO_MAGNETIC_RATIO_OVER_TWO_PI
+
+    info = MRSI.read_scan_info(file)
+    csi = MRSI.reconstruct_deuterium(info)[:ONLINE][1]
+    @test MRSI.gyromagnetic_ratio(info[:ONLINE]) == MRSI.GYRO_MAGNETIC_RATIO_OVER_TWO_PI
+    @test info[:ONLINE][:radii] == reference[:radii]
+    @test MRSI.reconstruct_deuterium(file)[:ONLINE][1] == csi
+
+    # an explicit ratio still wins, and the radii follow it
+    ratio = MRSI.GYRO_MAGNETIC_RATIO_OVER_TWO_PI_2H / MRSI.GYRO_MAGNETIC_RATIO_OVER_TWO_PI
+    MRSI.reconstruct_deuterium(info; gyromagnetic_ratio=MRSI.GYRO_MAGNETIC_RATIO_OVER_TWO_PI_2H)
+    @test MRSI.gyromagnetic_ratio(info[:ONLINE]) == MRSI.GYRO_MAGNETIC_RATIO_OVER_TWO_PI_2H
+    @test info[:ONLINE][:radii] ≈ reference[:radii] .* ratio
+end
+
+@testitem "reconstruct_deuterium density_weighted overrides the detection" begin
+    file = "$(@__DIR__)/data/test.dat"
+    @test !MRSI.is_density_weighted(MRSI.read_scan_info(file)[:ONLINE])
+
+    auto = MRSI.reconstruct_deuterium(file)[:ONLINE][1]
+    @test MRSI.reconstruct_deuterium(file; density_weighted=false)[:ONLINE][1] == auto
+
+    # the density-weighted path skips the density compensation and the Hamming filter
+    forced = MRSI.reconstruct_deuterium(MRSI.read_scan_info(file); density_weighted=true)[:ONLINE][1]
+    @test size(forced) == size(auto)
+    @test forced != auto
+
+    provenance = tempname() * ".json"
+    MRSI.reconstruct_deuterium(file; density_weighted=true, provenance)
+    record = read(provenance, String)
+    @test occursin(r"\"DensityWeighted\":\s*true", record)
+    @test occursin("density_weighted=true", record)   # the reproduction command keeps the override
+end
+
