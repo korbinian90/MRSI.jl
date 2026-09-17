@@ -100,11 +100,10 @@ function read_scan_info(filename; old_headers=:auto, gyromagnetic_ratio=nothing,
 
         scanInfo = ScanInfo(general_scan_info, individual_scan_info)
         
-        # kept on the scan so the provenance record can report it: whether the fix
-        # ran depends on the data, and it changes the reconstruction
-        applied = type != :NOISADJSCAN && uses_old_headers(old_headers, headers[type], scanInfo)
-        applied && fix_old_headers!(headers[type], scanInfo)
-        individual_scan_info[:old_headers_applied] = applied
+        # kept on the scan so the provenance record can report it: which fixes
+        # ran depends on the data, and they change the reconstruction
+        individual_scan_info[:old_headers_applied] =
+            type == :NOISADJSCAN ? String[] : fix_old_headers!(headers[type], scanInfo, old_headers)
 
         ## Info obtained after having seen all headers (not possible in ICE)
         if (type in [:ONLINE, :PATREFSCAN, :PATREFANDIMASCAN])
@@ -317,16 +316,34 @@ function uses_old_headers(setting, headers, info)
     return all(h -> h.dims[SEG] == seg, headers)   # the old layout leaves SEG unused
 end
 
-function fix_old_headers!(headers, info)
+"""
+    fix_old_headers!(headers, info, setting=:auto)
+
+Correct in place what older sequence builds write wrongly into the headers of one
+scan, and return a description of each correction applied.
+
+Each correction runs only where the header values identify its defect, and raises
+an error where they are inconsistent in a way it cannot resolve. `setting` is
+passed on to `uses_old_headers`.
+"""
+function fix_old_headers!(headers, info, setting=:auto)
+    # in this order: later corrections read what earlier ones fixed
+    fixes = [fix_slab_wide_circle_counter!(headers, info, setting)]
+    return String[f for f in fixes if !isnothing(f)]
+end
+
+function fix_slab_wide_circle_counter!(headers, info, setting)
+    uses_old_headers(setting, headers, info) || return nothing
     circle_order = vcat((1:c for c in circles_per_part(info))...)
     part_order = vcat((repeat([i], n) for (i, n) in enumerate(circles_per_part(info)))...)
-    
+
     for h in headers
         oldlin = h.dims[LIN]
         h.dims[LIN] = circle_order[oldlin]
         h.dims[SEG] = part_order[oldlin] - info[:n_part] ÷ 2
     end
     info[:n_fid] = calculate_n_fid(info)
+    return "old layout: slab-wide circle counter remapped onto (partition, circle), n_fid from the acquired samples"
 end
 
 function calculate_n_fid(info)

@@ -60,7 +60,7 @@ Base.@kwdef struct ReconstructionPlan
     n_channels::Int
     vec_size::Int
     density_weighted::Bool
-    old_headers_applied::Bool
+    old_headers_applied::Vector{String}
     has_phascor::Bool
     has_patrefscan::Bool
     has_noisadjscan::Bool
@@ -126,7 +126,7 @@ function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoi
         n_fid=scan[:n_fid], n_rep=scan[:n_rep], n_channels=scan[:n_channels],
         vec_size=scan[:vec_size],
         density_weighted,
-        old_headers_applied=haskey(scan, :old_headers_applied) && scan[:old_headers_applied],
+        old_headers_applied=old_headers_applied(scan),
         has_phascor,
         has_patrefscan=haskey(scan_info, :PATREFSCAN),
         has_noisadjscan=haskey(scan_info, :NOISADJSCAN),

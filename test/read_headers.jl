@@ -82,11 +82,11 @@ end
 
     # reconstruct_deuterium used to drop its keywords before read_scan_info, so
     # old_headers was accepted and silently ignored
-    @test read_scan_info(file; old_headers=false)[:ONLINE][:old_headers_applied] == false
-    @test read_scan_info(file; old_headers=true)[:ONLINE][:old_headers_applied] == true
-    @test read_scan_info(file)[:ONLINE][:old_headers_applied] == false
+    @test isempty(read_scan_info(file; old_headers=false)[:ONLINE][:old_headers_applied])
+    @test length(read_scan_info(file; old_headers=true)[:ONLINE][:old_headers_applied]) == 1
+    @test isempty(read_scan_info(file)[:ONLINE][:old_headers_applied])
 
     # the NOISADJSCAN is left alone whatever the setting
     info = read_scan_info(file; old_headers=true)
-    haskey(info, :NOISADJSCAN) && @test info[:NOISADJSCAN][:old_headers_applied] == false
+    haskey(info, :NOISADJSCAN) && @test isempty(info[:NOISADJSCAN][:old_headers_applied])
 end

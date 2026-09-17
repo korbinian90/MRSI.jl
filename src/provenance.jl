@@ -235,7 +235,7 @@ function kspace_steps(o)
     steps, skipped = Step[], Skipped[]
 
     push!(steps, Step("Raw data reading",
-        "Siemens TWIX (VD/VE). Concentric ring trajectory; circle radii $(o.ice ? "calculated analytically" : "read from the MDH headers") (ice=$(o.ice)). $(o.n_fid) FID points, $(o.n_rep) repetition(s), $(o.n_channels) channel(s). Header layout: $(o.old_headers_applied ? "old, slab-wide circle counter, remapped onto (partition, circle)" : "current, per-partition circle index").",
+        "Siemens TWIX (VD/VE). Concentric ring trajectory; circle radii $(o.ice ? "calculated analytically" : "read from the MDH headers") (ice=$(o.ice)). $(o.n_fid) FID points, $(o.n_rep) repetition(s), $(o.n_channels) channel(s). Header fixes: $(isempty(o.old_headers_applied) ? "none" : join(o.old_headers_applied, "; ")).",
         ["crt"]))
 
     if o.do_fov_shift
@@ -400,8 +400,8 @@ zero_fill_steps(o) = o.zero_fill ?
 ## Record
 ##############################
 
-"""Whether `read_scan_info` remapped the old header layout for this scan."""
-old_headers_applied(scan) = haskey(scan, :old_headers_applied) && scan[:old_headers_applied]
+"""The header fixes `read_scan_info` applied to this scan, see `fix_old_headers!`."""
+old_headers_applied(scan) = haskey(scan, :old_headers_applied) ? scan[:old_headers_applied] : String[]
 
 """Nucleus label for a gamma/2pi in MHz/T, from the table the detection uses."""
 function nucleus_name(gamma)
