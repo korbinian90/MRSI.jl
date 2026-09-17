@@ -90,3 +90,48 @@ end
     info = read_scan_info(file; old_headers=true)
     haskey(info, :NOISADJSCAN) && @test isempty(info[:NOISADJSCAN][:old_headers_applied])
 end
+
+@testsnippet OldBuildHeaders begin
+    using MRSI
+    # One 2D scan carrying only the header and protocol values the build fixes read:
+    # `n_circles` circles of `n_adcs` ADCs of `samples` samples each. Dwell times in ns.
+    function old_build_scan(; type=:ONLINE, n_circles=2, n_adcs=20, samples=3780, points=90, idc=0,
+            os=1.0, n_fid=840, dwelltime=360_000.0, adc_dwell=4000, acquisition_ms=302,
+            sequence="%CustomerSeq%\\csi_fid_ViennaCrt")
+        headers = MRSI.ScanHeaderVD[]
+        for circle in 1:n_circles, adc in 1:n_adcs
+            dims = zeros(Int, 16)
+            dims[Int(MRSI.COL)] = samples
+            dims[Int(MRSI.LIN)] = circle
+            dims[Int(MRSI.SEG)] = 1
+            dims[Int(MRSI.REP)] = 1
+            dims[Int(MRSI.IDA)] = adc
+            dims[Int(MRSI.IDB)] = 1
+            dims[Int(MRSI.IDC)] = idc + 1
+            ice = zeros(Int16, 24)
+            ice[6] = points
+            push!(headers, MRSI.ScanHeaderVD(0, type, dims, ice, (0, 0)))
+        end
+        general = Dict{Symbol,Any}(:oversampling_factor => os, :wipMemBlock_alFree_59 => adc_dwell,
+            :wipMemBlock_alFree_2 => acquisition_ms, :sequence_file_name => sequence)
+        individual = Dict{Symbol,Any}(:headers => headers, :n_fid => n_fid, :dwelltime => dwelltime,
+            :n_part => 1, :n_frequency => 2n_circles)
+        return headers, MRSI.ScanInfo(general, individual)
+    end
+end
+
+@testitem "old builds: n_fid unset in the protocol" setup = [OldBuildHeaders] begin
+    # the points per circle only in Idc: 60 x OS 2, on 18 ADCs of 5600 samples
+    headers, info = old_build_scan(n_adcs=18, samples=5600, points=0, idc=60, os=2.0, n_fid=0)
+    @test MRSI.fix_old_headers!(headers, info) == ["n_fid unset in the protocol, 840 from the acquired samples"]
+    @test info[:n_fid] == 840
+
+    # a protocol value is kept
+    headers, info = old_build_scan(n_fid=840)
+    @test isempty(MRSI.fix_old_headers!(headers, info))
+    @test info[:n_fid] == 840
+
+    # not a single FID point on the first circle
+    headers, info = old_build_scan(n_adcs=1, samples=50, n_fid=0)
+    @test_throws ErrorException MRSI.fix_old_headers!(headers, info)
+end

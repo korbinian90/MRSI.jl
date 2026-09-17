@@ -328,8 +328,21 @@ passed on to `uses_old_headers`.
 """
 function fix_old_headers!(headers, info, setting=:auto)
     # in this order: later corrections read what earlier ones fixed
-    fixes = [fix_slab_wide_circle_counter!(headers, info, setting)]
+    fixes = [fix_slab_wide_circle_counter!(headers, info, setting),
+             fix_unset_n_fid!(headers, info)]
     return String[f for f in fixes if !isnothing(f)]
+end
+
+# Builds that write the points per circle only into Idc, and early DMI builds,
+# leave alICEProgramPara empty. The ADCs of the first circle then say how long the FID is.
+function fix_unset_n_fid!(headers, info)
+    info[:n_fid] == 0 || return nothing
+    # no circles to count, as in SYNCDATA
+    all(h -> get_n_points_on_circle(h, info[:oversampling_factor]) == 0, headers) && return nothing
+    n_fid = calculate_n_fid(info)
+    n_fid > 0 || error("n_fid is unset in the protocol, and the first circle does not hold a single FID point")
+    info[:n_fid] = n_fid
+    return "n_fid unset in the protocol, $n_fid from the acquired samples"
 end
 
 function fix_slab_wide_circle_counter!(headers, info, setting)
