@@ -141,6 +141,7 @@ function create_general_dict_from_twix(twix)
         :larmor_frequency => twix["MeasYaps"]["sTXSPEC"]["asNucleusInfo"][1]["lFrequency"],
         :sequence_file_name => twix["MeasYaps"]["tSequenceFileName"],
         :wipMemBlock_alFree_1 => wip_mem_block_free(twix, 1),
+        :wipMemBlock_alFree_2 => wip_mem_block_free(twix, 2),
         :wipMemBlock_alFree_59 => wip_mem_block_free(twix, 59),
         :vec_size => twix["MeasYaps"]["sSpecPara"]["lVectorSize"],
         :n_compressed_coils => twix["Meas"]["alICEProgramPara"][10],
@@ -331,7 +332,8 @@ function fix_old_headers!(headers, info, setting=:auto)
     # in this order: later corrections read what earlier ones fixed
     fixes = [fix_slab_wide_circle_counter!(headers, info, setting),
              fix_comm1818_points_on_circle!(headers, info),
-             fix_unset_n_fid!(headers, info)]
+             fix_unset_n_fid!(headers, info),
+             fix_protocol_dwelltime!(headers, info)]
     return String[f for f in fixes if !isnothing(f)]
 end
 
@@ -374,6 +376,30 @@ function fix_unset_n_fid!(headers, info)
     n_fid > 0 || error("n_fid is unset in the protocol, and the first circle does not hold a single FID point")
     info[:n_fid] = n_fid
     return "n_fid unset in the protocol, $n_fid from the acquired samples"
+end
+
+# The protocol dwell is not always what the ADCs sampled: fn_bs_dw_crt_250521_3T
+# states 3.28 ms and samples 4 ms. Where the two disagree, the acquisition time
+# alFree[1] (ms) of the imaging scan decides. Builds that use alFree[58] for
+# something else match the protocol there.
+function fix_protocol_dwelltime!(headers, info)
+    (isempty(headers) || first(headers).type != :ONLINE) && return nothing
+    adc = adc_dwelltime(headers, info)
+    isnothing(adc) && return nothing
+    adc = round(adc / 1e4) * 1e4   # the 10 us raster of the protocol dwell
+    protocol = info[:dwelltime]
+    adc == protocol && return nothing
+
+    acquisition_ms, n_fid = info[:wipMemBlock_alFree_2], info[:n_fid]
+    fits(dwell) = !isnothing(acquisition_ms) && abs(n_fid * dwell / 1e6 - acquisition_ms) < 1
+    fits(protocol) && !fits(adc) && return nothing
+    if fits(adc) && !fits(protocol)
+        info[:dwelltime] = adc
+        return "FID dwell $(adc / 1e3) us from the ADC dwell alFree[58], not the protocol $(protocol / 1e3) us"
+    end
+    error("The FID dwell cannot be established from the headers: the protocol gives $(protocol / 1e3) us, " *
+          "the ADC dwell alFree[58] x points per circle $(adc / 1e3) us, and the acquisition time " *
+          "alFree[1] = $(something(acquisition_ms, "unset")) ms fits $(fits(adc) ? "both" : "neither") for $n_fid FID points")
 end
 
 function fix_slab_wide_circle_counter!(headers, info, setting)

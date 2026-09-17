@@ -164,3 +164,36 @@ end
     headers, info = comm1818(adc_dwell=16000)
     @test_throws ErrorException MRSI.fix_old_headers!(headers, info)
 end
+
+@testitem "old builds: protocol dwell" setup = [OldBuildHeaders] begin
+    # a 3T DMI build: 80 points x 50000 ns sample 4 ms per FID point, the protocol states 3.28 ms,
+    # and 66 points x 4 ms are the 264 ms acquisition time
+    dmi(; kw...) = old_build_scan(; os=2.0, points=80, adc_dwell=50000, dwelltime=3.28e6, n_fid=0, n_adcs=2,
+        samples=5280, acquisition_ms=264, kw...)
+    headers, info = dmi()
+    @test MRSI.fix_old_headers!(headers, info) == ["n_fid unset in the protocol, 66 from the acquired samples",
+        "FID dwell 4000.0 us from the ADC dwell alFree[58], not the protocol 3280.0 us"]
+    @test info[:dwelltime] == 4.0e6
+
+    # the acquisition time belongs to the imaging scan, so a reference scan cannot confirm it
+    headers, info = dmi(type=:PATREFSCAN)
+    MRSI.fix_old_headers!(headers, info)
+    @test info[:dwelltime] == 3.28e6
+
+    # alFree[58] holds something else, and the acquisition time confirms the protocol
+    headers, info = old_build_scan(os=2.0, points=120, adc_dwell=9000, n_fid=144, n_adcs=12, samples=2880, acquisition_ms=51)
+    @test isempty(MRSI.fix_old_headers!(headers, info))
+    @test info[:dwelltime] == 360_000
+
+    # the acquisition time fits neither
+    headers, info = old_build_scan(points=120, adc_dwell=9000, n_fid=72, n_adcs=12, samples=1440, acquisition_ms=51)
+    @test_throws ErrorException MRSI.fix_old_headers!(headers, info)
+
+    # or is unset
+    headers, info = dmi(acquisition_ms=nothing)
+    @test_throws ErrorException MRSI.fix_old_headers!(headers, info)
+
+    # or fits both, for too short an FID to tell them apart
+    headers, info = old_build_scan(points=37, adc_dwell=10000, n_fid=12, n_adcs=1, samples=444, acquisition_ms=4)
+    @test_throws ErrorException MRSI.fix_old_headers!(headers, info)
+end
