@@ -103,7 +103,7 @@ function get_frequency_drift_for_adc(frequency_drift, head)
     
     idx = findlast(p -> p <= adc_pos, positions) # TODO time and maybe replace with binary search
     if isnothing(idx)
-        @warn "No frequency drift data available for this ADC position: $adc_pos; first: $(first(positions)); last: $(last(positions))" maxlog=2
+        @warn "ADC at file position $adc_pos precedes the first navigator ($(first(positions))): no drift correction for it" maxlog=2
         return 0.0
     end
     

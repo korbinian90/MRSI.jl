@@ -20,7 +20,10 @@ two pipelines can read and write each other's weights. Note it uses FID point 4
   written by the full MATLAB pipeline only when the dataset has `n_channels == 1`.
 """
 function coil_combine_weights(refscan; ref_point_for_combine=5, combine_method=:musical)
-    pt = max(1, min(ref_point_for_combine, size(refscan, 4))) # between 1 and length of time dimension
+    n = size(refscan, 4)
+    pt = clamp(ref_point_for_combine, 1, n) # ICE clamps the same way
+    pt == ref_point_for_combine ||
+        @warn "Coil-combine reference point $ref_point_for_combine is outside the $n FID points of the reference scan, using point $pt"
     coil_weight = conj(refscan[:, :, :, [pt], :])
     if combine_method === :phase_only
         coil_weight = coil_weight ./ abs.(coil_weight)

@@ -249,7 +249,8 @@ function reconstruct_like_ICE(scan_info::MeasurementInfo; ice=true, prescan=true
     reco_scans = Dict{Symbol, Any}()
     if haskey(scan_info, :PATREFANDIMASCAN) && prescan
         try
-            reco_scans[:PATREFANDIMASCAN] = [combine_prescan(reconstruct(scan_info[:PATREFANDIMASCAN]; i_rep, ice, kw...)) for i_rep in 1:scan_info[:PATREFANDIMASCAN][:n_rep]]
+            # acquired before the first navigator, so there is no drift to correct
+            reco_scans[:PATREFANDIMASCAN] = [combine_prescan(reconstruct(scan_info[:PATREFANDIMASCAN]; i_rep, ice, kw..., frequency_drift=nothing)) for i_rep in 1:scan_info[:PATREFANDIMASCAN][:n_rep]]
         catch e
             @warn "Could not reconstruct and combine PATREFANDIMASCAN"
         end

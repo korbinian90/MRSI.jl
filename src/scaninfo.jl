@@ -91,11 +91,10 @@ function read_scan_info(filename; old_headers=:auto, gyromagnetic_ratio=nothing,
     # otherwise no compression (keep all channels).
     n_req = general_scan_info[:n_compressed_coils]
     n_ch  = general_scan_info[:n_channels]
-    if :PHASCOR in scan_types && 0 < n_req < n_ch
-        general_scan_info[:n_compressed_coils] = n_req
-    else
-        general_scan_info[:n_compressed_coils] = n_ch
+    if 0 < n_req < n_ch && :PHASCOR ∉ scan_types
+        @warn "Coil compression to $n_req channels requested, but the measurement has no PHASCOR: keeping all $n_ch channels"
     end
+    general_scan_info[:n_compressed_coils] = :PHASCOR in scan_types && 0 < n_req < n_ch ? n_req : n_ch
 
     for type in scan_types
         individual_scan_info = create_individual_dict_from_twix(twix, type)
