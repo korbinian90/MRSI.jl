@@ -1,3 +1,6 @@
+# The navigator (PHASCOR) ADC dwell in ns. The sequence fixes it; no header carries it.
+const NAVIGATOR_DWELLTIME_NS = 90_000
+
 struct FrequencyDrift
     positions::Vector{Int}
     drift::Vector{Float64}
@@ -20,7 +23,7 @@ function zerofilling(d, len=16384)
     return filled
 end
 
-function spec_max_freq(data; larmor_frequency, dwelltime=90000, len=16384, max_drift_ppm=1.7)
+function spec_max_freq(data; larmor_frequency, dwelltime=NAVIGATOR_DWELLTIME_NS, len=16384, max_drift_ppm=1.7)
     filled = zerofilling(data, len)
     spec = fftshift(fft(filled))
     mid = (length(spec) ÷ 2) + 1
@@ -72,8 +75,6 @@ function slope(y)
     x = 1:n
     return (n * sum(x.*y) - sum(x) * sum(y)) / (n * sum(x.^2) - sum(x)^2)
 end
-
-freq_drift_to_Hz(freq, dwelltime=90000) = -freq / (2pi) / (dwelltime / 1e9)
 
 function unwrap_1D(x)
     y = copy(x)
