@@ -9,7 +9,7 @@
 # provenance record prints, so the two cannot disagree. Where a decision still
 # lives inside the recon, the plan calls the same predicate the recon calls
 # rather than restating the rule: see `applies_z_apodization` below, and
-# `uses_old_headers`, `is_density_weighted`, `determine_n_fid`, `denoise_options`.
+# `uses_old_headers`, `is_density_weighted`, `denoise_options`.
 #
 # A rule restated in two places is the bug this file exists to prevent. Six of
 # them reached the provenance record before it did.

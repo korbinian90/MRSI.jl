@@ -110,6 +110,7 @@ function read_scan_info(filename; old_headers=:auto, gyromagnetic_ratio=nothing,
 
         ## Info obtained after having seen all headers (not possible in ICE)
         if type in CIRCLE_SCANS
+            individual_scan_info[:n_fid] > 0 || error("$type: no FID points after the header fixes")
             individual_scan_info[:radii] = read_radii(scanInfo)
         end
         individual_scan_info[:n_rep] = headers[type][end][:REP]
@@ -393,9 +394,7 @@ end
 # Builds that write the points per circle only into Idc, and early DMI builds,
 # leave alICEProgramPara empty. The ADCs of the first circle then say how long the FID is.
 function fix_unset_n_fid!(headers, info)
-    info[:n_fid] == 0 || return nothing
-    # no circles to count, as in SYNCDATA
-    all(h -> get_n_points_on_circle(h, info[:oversampling_factor]) == 0, headers) && return nothing
+    (isempty(headers) || first(headers).type ∉ CIRCLE_SCANS || info[:n_fid] > 0) && return nothing
     n_fid = calculate_n_fid(info)
     n_fid > 0 || error("n_fid is unset in the protocol, and the first circle does not hold a single FID point")
     info[:n_fid] = n_fid

@@ -146,15 +146,6 @@ end
     @test_throws ErrorException MRSI.z_density_weights(kz, :hamming)
 end
 
-@testitem "density weighted: n_fid precedence" begin
-    using MRSI
-    protocol = MRSI.ScanInfo(Dict{Symbol,Any}(), Dict{Symbol,Any}(:n_fid => 96))
-    unset = MRSI.ScanInfo(Dict{Symbol,Any}(), Dict{Symbol,Any}(:n_fid => 0))
-    @test MRSI.determine_n_fid(protocol, nothing) == 96
-    @test MRSI.determine_n_fid(protocol, 42) == 42   # explicit argument wins
-    @test MRSI.determine_n_fid(unset, 66) == 66
-end
-
 @testitem "density weighted: sorting groups by kz" setup = [DWHeaders] begin
     using MRSI
     heads = [dw_header(; circle, z, rep=1) for z in (-1.5, 0.25, 3.0) for circle in 1:2]

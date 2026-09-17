@@ -302,8 +302,8 @@ Density-weighted acquisitions (non-uniform partition sampling, detected from the
 protocol as ICE does, see `is_density_weighted`) are dispatched to
 `reconstruct_density_weighted`.
 
-- `n_fid=nothing` (default) takes the FID length from `alICEProgramPara[7]` and
-  derives it from the ADC data only if the protocol leaves it at 0; pass an integer to override.
+- `n_fid=nothing` (default) takes the FID length from `read_scan_info`, which derives
+  it from the ADC data where `alICEProgramPara[7]` is 0; pass an integer to override.
 - `old_headers=:auto` (default) detects the header layout from the data; `false`
   forces the newer layout, `true` the older one.
 - `gyromagnetic_ratio=:auto` (default) preserves the nucleus gyromagnetic ratio
@@ -351,7 +351,7 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
         main_scan[:radii] = read_radii(main_scan)
     end
 
-    main_scan[:n_fid] = determine_n_fid(main_scan, n_fid)
+    isnothing(n_fid) || (main_scan[:n_fid] = n_fid)
 
     # Single 2H channel + no PHASCOR: coil compression / noise decorrelation and
     # frequency-drift correction are prescan-path (handle_prescans) options that do
@@ -445,22 +445,6 @@ function denoise_reconstruction(csi_list::AbstractVector, denoise::NamedTuple)
     denoised = reshape(denoise_reconstruction(merged, denoise), volume..., length(csi_list))
 
     return [copy(selectdim(denoised, 6, i)) for i in eachindex(csi_list)]
-end
-
-"""
-    determine_n_fid(info, n_fid)
-
-FID length precedence: explicit argument, then the protocol
-(`alICEProgramPara[7]`, which the DMI sequence fills since 2026-07-17), then
-derived from the acquired ADC points. The protocol entry is 0 on older DMI
-files, where the fallback `vec_size` would be the zero-filled length, not the
-acquired one.
-"""
-function determine_n_fid(info::ScanInfo, n_fid)
-    isnothing(n_fid) || return n_fid
-    from_protocol = info[:n_fid]
-    from_protocol > 0 && return from_protocol
-    return calculate_n_fid(info)
 end
 
 reconstruct_like_MATLAB_full(f::AbstractString; old_headers=:auto, kw...) =
