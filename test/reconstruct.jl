@@ -34,6 +34,14 @@ end
     @test combined ≈ apply_coil_weights_and_combine(uncombined, weights)
 end
 
+@testitem "reconstruct_uncombined passes a failure on" begin
+    file = "$(@__DIR__)/data/test.dat"
+    scan_info = MRSI.read_scan_info(file)
+
+    # an integer array cannot hold the complex samples
+    @test_throws Exception MRSI.reconstruct_uncombined(scan_info; scans=[:PATREFSCAN], datatype=Int)
+end
+
 @testitem "lipid_decon without a PATREFSCAN needs a brain_mask" begin
     file = "$(@__DIR__)/data/test.dat"
     scan_info = MRSI.read_scan_info(file)

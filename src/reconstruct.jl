@@ -210,11 +210,7 @@ function reconstruct_uncombined(scan_info::MeasurementInfo; scans=[:ONLINE, :PAT
     reco_scans = Dict{Symbol, Any}()
     for scan in scans
         if haskey(scan_info, scan)
-            try
-                reco_scans[scan] = [reconstruct(scan_info[scan]; i_rep, kw...) for i_rep in 1:scan_info[scan][:n_rep]]
-            catch e
-                @warn "Could not reconstruct uncombined $scan"
-            end
+            reco_scans[scan] = [reconstruct(scan_info[scan]; i_rep, kw...) for i_rep in 1:scan_info[scan][:n_rep]]
         end
     end
 
