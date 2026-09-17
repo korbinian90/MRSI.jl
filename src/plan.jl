@@ -134,9 +134,7 @@ function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoi
         ice=opt(:ice, deuterium ? true : RECON_DEFAULTS.ice),
         do_fov_shift=opt(:do_fov_shift, RECON_DEFAULTS.do_fov_shift),
         gradient_delay=ComplexF64.(opt(:gradient_delay_us,
-            ice_default(:protocol_do_grad_delay_correction,
-                [12.42 + 10.27im, 12.38 + 10.75im, 10.14 + 8.99im],
-                [0.0 + 0.0im, 0.0 + 0.0im, 0.0 + 0.0im]))),
+            ice_default(:protocol_do_grad_delay_correction, GRADIENT_DELAY_US, NO_GRADIENT_DELAY_US))),
         conj_in_beginning=opt(:conj_in_beginning, RECON_DEFAULTS.conj_in_beginning),
         do_freq_cor=deuterium ? opt(:do_freq_cor, RECON_DEFAULTS.do_freq_cor) :
                     opt(:do_freq_cor, protocol(:protocol_do_freq_offset_correction)),

@@ -1,0 +1,18 @@
+using TestItemRunner
+
+@testitem "gradient delay: the protocol switch decides, for 1H and 2H alike" begin
+    file = "$(@__DIR__)/data/test.dat"
+    info = read_scan_info(file)
+    @test info[:protocol_do_grad_delay_correction]
+    on = MRSI.reconstruct_deuterium(info)[:ONLINE][1]
+    @test on == MRSI.reconstruct_deuterium(info; gradient_delay=MRSI.GRADIENT_DELAY_US)[:ONLINE][1]
+    @test reconstruction_plan(:ice, info).gradient_delay == MRSI.GRADIENT_DELAY_US
+
+    info[:protocol_do_grad_delay_correction] = false
+    off = MRSI.reconstruct_deuterium(info)[:ONLINE][1]
+    @test off == MRSI.reconstruct_deuterium(info; gradient_delay=[0, 0, 0])[:ONLINE][1]
+    @test off != on
+    @test all(iszero, reconstruction_plan(:ice, info).gradient_delay)
+    # an explicit keyword still wins
+    @test MRSI.reconstruct_deuterium(info; gradient_delay=MRSI.GRADIENT_DELAY_US)[:ONLINE][1] == on
+end
