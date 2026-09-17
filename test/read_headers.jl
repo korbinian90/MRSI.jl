@@ -154,6 +154,15 @@ end
     headers, info = old_build_scan(points=0, idc=0)
     @test_throws ErrorException MRSI.fix_old_headers!(headers, info)
 
+    # ice_param[6] holding the partition, -n_part/2 to n_part/2, rather than points
+    headers, info = old_build_scan(points=0, idc=180, n_circles=3)
+    info[:n_part] = 3
+    for (h, partition) in zip(headers, repeat(-1:1; inner=20))
+        h.ice_param[6] = partition
+    end
+    @test MRSI.fix_old_headers!(headers, info)[1] == "points per circle from Idc, ice_param[6] holds the partition"
+    @test all(==(180), points(headers))
+
     # scans that are not sampled on circles have neither
     headers, info = old_build_scan(type=:PHASCOR, points=0, idc=0)
     @test isempty(MRSI.fix_old_headers!(headers, info))

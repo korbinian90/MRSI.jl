@@ -334,23 +334,26 @@ function fix_old_headers!(headers, info, setting=:auto)
 end
 
 # The points per circle belong in ice_param[6]. Some builds write them only into Idc,
-# DMI builds into both.
+# DMI builds into both, and lh_csi_fid_crt_release2 writes the partition, from
+# -n_part/2 to n_part/2, into ice_param[6] instead.
 function fix_points_on_circle_in_idc!(headers, info)
     (isempty(headers) || first(headers).type ∉ CIRCLE_SCANS) && return nothing
     idc(h) = h.dims[IDC] - 1
+    half = info[:n_part] ÷ 2
+    holds_partition = half > 0 && extrema(h -> h.ice_param[6], headers) == (-half, half)
     for h in headers
-        points = h.ice_param[6]
+        points = holds_partition ? 0 : h.ice_param[6]
         points == 0 && idc(h) == 0 &&
             error("$(h.type): no points per circle in the headers, ice_param[6] and Idc are both 0")
         points > 0 && idc(h) > 0 && points != idc(h) &&
             error("$(h.type): the points per circle in ice_param[6] ($points) and Idc ($(idc(h))) differ")
     end
-    unset = filter(h -> h.ice_param[6] == 0, headers)
+    unset = holds_partition ? headers : filter(h -> h.ice_param[6] == 0, headers)
     isempty(unset) && return nothing
     for h in unset
         h.ice_param[6] = idc(h)
     end
-    return "points per circle from Idc, ice_param[6] unset"
+    return "points per circle from Idc, ice_param[6] " * (holds_partition ? "holds the partition" : "unset")
 end
 
 # The FID dwell the ADCs sample, in ns: the ADC dwell alFree[58] (per sample, without
