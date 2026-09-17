@@ -139,6 +139,7 @@ function create_general_dict_from_twix(twix)
         :slice_normal => pos_as_vector(twix["MeasYaps"]["sSliceArray"]["asSlice"][1], "sNormal"),
         :in_plane_rotation => get(twix["MeasYaps"]["sSliceArray"]["asSlice"][1], "dInPlaneRot", 0), # defaults to 0 if dInPlaneRot is not present
         :larmor_frequency => twix["MeasYaps"]["sTXSPEC"]["asNucleusInfo"][1]["lFrequency"],
+        :sequence_file_name => twix["MeasYaps"]["tSequenceFileName"],
         :wipMemBlock_alFree_1 => wip_mem_block_free(twix, 1),
         :wipMemBlock_alFree_59 => wip_mem_block_free(twix, 59),
         :vec_size => twix["MeasYaps"]["sSpecPara"]["lVectorSize"],
@@ -329,8 +330,38 @@ passed on to `uses_old_headers`.
 function fix_old_headers!(headers, info, setting=:auto)
     # in this order: later corrections read what earlier ones fixed
     fixes = [fix_slab_wide_circle_counter!(headers, info, setting),
+             fix_comm1818_points_on_circle!(headers, info),
              fix_unset_n_fid!(headers, info)]
     return String[f for f in fixes if !isnothing(f)]
+end
+
+# The FID dwell the ADCs sample, in ns: the ADC dwell alFree[58] (per sample, without
+# oversampling) times the points per circle over the temporal interleaves of the first
+# circle. Nothing where the headers lack either value.
+function adc_dwelltime(headers, info)
+    adc_dwell = info[:wipMemBlock_alFree_59]
+    heads = filter(h -> h[:circle] == 1, headers)
+    (isnothing(adc_dwell) || isempty(heads) || heads[1].ice_param[6] <= 0) && return nothing
+    return adc_dwell * heads[1].ice_param[6] // maximum(h -> h[:TI], heads)
+end
+
+# csi_fidesi_crt_comm1818 counts the points per circle for an ADC dwell of its own
+# while the ADCs sample at alFree[58]. Builds that use alFree[58] for something else
+# look the same in the headers, so only the build name identifies this one.
+function fix_comm1818_points_on_circle!(headers, info)
+    endswith(info[:sequence_file_name], "csi_fidesi_crt_comm1818") || return nothing
+    adc = adc_dwelltime(headers, info)
+    (isnothing(adc) || adc == info[:dwelltime]) && return nothing
+    scale = Int(info[:dwelltime]) // adc
+    points = [h.ice_param[6] * scale for h in headers]
+    all(p -> denominator(p) == 1, points) ||
+        error("csi_fidesi_crt_comm1818: the points per circle $(unique(h.ice_param[6] for h in headers)) do not scale by " *
+              "$scale to the ADC dwell alFree[58] = $(info[:wipMemBlock_alFree_59]) ns")
+    for (h, p) in zip(headers, points)
+        h.ice_param[6] = p
+    end
+    return "points per circle scaled by $(numerator(scale))/$(denominator(scale)) to the ADC dwell alFree[58] = " *
+           "$(info[:wipMemBlock_alFree_59]) ns (csi_fidesi_crt_comm1818)"
 end
 
 # Builds that write the points per circle only into Idc, and early DMI builds,

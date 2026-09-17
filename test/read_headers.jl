@@ -135,3 +135,32 @@ end
     headers, info = old_build_scan(n_adcs=1, samples=50, n_fid=0)
     @test_throws ErrorException MRSI.fix_old_headers!(headers, info)
 end
+
+@testitem "old builds: comm1818 points per circle" setup = [OldBuildHeaders] begin
+    comm1818(; kw...) = old_build_scan(; sequence="%CustomerSeq%/csi_fidesi_crt_comm1818", os=2.0, points=45,
+        samples=7560, n_adcs=10, kw...)
+    points(headers) = [h.ice_param[6] for h in headers]
+
+    # sampled at 12000 ns: 45 x 12000 ns is 540 us per FID point, not the protocol 360 us
+    headers, info = comm1818(adc_dwell=12000)
+    headers[end].ice_param[6] = 54
+    @test MRSI.fix_old_headers!(headers, info) ==
+          ["points per circle scaled by 2/3 to the ADC dwell alFree[58] = 12000 ns (csi_fidesi_crt_comm1818)"]
+    @test points(headers)[1] == 30 && points(headers)[end] == 36
+    @test MRSI.get_n_points_on_circle(headers[1], info[:oversampling_factor]) == 60
+    @test info[:n_fid] == 840 && info[:dwelltime] == 360_000
+
+    # at 8000 ns the counts are right
+    headers, info = comm1818(adc_dwell=8000)
+    @test isempty(MRSI.fix_old_headers!(headers, info))
+    @test all(==(45), points(headers))
+
+    # the same values from another build are left alone: alFree[58] may mean something else there
+    headers, info = old_build_scan(os=2.0, points=45, samples=7560, n_adcs=10, adc_dwell=12000)
+    MRSI.fix_old_headers!(headers, info)
+    @test all(==(45), points(headers))
+
+    # a scaling that leaves a fraction of a point is an error
+    headers, info = comm1818(adc_dwell=16000)
+    @test_throws ErrorException MRSI.fix_old_headers!(headers, info)
+end
