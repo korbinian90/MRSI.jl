@@ -55,19 +55,16 @@ Base.keys(info::ScanInfo) = vcat(keys(info.general), keys(info.individual))
 # Auto-detect the nucleus gyromagnetic ratio (gamma/2pi, MHz/T) from the protocol via
 # larmor frequency / nominal B0. This is robust to a mislabeled tNucleus (DMI
 # protocols can leave it "17O"); it snaps to the nearest known nucleus so 1H
-# reproduces the exact historical constant. Falls back to 1H if the fields are absent.
+# reproduces the exact historical constant. A protocol without the fields is an error.
 function detect_gyromagnetic_ratio(twix)
     known = last.(NUCLEI)
-    try
-        freq_mhz = twix["MeasYaps"]["sTXSPEC"]["asNucleusInfo"][1]["lFrequency"] / 1e6
-        b0 = twix["MeasYaps"]["sProtConsistencyInfo"]["flNominalB0"]
-        implied = freq_mhz / b0
-        _, i = findmin(g -> abs(g - implied), known)
-        return known[i]
-    catch e
-        @warn "Could not auto-detect nucleus (gamma) from protocol; defaulting to 1H" exception = e
-        return GYRO_MAGNETIC_RATIO_OVER_TWO_PI
-    end
+    protocol = twix["MeasYaps"]
+    freq_hz = protocol["sTXSPEC"]["asNucleusInfo"][1]["lFrequency"]
+    b0 = get(get(protocol, "sProtConsistencyInfo", Dict()), "flNominalB0", 0)
+    freq_hz > 0 || error("protocol has no transmitter frequency, nucleus unknown")
+    b0 > 0 || error("protocol has no sProtConsistencyInfo.flNominalB0, nucleus unknown")
+    _, i = findmin(g -> abs(g - freq_hz / 1e6 / b0), known)
+    return known[i]
 end
 
 function read_scan_info(filename; old_headers=:auto, gyromagnetic_ratio=nothing, _...)
