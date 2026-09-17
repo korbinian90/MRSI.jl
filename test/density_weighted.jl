@@ -30,35 +30,29 @@ end
     @test MRSI.read_z_density_weighted(dw_header(z=-0.0433)) ≈ -0.0433
 end
 
-@testitem "density weighted: detection" setup = [DWHeaders] begin
+@testitem "density weighted: the protocol's Density selection decides" begin
     using MRSI
-    slab(headers) = MRSI.ScanInfo(Dict{Symbol,Any}(), Dict{Symbol,Any}(:headers => headers, :n_part => 21))
-    equidist = [dw_header(z=z, seg=s) for s in -10:10 for z in (0.0, 0.0078)]
-    equidist_averages = [dw_header(z=Float64(ave), ave=ave, seg=s) for s in -10:10 for ave in 1:12]
-    equidist_slices = [dw_header(z=Float64(s), seg=s) for s in -10:10]
-    # an equidistant 3T sequence left piecewise constant non-integer values in the field
-    equidist_kz_values = [dw_header(z=-5.7209 + (s > 0) * 0.5252, seg=s) for s in -10:10]
-    weighted = [dw_header(z=-10.4897 + 20.4897 * (s + 15) / 30, seg=s) for s in -15:15]
-    @test !MRSI.is_density_weighted(slab(equidist))
-    @test !MRSI.is_density_weighted(slab(equidist_averages))
-    @test !MRSI.is_density_weighted(slab(equidist_slices))
-    @test !MRSI.is_density_weighted(slab(equidist_kz_values))
-    @test MRSI.is_density_weighted(slab(weighted))
-    @test MRSI.n_partitions_acquired(slab(weighted)) == 31
-end
+    protocol(selection, n_circles) = MRSI.ScanInfo(
+        Dict{Symbol,Any}(:density_selection => selection, :wipMemBlock_alFree_1 => n_circles),
+        Dict{Symbol,Any}(:n_frequency => 22, :n_part => 21))
+    @test MRSI.is_density_weighted(protocol(0, 31))
+    @test !MRSI.is_density_weighted(protocol(1, 11))
 
-@testitem "density weighted: the protocol circle count decides when it is set" setup = [DWHeaders] begin
-    using MRSI
-    weighted = [dw_header(z=-10.4897 + 20.4897 * (s + 15) / 30, seg=s) for s in -15:15]
-    equidist = [dw_header(z=z, seg=s) for s in -10:10 for z in (0.0, 0.0078)]
-    protocol(n_circles, headers=weighted) = MRSI.ScanInfo(Dict{Symbol,Any}(:wipMemBlock_alFree_1 => n_circles),
-                                                          Dict{Symbol,Any}(:n_frequency => 22, :n_part => 21, :headers => headers))
-    @test MRSI.is_density_weighted(protocol(31))
-    @test !MRSI.is_density_weighted(protocol(11))
-    @test MRSI.is_density_weighted(protocol(nothing))   # unset: the headers decide
-    # zero circles is no circle count either, so the headers decide
-    @test !MRSI.is_density_weighted(protocol(0, equidist))
-    @test MRSI.is_density_weighted(protocol(0))
+    # the circle count has to agree: half the grid exactly when equidistant
+    @test_throws ErrorException MRSI.is_density_weighted(protocol(1, 31))
+    @test_throws ErrorException MRSI.is_density_weighted(protocol(1, nothing))
+    @test_throws ErrorException MRSI.is_density_weighted(protocol(0, 11))
+    # anything else is no selection
+    @test_throws ErrorException MRSI.is_density_weighted(protocol(20, 11))
+
+    # byte 1 of alFree[4] is another selection
+    selection(value) = MRSI.density_selection(Dict("MeasYaps" => Dict("sWipMemBlock" => Dict("alFree" => [Dict(), Dict(), Dict(), Dict(), value]))))
+    @test selection(65792) == 0
+    @test selection(769) == 1
+    @test selection(20) == 20
+    # the protocol text omits zero entries, so an absent one is weighted
+    @test selection(Dict()) == 0
+    @test MRSI.density_selection(Dict("MeasYaps" => Dict())) == 0
 
     # ASCCONV omits unset entries; the parser's padding must not read as a circle count
     prot = Dict()
@@ -82,25 +76,13 @@ end
         end
         MRSI.ScanInfo(scan.general, merge(scan.individual, Dict(:headers => heads)))
     end
-    without_protocol(info) = MRSI.ScanInfo(delete!(copy(info.general), :wipMemBlock_alFree_1), info.individual)
 
     counters = with_kz(i -> Int16[0, mod1(i, 12), 0])
     non_integer = with_kz(i -> Int16[1, 5, isodd(i) ? 7209 : 1957])   # kz -5.7209 and -5.1957
-    @test scan[:wipMemBlock_alFree_1] == scan[:n_frequency] ÷ 2
+    @test scan[:density_selection] == 1
     for info in (counters, non_integer)
         @test !MRSI.is_density_weighted(info)
-        @test !MRSI.is_density_weighted(without_protocol(info))
     end
-
-    # more partition slots than the protocol's partitions is density weighting
-    slots = deepcopy(scan[:headers])
-    for (i, h) in enumerate(slots)
-        h.dims[MRSI.SEG] = mod(i, scan[:n_part] + 2) + 1
-    end
-    more_slots = MRSI.ScanInfo(scan.general, merge(scan.individual, Dict(:headers => slots)))
-    @test MRSI.n_partitions_acquired(more_slots) == scan[:n_part] + 2
-    @test MRSI.is_density_weighted(without_protocol(more_slots))
-    @test !MRSI.is_density_weighted(more_slots)   # the protocol still decides when it is set
 end
 
 @testitem "density weighted: dft_z matches the uniform slice FFT" begin
@@ -144,15 +126,6 @@ end
     @test w[1] > w[3]                  # sparse outer samples get more weight
     @test issorted(w[1:3], rev=true)
     @test_throws ErrorException MRSI.z_density_weights(kz, :hamming)
-end
-
-@testitem "density weighted: n_fid precedence" begin
-    using MRSI
-    protocol = MRSI.ScanInfo(Dict{Symbol,Any}(), Dict{Symbol,Any}(:n_fid => 96))
-    unset = MRSI.ScanInfo(Dict{Symbol,Any}(), Dict{Symbol,Any}(:n_fid => 0))
-    @test MRSI.determine_n_fid(protocol, nothing) == 96
-    @test MRSI.determine_n_fid(protocol, 42) == 42   # explicit argument wins
-    @test MRSI.determine_n_fid(unset, 66) == 66
 end
 
 @testitem "density weighted: sorting groups by kz" setup = [DWHeaders] begin

@@ -9,7 +9,8 @@
 # provenance record prints, so the two cannot disagree. Where a decision still
 # lives inside the recon, the plan calls the same predicate the recon calls
 # rather than restating the rule: see `applies_z_apodization` below, and
-# `uses_old_headers`, `is_density_weighted`, `determine_n_fid`, `denoise_options`.
+# `uses_old_headers`, `is_density_weighted`, `denoise_options`, `applies_noise_decorrelation`,
+# `coil_weight_source`, `check_B0_reference`.
 #
 # A rule restated in two places is the bug this file exists to prevent. Six of
 # them reached the provenance record before it did.
@@ -32,6 +33,40 @@ combination, which is what `MRSI_Reconstruction.m` does.
 """
 applies_matlab_z_apodization(do_hamming_filter_z, n_part) =
     do_hamming_filter_z === :matlab && n_part > 1
+
+"""
+    coil_weight_source(combine, has_weights, has_refscan)
+
+Where the coil-combine weights come from: `:supplied` by the caller, the
+`:refscan`, or for a measurement without one the `:online` data itself at the same
+FID point, as `MRSI_Reconstruction.m` does without an image. `nothing` when the
+channels are not combined.
+"""
+function coil_weight_source(combine, has_weights, has_refscan)
+    combine || return nothing
+    has_weights && return :supplied
+    return has_refscan ? :refscan : :online
+end
+
+"""B0 correction estimates its field map on the PATREFSCAN, so it needs one."""
+function check_B0_reference(do_B0_correction, has_refscan)
+    do_B0_correction && !has_refscan &&
+        throw(ArgumentError("do_B0_correction=true needs a PATREFSCAN, and the measurement has none"))
+    return nothing
+end
+
+"""
+    applies_noise_decorrelation(do_noise_decorrelation, has_noisadjscan)
+
+Whether noise decorrelation runs. The NOISADJSCAN is optional, so `:auto` decorrelates
+when the measurement has one; `true` insists on it and is an error without one.
+"""
+function applies_noise_decorrelation(do_noise_decorrelation, has_noisadjscan)
+    do_noise_decorrelation === :auto && return has_noisadjscan
+    do_noise_decorrelation && !has_noisadjscan &&
+        throw(ArgumentError("do_noise_decorrelation=true needs a NOISADJSCAN, and the measurement has none"))
+    return do_noise_decorrelation
+end
 
 """The entry point a plan belongs to, named as the record and the docs name it."""
 function pipeline_name(pipeline::Symbol)
@@ -60,7 +95,7 @@ Base.@kwdef struct ReconstructionPlan
     n_channels::Int
     vec_size::Int
     density_weighted::Bool
-    old_headers_applied::Bool
+    old_headers_applied::Vector{String}
     has_phascor::Bool
     has_patrefscan::Bool
     has_noisadjscan::Bool
@@ -104,7 +139,7 @@ function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoi
     opt(key, default) = get(kw, key, default)
 
     n_part = scan[:n_part]
-    density_weighted = opt(:density_weighted, is_density_weighted(scan))
+    density_weighted = haskey(kw, :density_weighted) ? kw[:density_weighted] : is_density_weighted(scan)
     deuterium = pipeline === :deuterium   # single nucleus, and bypasses the prescan path
 
     # reconstruct_like_ICE takes its defaults from the protocol, mirroring ICE's
@@ -129,7 +164,7 @@ function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoi
         n_fid=scan[:n_fid], n_rep=scan[:n_rep], n_channels=scan[:n_channels],
         vec_size=scan[:vec_size],
         density_weighted,
-        old_headers_applied=haskey(scan, :old_headers_applied) && scan[:old_headers_applied],
+        old_headers_applied=old_headers_applied(scan),
         has_phascor,
         has_patrefscan=haskey(scan_info, :PATREFSCAN),
         has_noisadjscan=haskey(scan_info, :NOISADJSCAN),
@@ -155,7 +190,8 @@ function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoi
         matlab_z_apodization=!density_weighted && applies_matlab_z_apodization(mode_z, n_part),
 
         n_compressed_coils=deuterium ? scan[:n_channels] : scan_info[:n_compressed_coils],
-        do_noise_decorrelation=!deuterium && opt(:do_noise_decorrelation, true),
+        do_noise_decorrelation=!deuterium && applies_noise_decorrelation(opt(:do_noise_decorrelation, :auto),
+                                                                         haskey(scan_info, :NOISADJSCAN)),
         # needs both a navigator to fit and a protocol that asked for the correction
         frequency_drift_correction=has_phascor ?
                                    opt(:frequency_drift_correction,
@@ -181,10 +217,7 @@ function validate(plan::ReconstructionPlan)
         throw(ArgumentError("do_hamming_filter_z must be true, false, :ice or :matlab, got $(repr(plan.do_hamming_filter_z))"))
     isnothing(plan.lipid_decon) || plan.lipid_decon in (:L1, :L2) ||
         throw(ArgumentError("lipid_decon must be nothing, :L1 or :L2, got $(repr(plan.lipid_decon))"))
-    plan.combine && !plan.external_weights && !plan.has_patrefscan &&
-        @warn "combine=true but the measurement has no PATREFSCAN and no weights were supplied: channels will be kept separate"
-    plan.do_B0_correction && !plan.has_patrefscan &&
-        @warn "do_B0_correction=true but the measurement has no PATREFSCAN to estimate the field map from"
+    check_B0_reference(plan.do_B0_correction, plan.has_patrefscan)
     return plan
 end
 

@@ -17,16 +17,16 @@ info = read_scan_info(dat)
 scan = info[:ONLINE]
 
 println("grid              ", scan[:n_frequency], " x ", scan[:n_frequency], " x ", scan[:n_part])
-# alICEProgramPara[7] is 0 on protocols older than 2026-07-17; then the length is
-# derived from the acquired ADC data, which is what the reconstruction uses.
-println("FID points        ", MRSI.determine_n_fid(scan, nothing))
+# alICEProgramPara[7] is 0 on protocols older than 2026-07-17; read_scan_info then
+# derives the length from the acquired ADC data.
+println("FID points        ", scan[:n_fid])
 println("larmor frequency  ", info[:larmor_frequency] / 1e6, " MHz")
 println("gyromagnetic ratio", "  ", info[:gyromagnetic_ratio], " MHz/T (2H = 6.536, 1H = 42.577)")
 println("density weighted  ", MRSI.is_density_weighted(scan))
 
 ## 2. Reconstruct
 # reconstruct_deuterium picks the 2H settings and dispatches to the density-weighted
-# path automatically when the protocol samples more circles than half the grid. One
+# path automatically when the protocol selects density weighting. One
 # volume comes back per repetition; a single-measurement protocol gives a one-element list.
 # `provenance` writes a JSON sidecar naming every processing step that ran, the
 # software version and git commit, the acquisition, and the papers to cite.

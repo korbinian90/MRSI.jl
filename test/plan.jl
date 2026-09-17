@@ -75,6 +75,7 @@ end
         h.ice_param[10:12] .= Int16[0, 5, 2500]  # kz = 5.25 partitions
     end
     dw_general = copy(scan.general)
+    dw_general[:density_selection] = 0         # Hamming
     dw_general[:wipMemBlock_alFree_1] = 12     # more circles than n_frequency / 2
     dw_scan = MRSI.ScanInfo(dw_general, merge(scan.individual, Dict(:headers => heads)))
     dw_info = MRSI.MeasurementInfo(Dict(:ONLINE => dw_scan))

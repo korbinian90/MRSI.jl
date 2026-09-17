@@ -235,7 +235,7 @@ function kspace_steps(o)
     steps, skipped = Step[], Skipped[]
 
     push!(steps, Step("Raw data reading",
-        "Siemens TWIX (VD/VE). Concentric ring trajectory; circle radii $(o.ice ? "calculated analytically" : "read from the MDH headers") (ice=$(o.ice)). $(o.n_fid) FID points, $(o.n_rep) repetition(s), $(o.n_channels) channel(s). Header layout: $(o.old_headers_applied ? "old, slab-wide circle counter, remapped onto (partition, circle)" : "current, per-partition circle index").",
+        "Siemens TWIX (VD/VE). Concentric ring trajectory; circle radii $(o.ice ? "calculated analytically" : "read from the MDH headers") (ice=$(o.ice)). $(o.n_fid) FID points, $(o.n_rep) repetition(s), $(o.n_channels) channel(s). Header fixes: $(isempty(o.old_headers_applied) ? "none" : join(o.old_headers_applied, "; ")).",
         ["crt"]))
 
     if o.do_fov_shift
@@ -324,8 +324,8 @@ end
 function ice_steps(o)
     steps, skipped = kspace_steps(o)
 
-    # decorrelation needs the NOISADJSCAN, which is optional; report what ran
-    decorrelated = o.do_noise_decorrelation && o.has_noisadjscan
+    # the plan resolved whether the optional NOISADJSCAN allows it
+    decorrelated = o.do_noise_decorrelation
     compressed = o.n_compressed_coils < o.n_channels
     if decorrelated || compressed
         push!(steps, Step("Noise decorrelation and coil compression",
@@ -333,7 +333,7 @@ function ice_steps(o)
     end
     if !decorrelated
         push!(skipped, Skipped("Noise decorrelation",
-            o.do_noise_decorrelation ? "no NOISADJSCAN in the measurement" : "do_noise_decorrelation=false"))
+            o.has_noisadjscan ? "do_noise_decorrelation=false" : "no NOISADJSCAN in the measurement"))
     end
     compressed || push!(skipped, Skipped("Coil compression", "no compression requested"))
 
@@ -360,23 +360,20 @@ function ice_steps(o)
             ["lipid"]))
     end
 
-    # the weights come from the PATREFSCAN, or from a caller who derived them
-    # elsewhere; either way the PATREFSCAN itself is optional
-    if o.combine && (o.external_weights || o.has_patrefscan)
-        source = o.external_weights ?
-                 "weights supplied by the caller, derived from another scan" :
-                 "$(o.combine_method === :musical ? "MUSICAL, sensitivity-corrected" : "phase-only (unit-magnitude weights)") from the PATREFSCAN at FID point $(o.ref_point_for_combine)"
-        push!(steps, Step("RF coil combination", uppercasefirst(source) * ".", ["musical"]))
+    source = coil_weight_source(o.combine, o.external_weights, o.has_patrefscan)
+    method = o.combine_method === :musical ? "MUSICAL, sensitivity-corrected" : "phase-only (unit-magnitude weights)"
+    if isnothing(source)
+        push!(skipped, Skipped("RF coil combination", "combine=false, channels kept separate"))
     else
-        push!(skipped, Skipped("RF coil combination",
-            o.combine ? "no PATREFSCAN and no weights supplied" : "combine=false, channels kept separate"))
+        description = source === :supplied ? "weights supplied by the caller, derived from another scan" :
+                      source === :refscan ? "$method from the PATREFSCAN at FID point $(o.ref_point_for_combine)" :
+                      "$method from the metabolite data itself at FID point $(o.ref_point_for_combine), as the measurement has no PATREFSCAN"
+        push!(steps, Step("RF coil combination", uppercasefirst(description) * ".", ["musical"]))
     end
 
-    if o.do_B0_correction && o.has_patrefscan
+    if o.do_B0_correction
         push!(steps, Step("Frequency and phase correction",
             "B0 correction of the FIDs from a field map estimated on the reference scan.", ["keywords"]))
-    elseif o.do_B0_correction
-        push!(skipped, Skipped("B0 correction", "no PATREFSCAN to estimate the field map from"))
     end
 
     append!(steps, denoise_steps(o))
@@ -400,8 +397,8 @@ zero_fill_steps(o) = o.zero_fill ?
 ## Record
 ##############################
 
-"""Whether `read_scan_info` remapped the old header layout for this scan."""
-old_headers_applied(scan) = haskey(scan, :old_headers_applied) && scan[:old_headers_applied]
+"""The header fixes `read_scan_info` applied to this scan, see `fix_old_headers!`."""
+old_headers_applied(scan) = haskey(scan, :old_headers_applied) ? scan[:old_headers_applied] : String[]
 
 """Nucleus label for a gamma/2pi in MHz/T, from the table the detection uses."""
 function nucleus_name(gamma)

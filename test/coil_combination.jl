@@ -56,3 +56,10 @@ end
     external = MRSI.reconstruct(file; coil_weights=weights)
     @test internal == external
 end
+
+@testitem "coil_combine_weights clamps the reference point to the scan, and says so" setup = [CoilData] begin
+    short = coil_data(3)
+    clamped = @test_logs (:warn, r"outside the 3 FID points") coil_combine_weights(short; ref_point_for_combine=5)
+    @test clamped == coil_combine_weights(short; ref_point_for_combine=3)
+    @test_logs coil_combine_weights(coil_data(8); ref_point_for_combine=5)
+end

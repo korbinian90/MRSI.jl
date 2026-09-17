@@ -10,11 +10,24 @@ end
     scan_info = MRSI.read_scan_info(file)
     online_only = MRSI.MeasurementInfo(Dict(:ONLINE => scan_info[:ONLINE]))
 
-    csi = MRSI.reconstruct_repetition(online_only, 1)
+    csi = @test_logs (:warn, r"coil weights from the metabolite data itself") match_mode=:any MRSI.reconstruct_repetition(online_only, 1)
 
-    # Nothing supplied the coil-combine weights, so the channels are still there.
-    @test ndims(csi) == 5
-    @test size(csi)[1:4] == (16, 16, 1, 144)
+    # nothing supplied the coil-combine weights, so the data weights itself
+    uncombined = MRSI.reconstruct_repetition(online_only, 1; combine=false)
+    @test size(csi) == (16, 16, 1, 144)
+    @test csi == MRSI.coil_combine(uncombined, uncombined)
+
+    # the B0 field map has nothing to be estimated on
+    @test_throws ArgumentError MRSI.reconstruct_repetition(online_only, 1; do_B0_correction=true)
+end
+
+@testitem "plan: where the coil weights come from" begin
+    @test isnothing(MRSI.coil_weight_source(false, true, true))
+    @test MRSI.coil_weight_source(true, true, false) === :supplied
+    @test MRSI.coil_weight_source(true, false, true) === :refscan
+    @test MRSI.coil_weight_source(true, false, false) === :online
+    @test isnothing(MRSI.check_B0_reference(false, false))
+    @test_throws ArgumentError MRSI.check_B0_reference(true, false)
 end
 
 @testitem "reconstruct with externally supplied coil-combine weights" begin
@@ -22,7 +35,7 @@ end
     scan_info = MRSI.read_scan_info(file)
     online_only = MRSI.MeasurementInfo(Dict(:ONLINE => scan_info[:ONLINE]))
 
-    uncombined = MRSI.reconstruct_repetition(online_only, 1)
+    uncombined = MRSI.reconstruct_repetition(online_only, 1; combine=false)
     # Stand-in for the weights a water-reference pass would hand over.
     weights = uncombined[:, :, :, [1], :]
 
@@ -32,6 +45,14 @@ end
     # the normalisation is applied when the weights are used, so supplying them
     # gives the same result as deriving them from a reference of its own
     @test combined ≈ apply_coil_weights_and_combine(uncombined, weights)
+end
+
+@testitem "reconstruct_uncombined passes a failure on" begin
+    file = "$(@__DIR__)/data/test.dat"
+    scan_info = MRSI.read_scan_info(file)
+
+    # an integer array cannot hold the complex samples
+    @test_throws Exception MRSI.reconstruct_uncombined(scan_info; scans=[:PATREFSCAN], datatype=Int)
 end
 
 @testitem "lipid_decon without a PATREFSCAN needs a brain_mask" begin
@@ -49,7 +70,18 @@ end
     )
 
     @test !haskey(scan_info, :NOISADJSCAN)
-    @test MRSI.coil_compression_and_noise_decorrelation(scan_info) == MRSI.I(4)
+    @test (@test_logs (:warn, r"No NOISADJSCAN") MRSI.coil_compression_and_noise_decorrelation(scan_info)) == MRSI.I(4)
+    @test MRSI.coil_compression_and_noise_decorrelation(scan_info, :from_dat, false) == MRSI.I(4)
+    # asked for explicitly, it has to run
+    @test_throws ArgumentError MRSI.coil_compression_and_noise_decorrelation(scan_info, :from_dat, true)
+end
+
+@testitem "plan: noise decorrelation follows the NOISADJSCAN unless asked for" begin
+    @test MRSI.applies_noise_decorrelation(:auto, true)
+    @test !MRSI.applies_noise_decorrelation(:auto, false)
+    @test MRSI.applies_noise_decorrelation(true, true)
+    @test !MRSI.applies_noise_decorrelation(false, false)
+    @test_throws ArgumentError MRSI.applies_noise_decorrelation(true, false)
 end
 
 @testitem "reconstruct_deuterium preserves detected gyromagnetic ratio by default" begin

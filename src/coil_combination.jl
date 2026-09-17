@@ -20,7 +20,10 @@ two pipelines can read and write each other's weights. Note it uses FID point 4
   written by the full MATLAB pipeline only when the dataset has `n_channels == 1`.
 """
 function coil_combine_weights(refscan; ref_point_for_combine=5, combine_method=:musical)
-    pt = max(1, min(ref_point_for_combine, size(refscan, 4))) # between 1 and length of time dimension
+    n = size(refscan, 4)
+    pt = clamp(ref_point_for_combine, 1, n) # ICE clamps the same way
+    pt == ref_point_for_combine ||
+        @warn "Coil-combine reference point $ref_point_for_combine is outside the $n FID points of the reference scan, using point $pt"
     coil_weight = conj(refscan[:, :, :, [pt], :])
     if combine_method === :phase_only
         coil_weight = coil_weight ./ abs.(coil_weight)
@@ -35,13 +38,13 @@ end
     coil_combine_weights(file::AbstractString; ref_point_for_combine=5, combine_method=:musical, kw...)
 
 The weights a reconstruction of `file` would derive, from its PATREFSCAN and with
-the same prescan handling, or `nothing` when it has no PATREFSCAN. Hands the
-weights of a water reference to a metabolite scan measured without one.
+the same prescan handling; an error when it has no PATREFSCAN. Hands the weights
+of a water reference to a metabolite scan measured without one.
 """
 function coil_combine_weights(file::AbstractString; old_headers=:auto,
                               ref_point_for_combine=5, combine_method=:musical, kw...)
     scan_info = read_scan_info(file; old_headers)
-    haskey(scan_info, :PATREFSCAN) || return nothing
+    haskey(scan_info, :PATREFSCAN) || error("$file has no PATREFSCAN to derive coil weights from")
     kw = handle_prescans(scan_info; kw...)
     refscan = reconstruct(scan_info[:PATREFSCAN]; kw...)
     return coil_combine_weights(refscan; ref_point_for_combine, combine_method)
