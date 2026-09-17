@@ -123,7 +123,8 @@ end
 @testitem "old builds: n_fid unset in the protocol" setup = [OldBuildHeaders] begin
     # the points per circle only in Idc: 60 x OS 2, on 18 ADCs of 5600 samples
     headers, info = old_build_scan(n_adcs=18, samples=5600, points=0, idc=60, os=2.0, n_fid=0)
-    @test MRSI.fix_old_headers!(headers, info) == ["n_fid unset in the protocol, 840 from the acquired samples"]
+    @test MRSI.fix_old_headers!(headers, info) == ["points per circle from Idc, ice_param[6] unset",
+        "n_fid unset in the protocol, 840 from the acquired samples"]
     @test info[:n_fid] == 840
 
     # a protocol value is kept
@@ -134,6 +135,28 @@ end
     # not a single FID point on the first circle
     headers, info = old_build_scan(n_adcs=1, samples=50, n_fid=0)
     @test_throws ErrorException MRSI.fix_old_headers!(headers, info)
+end
+
+@testitem "old builds: points per circle in Idc" setup = [OldBuildHeaders] begin
+    points(headers) = [h.ice_param[6] for h in headers]
+
+    headers, info = old_build_scan(points=0, idc=90)
+    @test MRSI.fix_old_headers!(headers, info) == ["points per circle from Idc, ice_param[6] unset"]
+    @test all(==(90), points(headers))
+
+    # both set and equal, as the DMI builds write them
+    headers, info = old_build_scan(points=90, idc=90)
+    @test isempty(MRSI.fix_old_headers!(headers, info))
+
+    # both set and different, or neither set
+    headers, info = old_build_scan(points=90, idc=60)
+    @test_throws ErrorException MRSI.fix_old_headers!(headers, info)
+    headers, info = old_build_scan(points=0, idc=0)
+    @test_throws ErrorException MRSI.fix_old_headers!(headers, info)
+
+    # scans that are not sampled on circles have neither
+    headers, info = old_build_scan(type=:PHASCOR, points=0, idc=0)
+    @test isempty(MRSI.fix_old_headers!(headers, info))
 end
 
 @testitem "old builds: comm1818 points per circle" setup = [OldBuildHeaders] begin

@@ -14,6 +14,9 @@ const NUCLEI = (("1H", GYRO_MAGNETIC_RATIO_OVER_TWO_PI),
 ## TWIX info
 ##############################
 
+# The scans sampled on concentric circles
+const CIRCLE_SCANS = (:ONLINE, :PATREFSCAN, :PATREFANDIMASCAN)
+
 struct MeasurementInfo
     scanInfos
 end
@@ -106,7 +109,7 @@ function read_scan_info(filename; old_headers=:auto, gyromagnetic_ratio=nothing,
             type == :NOISADJSCAN ? String[] : fix_old_headers!(headers[type], scanInfo, old_headers)
 
         ## Info obtained after having seen all headers (not possible in ICE)
-        if (type in [:ONLINE, :PATREFSCAN, :PATREFANDIMASCAN])
+        if type in CIRCLE_SCANS
             individual_scan_info[:radii] = read_radii(scanInfo)
         end
         individual_scan_info[:n_rep] = headers[type][end][:REP]
@@ -279,7 +282,7 @@ function Base.getindex(h::ScanHeaderVD, s::Symbol)
 end
 
 get_n_points_on_circle(c::Circle) = get_n_points_on_circle(c[:first_head], c[:oversampling_factor])
-get_n_points_on_circle(h::ScanHeaderVD, oversampling_factor) = round(Int, max(h.dims[IDC] - 1, h.ice_param[6]) * oversampling_factor)
+get_n_points_on_circle(h::ScanHeaderVD, oversampling_factor) = round(Int, h.ice_param[6] * oversampling_factor)
 part_from_one(h::ScanHeaderVD, info) = h[:SEG] + info[:n_part] ÷ 2 + 1
 get_dwelltime(c::Circle) = c[:wipMemBlock_alFree_59] * get_n_points_on_circle(c) / c[:oversampling_factor]
 
@@ -330,11 +333,32 @@ passed on to `uses_old_headers`.
 """
 function fix_old_headers!(headers, info, setting=:auto)
     # in this order: later corrections read what earlier ones fixed
-    fixes = [fix_slab_wide_circle_counter!(headers, info, setting),
+    fixes = [fix_points_on_circle_in_idc!(headers, info),
+             fix_slab_wide_circle_counter!(headers, info, setting),
              fix_comm1818_points_on_circle!(headers, info),
              fix_unset_n_fid!(headers, info),
              fix_protocol_dwelltime!(headers, info)]
     return String[f for f in fixes if !isnothing(f)]
+end
+
+# The points per circle belong in ice_param[6]. Some builds write them only into Idc,
+# DMI builds into both.
+function fix_points_on_circle_in_idc!(headers, info)
+    (isempty(headers) || first(headers).type ∉ CIRCLE_SCANS) && return nothing
+    idc(h) = h.dims[IDC] - 1
+    for h in headers
+        points = h.ice_param[6]
+        points == 0 && idc(h) == 0 &&
+            error("$(h.type): no points per circle in the headers, ice_param[6] and Idc are both 0")
+        points > 0 && idc(h) > 0 && points != idc(h) &&
+            error("$(h.type): the points per circle in ice_param[6] ($points) and Idc ($(idc(h))) differ")
+    end
+    unset = filter(h -> h.ice_param[6] == 0, headers)
+    isempty(unset) && return nothing
+    for h in unset
+        h.ice_param[6] = idc(h)
+    end
+    return "points per circle from Idc, ice_param[6] unset"
 end
 
 # The FID dwell the ADCs sample, in ns: the ADC dwell alFree[58] (per sample, without
