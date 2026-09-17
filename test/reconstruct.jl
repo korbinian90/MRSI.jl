@@ -10,11 +10,24 @@ end
     scan_info = MRSI.read_scan_info(file)
     online_only = MRSI.MeasurementInfo(Dict(:ONLINE => scan_info[:ONLINE]))
 
-    csi = MRSI.reconstruct_repetition(online_only, 1)
+    csi = @test_logs (:warn, r"coil weights from the metabolite data itself") match_mode=:any MRSI.reconstruct_repetition(online_only, 1)
 
-    # Nothing supplied the coil-combine weights, so the channels are still there.
-    @test ndims(csi) == 5
-    @test size(csi)[1:4] == (16, 16, 1, 144)
+    # nothing supplied the coil-combine weights, so the data weights itself
+    uncombined = MRSI.reconstruct_repetition(online_only, 1; combine=false)
+    @test size(csi) == (16, 16, 1, 144)
+    @test csi == MRSI.coil_combine(uncombined, uncombined)
+
+    # the B0 field map has nothing to be estimated on
+    @test_throws ArgumentError MRSI.reconstruct_repetition(online_only, 1; do_B0_correction=true)
+end
+
+@testitem "plan: where the coil weights come from" begin
+    @test isnothing(MRSI.coil_weight_source(false, true, true))
+    @test MRSI.coil_weight_source(true, true, false) === :supplied
+    @test MRSI.coil_weight_source(true, false, true) === :refscan
+    @test MRSI.coil_weight_source(true, false, false) === :online
+    @test isnothing(MRSI.check_B0_reference(false, false))
+    @test_throws ArgumentError MRSI.check_B0_reference(true, false)
 end
 
 @testitem "reconstruct with externally supplied coil-combine weights" begin
@@ -22,7 +35,7 @@ end
     scan_info = MRSI.read_scan_info(file)
     online_only = MRSI.MeasurementInfo(Dict(:ONLINE => scan_info[:ONLINE]))
 
-    uncombined = MRSI.reconstruct_repetition(online_only, 1)
+    uncombined = MRSI.reconstruct_repetition(online_only, 1; combine=false)
     # Stand-in for the weights a water-reference pass would hand over.
     weights = uncombined[:, :, :, [1], :]
 

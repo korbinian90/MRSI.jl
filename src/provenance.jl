@@ -360,23 +360,20 @@ function ice_steps(o)
             ["lipid"]))
     end
 
-    # the weights come from the PATREFSCAN, or from a caller who derived them
-    # elsewhere; either way the PATREFSCAN itself is optional
-    if o.combine && (o.external_weights || o.has_patrefscan)
-        source = o.external_weights ?
-                 "weights supplied by the caller, derived from another scan" :
-                 "$(o.combine_method === :musical ? "MUSICAL, sensitivity-corrected" : "phase-only (unit-magnitude weights)") from the PATREFSCAN at FID point $(o.ref_point_for_combine)"
-        push!(steps, Step("RF coil combination", uppercasefirst(source) * ".", ["musical"]))
+    source = coil_weight_source(o.combine, o.external_weights, o.has_patrefscan)
+    method = o.combine_method === :musical ? "MUSICAL, sensitivity-corrected" : "phase-only (unit-magnitude weights)"
+    if isnothing(source)
+        push!(skipped, Skipped("RF coil combination", "combine=false, channels kept separate"))
     else
-        push!(skipped, Skipped("RF coil combination",
-            o.combine ? "no PATREFSCAN and no weights supplied" : "combine=false, channels kept separate"))
+        description = source === :supplied ? "weights supplied by the caller, derived from another scan" :
+                      source === :refscan ? "$method from the PATREFSCAN at FID point $(o.ref_point_for_combine)" :
+                      "$method from the metabolite data itself at FID point $(o.ref_point_for_combine), as the measurement has no PATREFSCAN"
+        push!(steps, Step("RF coil combination", uppercasefirst(description) * ".", ["musical"]))
     end
 
-    if o.do_B0_correction && o.has_patrefscan
+    if o.do_B0_correction
         push!(steps, Step("Frequency and phase correction",
             "B0 correction of the FIDs from a field map estimated on the reference scan.", ["keywords"]))
-    elseif o.do_B0_correction
-        push!(skipped, Skipped("B0 correction", "no PATREFSCAN to estimate the field map from"))
     end
 
     append!(steps, denoise_steps(o))

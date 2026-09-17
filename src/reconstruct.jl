@@ -74,13 +74,12 @@ end
 
 function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=true, ref_point_for_combine=5, combine_method=:musical, coil_weights=nothing, zero_fill=false, brain_mask=nothing, do_B0_correction=false, do_hamming_filter_z=true, kw...)
     # The PATREFSCAN is optional: a short water-reference acquisition can be
-    # measured without one. It supplies the coil-combine weights and the B0
-    # reference, so without it those two steps are skipped instead of erroring.
+    # measured without one.
     has_refscan = haskey(scan_info, :PATREFSCAN)
-    has_weights = !isnothing(coil_weights)
-    if !has_refscan && ((combine == true && !has_weights) || do_B0_correction)
-        @warn "No PATREFSCAN in this measurement: skipping coil combination and B0 correction"
-    end
+    check_B0_reference(do_B0_correction, has_refscan)
+    weight_source = coil_weight_source(combine == true, !isnothing(coil_weights), has_refscan)
+    weight_source === :online &&
+        @warn "No PATREFSCAN in this measurement: coil weights from the metabolite data itself, at FID point $ref_point_for_combine"
 
     refscan = has_refscan ? reconstruct(scan_info[:PATREFSCAN]; i_rep, do_hamming_filter_z, kw...) : nothing
     csi = reconstruct(scan_info[:ONLINE]; i_rep, do_hamming_filter_z, kw...)
@@ -99,16 +98,16 @@ function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=t
         hamming_filter_z!(csi)
     end
 
-    if combine == true && has_weights
+    if weight_source === :supplied
         # Weights from another pass (a water reference), so no refscan is needed.
         csi = apply_coil_weights_and_combine(csi, coil_weights)
         GC.gc() # Garbage collection should delete the temporary mmap file
-    elseif combine == true && has_refscan
-        csi = coil_combine(csi, refscan; ref_point_for_combine, combine_method)
+    elseif !isnothing(weight_source)
+        csi = coil_combine(csi, weight_source === :refscan ? refscan : csi; ref_point_for_combine, combine_method)
         GC.gc() # Garbage collection should delete the temporary mmap file
     end
 
-    if do_B0_correction && has_refscan
+    if do_B0_correction
         B0 = calculate_B0(refscan, scan_info[:PATREFSCAN][:dwelltime])
         B0_correction_fids!(csi, B0, scan_info[:ONLINE][:dwelltime])
     end
