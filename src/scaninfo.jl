@@ -378,6 +378,7 @@ end
 # look the same in the headers, so only the build name identifies this one.
 function fix_comm1818_points_on_circle!(headers, info)
     endswith(info[:sequence_file_name], "csi_fidesi_crt_comm1818") || return nothing
+    info[:dwelltime] > 0 || return nothing
     adc = adc_dwelltime(headers, info)
     (isnothing(adc) || adc == info[:dwelltime]) && return nothing
     scale = Int(info[:dwelltime]) // adc
@@ -403,7 +404,7 @@ const PRESCAN_REVOLUTION_NS = Dict(110 => 1_430_000, 90 => 1_080_000)
 function fix_unset_prescan!(headers, info)
     (isempty(headers) || first(headers).type != :PATREFANDIMASCAN) && return nothing
     function leave_out(reason)
-        info[:left_out] = reason
+        info.individual[:left_out] = reason
         return "prescan left out: $reason"
     end
     unset = iszero.((info[:dwelltime], info[:n_fid], info[:n_frequency], info[:n_part]))

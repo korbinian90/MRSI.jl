@@ -193,6 +193,11 @@ end
     MRSI.fix_old_headers!(headers, info)
     @test all(==(45), points(headers))
 
+    # an unset prescan has no protocol dwell, so there is nothing to scale from
+    headers, info = comm1818(type=:PATREFANDIMASCAN, dwelltime=0.0, adc_dwell=12000)
+    @test isnothing(MRSI.fix_comm1818_points_on_circle!(headers, info))
+    @test all(==(45), points(headers))
+
     # a scaling that leaves a fraction of a point is an error
     headers, info = comm1818(adc_dwell=16000)
     @test_throws ErrorException MRSI.fix_old_headers!(headers, info)
@@ -245,7 +250,7 @@ end
     @test MRSI.fix_old_headers!(headers, info) == ["prescan unset in the protocol: 8 x 8 x 1 and 5 FID points " *
                                                    "from the headers, dwell 1080 us for the 90-point ADC table"]
     @test (info[:n_fid], info[:n_frequency], info[:n_part], info[:dwelltime]) == (5, 8, 1, 1_080_000)
-    @test !haskey(info, :left_out)
+    @test !haskey(info.individual, :left_out)
 
     # the partitions come from SEG: 3 partitions of 2, 4 and 2 circles
     headers, info = prescan()
@@ -268,26 +273,27 @@ end
     # what the headers cannot settle leaves the prescan out, with the reason
     headers, info = prescan(points=100)
     @test MRSI.fix_old_headers!(headers, info) == ["prescan left out: no known dwell for 100 points on the first circle"]
-    @test info[:left_out] == "no known dwell for 100 points on the first circle"
+    @test info.individual[:left_out] == "no known dwell for 100 points on the first circle"
+    @test !haskey(info.general, :left_out)
 
     headers, info = prescan()
     info[:n_part] = 1
     MRSI.fix_old_headers!(headers, info)
-    @test info[:left_out] == "alICEProgramPara[18..21] are only partly set"
+    @test info.individual[:left_out] == "alICEProgramPara[18..21] are only partly set"
 
     headers, info = prescan()
     filter!(h -> h[:circle] != 3, headers)
     MRSI.fix_old_headers!(headers, info)
-    @test info[:left_out] == "the circles per partition are not the concentric ring layout"
+    @test info.individual[:left_out] == "the circles per partition are not the concentric ring layout"
 
     headers, info = prescan()
     headers[end].ice_param[6] = 97
     MRSI.fix_old_headers!(headers, info)
-    @test info[:left_out] == "the points per circle do not fit the 90-point ADC table"
+    @test info.individual[:left_out] == "the points per circle do not fit the 90-point ADC table"
 
     headers, info = prescan(samples=60)
     MRSI.fix_old_headers!(headers, info)
-    @test info[:left_out] == "the first circle holds less than one revolution"
+    @test info.individual[:left_out] == "the first circle holds less than one revolution"
 end
 
 @testitem "old builds: no density selection in alFree[4]" setup = [OldBuildHeaders] begin
