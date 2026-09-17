@@ -324,8 +324,8 @@ end
 function ice_steps(o)
     steps, skipped = kspace_steps(o)
 
-    # decorrelation needs the NOISADJSCAN, which is optional; report what ran
-    decorrelated = o.do_noise_decorrelation && o.has_noisadjscan
+    # the plan resolved whether the optional NOISADJSCAN allows it
+    decorrelated = o.do_noise_decorrelation
     compressed = o.n_compressed_coils < o.n_channels
     if decorrelated || compressed
         push!(steps, Step("Noise decorrelation and coil compression",
@@ -333,7 +333,7 @@ function ice_steps(o)
     end
     if !decorrelated
         push!(skipped, Skipped("Noise decorrelation",
-            o.do_noise_decorrelation ? "no NOISADJSCAN in the measurement" : "do_noise_decorrelation=false"))
+            o.has_noisadjscan ? "do_noise_decorrelation=false" : "no NOISADJSCAN in the measurement"))
     end
     compressed || push!(skipped, Skipped("Coil compression", "no compression requested"))
 

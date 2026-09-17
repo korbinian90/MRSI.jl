@@ -57,7 +57,18 @@ end
     )
 
     @test !haskey(scan_info, :NOISADJSCAN)
-    @test MRSI.coil_compression_and_noise_decorrelation(scan_info) == MRSI.I(4)
+    @test (@test_logs (:warn, r"No NOISADJSCAN") MRSI.coil_compression_and_noise_decorrelation(scan_info)) == MRSI.I(4)
+    @test MRSI.coil_compression_and_noise_decorrelation(scan_info, :from_dat, false) == MRSI.I(4)
+    # asked for explicitly, it has to run
+    @test_throws ArgumentError MRSI.coil_compression_and_noise_decorrelation(scan_info, :from_dat, true)
+end
+
+@testitem "plan: noise decorrelation follows the NOISADJSCAN unless asked for" begin
+    @test MRSI.applies_noise_decorrelation(:auto, true)
+    @test !MRSI.applies_noise_decorrelation(:auto, false)
+    @test MRSI.applies_noise_decorrelation(true, true)
+    @test !MRSI.applies_noise_decorrelation(false, false)
+    @test_throws ArgumentError MRSI.applies_noise_decorrelation(true, false)
 end
 
 @testitem "reconstruct_deuterium preserves detected gyromagnetic ratio by default" begin

@@ -1,5 +1,5 @@
 """
-    csi = reconstruct(filename; datatype=ComplexF32, mmap=:auto, combine=true, ref_point_for_combine=5, do_noise_decorrelation=true, zero_fill=false, lipid_decon=nothing, old_headers=false, do_hamming_filter_z=true, ice=false, do_fov_shift=true, do_freq_cor=true, do_dens_comp=true, do_hamming_filter=true, conj_in_beginning=true, gradient_delay_us=[12.42+10.27im, 12.38+10.75im, 10.14+8.99im])
+    csi = reconstruct(filename; datatype=ComplexF32, mmap=:auto, combine=true, ref_point_for_combine=5, do_noise_decorrelation=:auto, zero_fill=false, lipid_decon=nothing, old_headers=false, do_hamming_filter_z=true, ice=false, do_fov_shift=true, do_freq_cor=true, do_dens_comp=true, do_hamming_filter=true, conj_in_beginning=true, gradient_delay_us=[12.42+10.27im, 12.38+10.75im, 10.14+8.99im])
 
 Reconstructs a CRT-MRSI dat file in the SIEMENS format.
 
@@ -13,7 +13,7 @@ Set `ice=false` (default) to read radii for density compensation from headers, o
 Set `old_headers=:auto` (default) to detect the header layout from the data; `false` forces the newer layout, `true` the older one with part and circle stored in LIN.
 Set `lipid_decon=nothing` (default), or `:L1`/`:L2` to perform lipid decontamination.
 Set `n_compressed_coils=:from_dat` (default), or specify the number of compressed coils. Use `0` to disable coil compression.
-Set `do_noise_decorrelation=true` (default) to enable noise decorrelation.
+Set `do_noise_decorrelation=:auto` (default) to decorrelate when the measurement has a NOISADJSCAN, `true` to require one, or `false` to skip it.
 Set `gradient_delay_us=[12.42+10.27im, 12.38+10.75im, 10.14+8.99im]` (default, length-3) to apply gradient delay correction, or deactivate with `[0,0,0]`. Pass a complex vector of length `n_circles` to apply a per-ring delay.
 Set `do_hamming_filter=true` (default) to apply a Hamming filter in-plane.
 Set `do_hamming_filter_z` to `true`/`:ice` (default, per-partition scalar in k-space), `:matlab` (post-FT, pre-coil-combine), or `false` to disable.
@@ -55,7 +55,7 @@ function override_larmor_frequency!(scan_info::MeasurementInfo, larmor_frequency
     return scan_info
 end
 
-function handle_prescans(scan_info::MeasurementInfo; frequency_drift_correction=:per_TI, n_compressed_coils=:from_dat, do_noise_decorrelation=true, old_headers=false, kw...)
+function handle_prescans(scan_info::MeasurementInfo; frequency_drift_correction=:per_TI, n_compressed_coils=:from_dat, do_noise_decorrelation=:auto, old_headers=false, kw...)
     kw = Dict{Symbol,Any}(kw...) # required to modify kw
     
     if haskey(scan_info, :PHASCOR) && !isnothing(frequency_drift_correction)

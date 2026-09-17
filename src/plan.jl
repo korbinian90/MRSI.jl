@@ -9,7 +9,7 @@
 # provenance record prints, so the two cannot disagree. Where a decision still
 # lives inside the recon, the plan calls the same predicate the recon calls
 # rather than restating the rule: see `applies_z_apodization` below, and
-# `uses_old_headers`, `is_density_weighted`, `denoise_options`.
+# `uses_old_headers`, `is_density_weighted`, `denoise_options`, `applies_noise_decorrelation`.
 #
 # A rule restated in two places is the bug this file exists to prevent. Six of
 # them reached the provenance record before it did.
@@ -32,6 +32,19 @@ combination, which is what `MRSI_Reconstruction.m` does.
 """
 applies_matlab_z_apodization(do_hamming_filter_z, n_part) =
     do_hamming_filter_z === :matlab && n_part > 1
+
+"""
+    applies_noise_decorrelation(do_noise_decorrelation, has_noisadjscan)
+
+Whether noise decorrelation runs. The NOISADJSCAN is optional, so `:auto` decorrelates
+when the measurement has one; `true` insists on it and is an error without one.
+"""
+function applies_noise_decorrelation(do_noise_decorrelation, has_noisadjscan)
+    do_noise_decorrelation === :auto && return has_noisadjscan
+    do_noise_decorrelation && !has_noisadjscan &&
+        throw(ArgumentError("do_noise_decorrelation=true needs a NOISADJSCAN, and the measurement has none"))
+    return do_noise_decorrelation
+end
 
 """The entry point a plan belongs to, named as the record and the docs name it."""
 function pipeline_name(pipeline::Symbol)
@@ -154,7 +167,8 @@ function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoi
         matlab_z_apodization=!density_weighted && applies_matlab_z_apodization(mode_z, n_part),
 
         n_compressed_coils=deuterium ? scan[:n_channels] : scan_info[:n_compressed_coils],
-        do_noise_decorrelation=!deuterium && opt(:do_noise_decorrelation, true),
+        do_noise_decorrelation=!deuterium && applies_noise_decorrelation(opt(:do_noise_decorrelation, :auto),
+                                                                         haskey(scan_info, :NOISADJSCAN)),
         # needs both a navigator to fit and a protocol that asked for the correction
         frequency_drift_correction=has_phascor ?
                                    opt(:frequency_drift_correction,
