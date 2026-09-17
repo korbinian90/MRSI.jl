@@ -30,7 +30,7 @@ Set settings for lipid decontamination: `L2_beta=0.1f0`, `L1_n_loops=5`.
     csi = reconstruct(filename; options...)
 """
 function reconstruct(file::AbstractString; old_headers=:auto, larmor_frequency=nothing, kw...)
-    scan_info = read_scan_info(file; old_headers)
+    scan_info = read_scan_info(file; old_headers, kw...)
     override_larmor_frequency!(scan_info, larmor_frequency)
 
     kw = handle_prescans(scan_info; kw...)
@@ -174,8 +174,12 @@ function accumulate_into_grid!(reconstruct_circle, target, slices, circles;
     return target
 end
 
+# Gradient delays in us, calibrated at 7 T; the only calibration, used at every field and nucleus.
+const GRADIENT_DELAY_US = [12.42 + 10.27im, 12.38 + 10.75im, 10.14 + 8.99im]
+const NO_GRADIENT_DELAY_US = [0.0 + 0.0im, 0.0 + 0.0im, 0.0 + 0.0im]
+
 # Returns [n_freq, n_phase, n_points, n_channels]
-function reconstruct(c::Circle; datatype=ComplexF32, channel_mixing_matrix=I(c[:n_channels]), ice=false, do_fov_shift=true, do_freq_cor=true, do_dens_comp=true, do_hamming_filter=true, do_hamming_filter_z=true, effective_area=true, conj_in_beginning=true, gradient_delay_us=[12.42+10.27im, 12.38+10.75im, 10.14+8.99im], frequency_offset_correction_fill_factor=2, unalias_lipids=true, frequency_drift=nothing, kw...)
+function reconstruct(c::Circle; datatype=ComplexF32, channel_mixing_matrix=I(c[:n_channels]), ice=false, do_fov_shift=true, do_freq_cor=true, do_dens_comp=true, do_hamming_filter=true, do_hamming_filter_z=true, effective_area=true, conj_in_beginning=true, gradient_delay_us=GRADIENT_DELAY_US, frequency_offset_correction_fill_factor=2, unalias_lipids=true, frequency_drift=nothing, kw...)
     kdata = read_data(c, channel_mixing_matrix, frequency_drift, datatype)
 
     if do_fov_shift
@@ -239,7 +243,7 @@ function reconstruct_like_ICE(scan_info::MeasurementInfo; ice=true, prescan=true
         kw[:do_freq_cor] = false
     end
     if !haskey(kw, :gradient_delay_us) && !scan_info[:protocol_do_grad_delay_correction]
-        kw[:gradient_delay_us] = [0.0+0.0im, 0.0+0.0im, 0.0+0.0im]
+        kw[:gradient_delay_us] = NO_GRADIENT_DELAY_US
     end
     if !haskey(kw, :do_hamming_filter_z)
         kw[:do_hamming_filter_z] = :ice
@@ -283,7 +287,7 @@ end
 
 """
     reco = reconstruct_deuterium(file; n_fid=nothing, gyromagnetic_ratio=:auto, density_weighted=:auto,
-                                 gradient_delay=[0,0,0], datatype=ComplexF32, mmap=false, kw...)
+                                 gradient_delay_us=:protocol, datatype=ComplexF32, mmap=false, kw...)
 
 Reconstruct a single-channel deuterium (2H) CRT-MRSI dat file. It
 shares all the lower-level recon steps (FOV shift,
@@ -291,8 +295,7 @@ density compensation, in-plane DFT, slice FFT) but adapted for a DMI protocol
 that (a) has no `:PATREFSCAN` for coil-combine normalization, (b) does not set
 `alICEProgramPara[7]` (so `n_fid` must be derived from the actual ADC data),
 (c) is acquired on the 2H nucleus (different gyromagnetic ratio for k-space
-scaling / density compensation), and (d) has no meaningful 1H-tuned gradient
-delays or frequency-offset/drift corrections.
+scaling / density compensation), and (d) has no frequency drift correction.
 
 Returns `Dict(:ONLINE => csi_list)` with one `csi` of shape `(nx, ny, nz, n_fid, 1)`
 per repetition, matching `reconstruct_like_ICE`'s `:ONLINE` entry so it is a drop-in
@@ -312,8 +315,9 @@ protocol as ICE does, see `is_density_weighted`) are dispatched to
 - `density_weighted=:auto` (default) detects density-weighted partition sampling
   from the protocol circle count (`alFree[0]` against half the grid); pass `true`
   or `false` to override.
-- `gradient_delay=[0,0,0]` disables gradient-delay correction (1H-tuned delays are
-  meaningless for 3T 2H). Pass a complex vector to apply a calibration.
+- `gradient_delay_us=:protocol` (default) applies the gradient delay calibration unless
+  the protocol switches it off, as ICE does. `[0,0,0]` disables it; pass a complex
+  vector to apply your own.
 - `do_freq_cor=true` (default) applies the frequency-offset correction;
 - Noise decorrelation and coil compression are skipped (single channel).
 - `denoise=false` (default) leaves the reconstruction untouched, which is what
@@ -329,7 +333,8 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
         gyromagnetic_ratio = :auto,
         density_weighted = :auto,
         n_fid = nothing,
-        gradient_delay = [0.0+0.0im, 0.0+0.0im, 0.0+0.0im],
+        gradient_delay_us = :protocol,
+        gradient_delay = nothing,
         ice = true,
         do_freq_cor = true,
         zero_fill = false,
@@ -352,13 +357,17 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
     end
 
     main_scan[:n_fid] = determine_n_fid(main_scan, n_fid)
+    isnothing(gradient_delay) || throw(ArgumentError("gradient_delay was renamed to gradient_delay_us"))
+    if gradient_delay_us === :protocol
+        gradient_delay_us = scan_info[:protocol_do_grad_delay_correction] ? GRADIENT_DELAY_US : NO_GRADIENT_DELAY_US
+    end
 
     # Single 2H channel + no PHASCOR: coil compression / noise decorrelation and
     # frequency-drift correction are prescan-path (handle_prescans) options that do
     # not apply here. Rather than expose dead knobs, this function bypasses that path
     # and forces the off-states directly: identity channel mixing and
     # frequency_drift=nothing.
-    shared = (; do_fov_shift=true, do_freq_cor, gradient_delay_us=gradient_delay,
+    shared = (; do_fov_shift=true, do_freq_cor, gradient_delay_us,
               channel_mixing_matrix=I(main_scan[:n_channels]), frequency_drift=nothing)
 
     is_dw = density_weighted === :auto ? is_density_weighted(main_scan) : Bool(density_weighted)
@@ -389,9 +398,9 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
     if !isnothing(provenance)
         plan = with_denoise_options(
             reconstruction_plan(:deuterium, scan_info; ice, do_freq_cor,
-                gradient_delay_us=gradient_delay, zero_fill, density_weighted=is_dw, kw...),
+                gradient_delay_us, zero_fill, density_weighted=is_dw, kw...),
             denoise_provenance(csi_list, denoise))
-        kw_call = merge((; ice, do_freq_cor, gradient_delay, zero_fill, denoise),
+        kw_call = merge((; ice, do_freq_cor, gradient_delay_us, zero_fill, denoise),
                         gyromagnetic_ratio === :auto ? (;) : (; gyromagnetic_ratio),
                         density_weighted === :auto ? (;) : (; density_weighted),
                         NamedTuple(kw))
@@ -464,7 +473,7 @@ function determine_n_fid(info::ScanInfo, n_fid)
 end
 
 reconstruct_like_MATLAB_full(f::AbstractString; old_headers=:auto, kw...) =
-    reconstruct_like_MATLAB_full(read_scan_info(f; old_headers); old_headers, kw...)
+    reconstruct_like_MATLAB_full(read_scan_info(f; old_headers, kw...); old_headers, kw...)
 
 """
     reconstruct_like_MATLAB_full(file; ref_point_for_combine=4, do_hamming_filter_z=:matlab, combine_method=nothing, final_scale=1.0e5, ...)
