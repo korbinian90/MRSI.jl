@@ -21,19 +21,20 @@
 read_z_density_weighted(h::ScanHeaderVD) =
     (h.ice_param[10] == 1 ? -1 : 1) * parse_to_float(h.ice_param[11], h.ice_param[12])
 
-# The protocol's Density selection decides, see `density_selection`. An equidistant
-# protocol also sets the circle count alFree[0] to half the grid. The kz field does
-# not decide it, equidistant sequences also leave non-integer values in it.
+# The protocol's Density selection decides, see `density_selection`. The circle count
+# alFree[0] has to agree: half the grid when equidistant, any other count when
+# weighted. The kz field does not decide it, equidistant sequences also leave
+# non-integer values in it.
 function is_density_weighted(info::ScanInfo)
     selection = info[:density_selection]
     selection in (0, 1) ||
-        error("The density selection alFree[4] byte 0 is $(something(selection, "unset")), neither 0 (weighted) nor 1 (equidistant)")
-    selection == 0 && return true
-    n_circles = info[:wipMemBlock_alFree_1]
-    n_circles == info[:n_frequency] ÷ 2 ||
-        error("The protocol is equidistant, but its circle count alFree[0] = $(something(n_circles, "unset")) " *
-              "is not half the grid of $(info[:n_frequency])")
-    return false
+        error("The density selection alFree[4] byte 0 is $selection, neither 0 (weighted) nor 1 (equidistant)")
+    weighted = selection == 0
+    n_circles = something(info[:wipMemBlock_alFree_1], 0)
+    weighted == (n_circles != info[:n_frequency] ÷ 2) ||
+        error("The protocol is $(weighted ? "density weighted" : "equidistant"), but its circle count " *
+              "alFree[0] = $n_circles is $(weighted ? "" : "not ")half the grid of $(info[:n_frequency])")
+    return weighted
 end
 
 # A density-weighted acquisition also samples more radii than the nominal

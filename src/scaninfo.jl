@@ -135,11 +135,9 @@ function wip_mem_block_free(twix, index)
 end
 
 # The Density selection of the CRT special card, alFree[4] byte 0: 0 is Hamming
-# (density weighted), 1 equidistant. Byte 1 holds the prescan option.
-function density_selection(twix)
-    value = wip_mem_block_free(twix, 5)
-    return isnothing(value) ? nothing : value & 0xff
-end
+# (density weighted), 1 equidistant. Byte 1 holds the prescan option. The protocol
+# text omits zero entries, so an absent alFree[4] is 0.
+density_selection(twix) = something(wip_mem_block_free(twix, 5), 0) & 0xff
 
 function create_general_dict_from_twix(twix)
     return Dict{Symbol, Any}(
@@ -472,7 +470,7 @@ end
 function fix_density_selection!(headers, info)
     (isempty(headers) || first(headers).type != :ONLINE) && return nothing
     selection = info[:density_selection]
-    (isnothing(selection) || selection in (0, 1)) && return nothing
+    selection in (0, 1) && return nothing
     n_circles = info[:wipMemBlock_alFree_1]
     something(n_circles, 0) > 0 ||
         error("alFree[4] byte 0 = $selection is no density selection, and the circle count alFree[0] is unset")

@@ -38,19 +38,21 @@ end
     @test MRSI.is_density_weighted(protocol(0, 31))
     @test !MRSI.is_density_weighted(protocol(1, 11))
 
-    # an equidistant protocol has half the grid as its circle count
+    # the circle count has to agree: half the grid exactly when equidistant
     @test_throws ErrorException MRSI.is_density_weighted(protocol(1, 31))
     @test_throws ErrorException MRSI.is_density_weighted(protocol(1, nothing))
+    @test_throws ErrorException MRSI.is_density_weighted(protocol(0, 11))
     # anything else is no selection
     @test_throws ErrorException MRSI.is_density_weighted(protocol(20, 11))
-    @test_throws ErrorException MRSI.is_density_weighted(protocol(nothing, 11))
 
     # byte 1 of alFree[4] is another selection
     selection(value) = MRSI.density_selection(Dict("MeasYaps" => Dict("sWipMemBlock" => Dict("alFree" => [Dict(), Dict(), Dict(), Dict(), value]))))
     @test selection(65792) == 0
     @test selection(769) == 1
     @test selection(20) == 20
-    @test isnothing(selection(Dict()))
+    # the protocol text omits zero entries, so an absent one is weighted
+    @test selection(Dict()) == 0
+    @test MRSI.density_selection(Dict("MeasYaps" => Dict())) == 0
 
     # ASCCONV omits unset entries; the parser's padding must not read as a circle count
     prot = Dict()
