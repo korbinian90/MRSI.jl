@@ -113,7 +113,8 @@ end
             push!(headers, MRSI.ScanHeaderVD(0, type, dims, ice, (0, 0)))
         end
         general = Dict{Symbol,Any}(:oversampling_factor => os, :wipMemBlock_alFree_59 => adc_dwell,
-            :wipMemBlock_alFree_2 => acquisition_ms, :sequence_file_name => sequence)
+            :wipMemBlock_alFree_2 => acquisition_ms, :sequence_file_name => sequence,
+            :density_selection => 1, :wipMemBlock_alFree_1 => n_circles)
         individual = Dict{Symbol,Any}(:headers => headers, :n_fid => n_fid, :dwelltime => dwelltime,
             :n_part => 1, :n_frequency => 2n_circles)
         return headers, MRSI.ScanInfo(general, individual)
@@ -287,4 +288,32 @@ end
     headers, info = prescan(samples=60)
     MRSI.fix_old_headers!(headers, info)
     @test info[:left_out] == "the first circle holds less than one revolution"
+end
+
+@testitem "old builds: no density selection in alFree[4]" setup = [OldBuildHeaders] begin
+    # byte 0 holds 20 in these builds; the circle count decides
+    headers, info = old_build_scan(n_circles=2)
+    info[:density_selection] = 20
+    @test MRSI.fix_old_headers!(headers, info) ==
+          ["alFree[4] byte 0 = 20 is no density selection: equidistant from the circle count alFree[0] = 2"]
+    @test !MRSI.is_density_weighted(info)
+
+    headers, info = old_build_scan(n_circles=2)
+    info[:density_selection] = 20
+    info[:wipMemBlock_alFree_1] = 5
+    MRSI.fix_old_headers!(headers, info)
+    @test MRSI.is_density_weighted(info)
+
+    # without a circle count there is nothing to decide from
+    headers, info = old_build_scan(n_circles=2)
+    info[:density_selection] = 20
+    info[:wipMemBlock_alFree_1] = nothing
+    @test_throws ErrorException MRSI.fix_old_headers!(headers, info)
+
+    # a selection is left alone, and so are the other scans
+    headers, info = old_build_scan(n_circles=2)
+    @test isempty(MRSI.fix_old_headers!(headers, info))
+    headers, info = old_build_scan(type=:PATREFSCAN, n_circles=2)
+    info[:density_selection] = 20
+    @test isempty(MRSI.fix_old_headers!(headers, info))
 end

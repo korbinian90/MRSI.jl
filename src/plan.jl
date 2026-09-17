@@ -139,7 +139,7 @@ function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoi
     opt(key, default) = get(kw, key, default)
 
     n_part = scan[:n_part]
-    density_weighted = opt(:density_weighted, is_density_weighted(scan))
+    density_weighted = haskey(kw, :density_weighted) ? kw[:density_weighted] : is_density_weighted(scan)
     deuterium = pipeline === :deuterium   # single nucleus, and bypasses the prescan path
 
     # reconstruct_like_ICE takes its defaults from the protocol, mirroring ICE's

@@ -26,7 +26,7 @@ println("density weighted  ", MRSI.is_density_weighted(scan))
 
 ## 2. Reconstruct
 # reconstruct_deuterium picks the 2H settings and dispatches to the density-weighted
-# path automatically when the protocol samples more circles than half the grid. One
+# path automatically when the protocol selects density weighting. One
 # volume comes back per repetition; a single-measurement protocol gives a one-element list.
 # `provenance` writes a JSON sidecar naming every processing step that ran, the
 # software version and git commit, the acquisition, and the papers to cite.

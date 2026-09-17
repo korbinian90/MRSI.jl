@@ -134,6 +134,13 @@ function wip_mem_block_free(twix, index)
     return value isa Real ? value : nothing
 end
 
+# The Density selection of the CRT special card, alFree[4] byte 0: 0 is Hamming
+# (density weighted), 1 equidistant. Byte 1 holds the prescan option.
+function density_selection(twix)
+    value = wip_mem_block_free(twix, 5)
+    return isnothing(value) ? nothing : value & 0xff
+end
+
 function create_general_dict_from_twix(twix)
     return Dict{Symbol, Any}(
         :oversampling_factor => twix["Dicom"]["flReadoutOSFactor"],
@@ -150,6 +157,7 @@ function create_general_dict_from_twix(twix)
         :wipMemBlock_alFree_1 => wip_mem_block_free(twix, 1),
         :wipMemBlock_alFree_2 => wip_mem_block_free(twix, 2),
         :wipMemBlock_alFree_59 => wip_mem_block_free(twix, 59),
+        :density_selection => density_selection(twix),
         :vec_size => twix["MeasYaps"]["sSpecPara"]["lVectorSize"],
         :n_compressed_coils => twix["Meas"]["alICEProgramPara"][10],
         # ICE protocol flags — inverted logic mirroring the ICE protocol configuration.
@@ -329,7 +337,8 @@ function fix_old_headers!(headers, info, setting=:auto)
              fix_comm1818_points_on_circle!(headers, info),
              fix_unset_prescan!(headers, info),
              fix_unset_n_fid!(headers, info),
-             fix_protocol_dwelltime!(headers, info)]
+             fix_protocol_dwelltime!(headers, info),
+             fix_density_selection!(headers, info)]
     return String[f for f in fixes if !isnothing(f)]
 end
 
@@ -456,6 +465,21 @@ function fix_protocol_dwelltime!(headers, info)
     error("The FID dwell cannot be established from the headers: the protocol gives $(protocol / 1e3) us, " *
           "the ADC dwell alFree[58] x points per circle $(adc / 1e3) us, and the acquisition time " *
           "alFree[1] = $(something(acquisition_ms, "unset")) ms fits $(fits(adc) ? "both" : "neither") for $n_fid FID points")
+end
+
+# Older builds use alFree[4] byte 0 for something else. There the circle count decides:
+# an equidistant protocol sets alFree[0] to half the grid.
+function fix_density_selection!(headers, info)
+    (isempty(headers) || first(headers).type != :ONLINE) && return nothing
+    selection = info[:density_selection]
+    (isnothing(selection) || selection in (0, 1)) && return nothing
+    n_circles = info[:wipMemBlock_alFree_1]
+    something(n_circles, 0) > 0 ||
+        error("alFree[4] byte 0 = $selection is no density selection, and the circle count alFree[0] is unset")
+    weighted = n_circles != info[:n_frequency] ÷ 2
+    info[:density_selection] = weighted ? 0 : 1
+    return "alFree[4] byte 0 = $selection is no density selection: $(weighted ? "density weighted" : "equidistant") " *
+           "from the circle count alFree[0] = $n_circles"
 end
 
 function fix_slab_wide_circle_counter!(headers, info, setting)
