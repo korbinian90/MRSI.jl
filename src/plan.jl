@@ -112,6 +112,9 @@ function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoi
     # entry point is the point of the plan: one place decides, everything else reads.
     protocol(key) = !deuterium && haskey(scan_info, key) && scan_info[key]
     ice_default(key, on, off) = deuterium ? off : (protocol(key) ? on : off)
+    # the gradient delay switch holds for both pipelines
+    grad_delay_switch_on = haskey(scan_info, :protocol_do_grad_delay_correction) &&
+        scan_info[:protocol_do_grad_delay_correction]
 
     mode_z = opt(:do_hamming_filter_z, deuterium ? RECON_DEFAULTS.do_hamming_filter_z : :ice)
     combine = deuterium ? false : opt(:combine, true)
@@ -134,7 +137,7 @@ function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoi
         ice=opt(:ice, deuterium ? true : RECON_DEFAULTS.ice),
         do_fov_shift=opt(:do_fov_shift, RECON_DEFAULTS.do_fov_shift),
         gradient_delay=ComplexF64.(opt(:gradient_delay_us,
-            ice_default(:protocol_do_grad_delay_correction, GRADIENT_DELAY_US, NO_GRADIENT_DELAY_US))),
+            grad_delay_switch_on ? GRADIENT_DELAY_US : NO_GRADIENT_DELAY_US)),
         conj_in_beginning=opt(:conj_in_beginning, RECON_DEFAULTS.conj_in_beginning),
         do_freq_cor=deuterium ? opt(:do_freq_cor, RECON_DEFAULTS.do_freq_cor) :
                     opt(:do_freq_cor, protocol(:protocol_do_freq_offset_correction)),

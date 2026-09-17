@@ -30,7 +30,7 @@ Set settings for lipid decontamination: `L2_beta=0.1f0`, `L1_n_loops=5`.
     csi = reconstruct(filename; options...)
 """
 function reconstruct(file::AbstractString; old_headers=:auto, larmor_frequency=nothing, kw...)
-    scan_info = read_scan_info(file; old_headers)
+    scan_info = read_scan_info(file; old_headers, kw...)
     override_larmor_frequency!(scan_info, larmor_frequency)
 
     kw = handle_prescans(scan_info; kw...)
@@ -334,6 +334,7 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
         density_weighted = :auto,
         n_fid = nothing,
         gradient_delay_us = :protocol,
+        gradient_delay = nothing,
         ice = true,
         do_freq_cor = true,
         zero_fill = false,
@@ -356,6 +357,7 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
     end
 
     main_scan[:n_fid] = determine_n_fid(main_scan, n_fid)
+    isnothing(gradient_delay) || throw(ArgumentError("gradient_delay was renamed to gradient_delay_us"))
     if gradient_delay_us === :protocol
         gradient_delay_us = scan_info[:protocol_do_grad_delay_correction] ? GRADIENT_DELAY_US : NO_GRADIENT_DELAY_US
     end
@@ -471,7 +473,7 @@ function determine_n_fid(info::ScanInfo, n_fid)
 end
 
 reconstruct_like_MATLAB_full(f::AbstractString; old_headers=:auto, kw...) =
-    reconstruct_like_MATLAB_full(read_scan_info(f; old_headers); old_headers, kw...)
+    reconstruct_like_MATLAB_full(read_scan_info(f; old_headers, kw...); old_headers, kw...)
 
 """
     reconstruct_like_MATLAB_full(file; ref_point_for_combine=4, do_hamming_filter_z=:matlab, combine_method=nothing, final_scale=1.0e5, ...)

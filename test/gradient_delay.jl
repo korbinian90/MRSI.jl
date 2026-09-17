@@ -7,12 +7,15 @@ using TestItemRunner
     on = MRSI.reconstruct_deuterium(info)[:ONLINE][1]
     @test on == MRSI.reconstruct_deuterium(info; gradient_delay_us=MRSI.GRADIENT_DELAY_US)[:ONLINE][1]
     @test reconstruction_plan(:ice, info).gradient_delay == MRSI.GRADIENT_DELAY_US
+    @test reconstruction_plan(:deuterium, info).gradient_delay == MRSI.GRADIENT_DELAY_US
+    @test_throws ArgumentError MRSI.reconstruct_deuterium(info; gradient_delay=[0, 0, 0])
 
     info[:protocol_do_grad_delay_correction] = false
     off = MRSI.reconstruct_deuterium(info)[:ONLINE][1]
     @test off == MRSI.reconstruct_deuterium(info; gradient_delay_us=[0, 0, 0])[:ONLINE][1]
     @test off != on
     @test all(iszero, reconstruction_plan(:ice, info).gradient_delay)
+    @test all(iszero, reconstruction_plan(:deuterium, info).gradient_delay)
     # an explicit keyword still wins
     @test MRSI.reconstruct_deuterium(info; gradient_delay_us=MRSI.GRADIENT_DELAY_US)[:ONLINE][1] == on
 end
