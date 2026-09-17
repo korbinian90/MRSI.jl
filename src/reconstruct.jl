@@ -287,7 +287,7 @@ end
 
 """
     reco = reconstruct_deuterium(file; n_fid=nothing, gyromagnetic_ratio=:auto, density_weighted=:auto,
-                                 gradient_delay=:protocol, datatype=ComplexF32, mmap=false, kw...)
+                                 gradient_delay_us=:protocol, datatype=ComplexF32, mmap=false, kw...)
 
 Reconstruct a single-channel deuterium (2H) CRT-MRSI dat file. It
 shares all the lower-level recon steps (FOV shift,
@@ -315,7 +315,7 @@ protocol as ICE does, see `is_density_weighted`) are dispatched to
 - `density_weighted=:auto` (default) detects density-weighted partition sampling
   from the protocol circle count (`alFree[0]` against half the grid); pass `true`
   or `false` to override.
-- `gradient_delay=:protocol` (default) applies the gradient delay calibration unless
+- `gradient_delay_us=:protocol` (default) applies the gradient delay calibration unless
   the protocol switches it off, as ICE does. `[0,0,0]` disables it; pass a complex
   vector to apply your own.
 - `do_freq_cor=true` (default) applies the frequency-offset correction;
@@ -333,7 +333,7 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
         gyromagnetic_ratio = :auto,
         density_weighted = :auto,
         n_fid = nothing,
-        gradient_delay = :protocol,
+        gradient_delay_us = :protocol,
         ice = true,
         do_freq_cor = true,
         zero_fill = false,
@@ -356,8 +356,8 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
     end
 
     main_scan[:n_fid] = determine_n_fid(main_scan, n_fid)
-    if gradient_delay === :protocol
-        gradient_delay = scan_info[:protocol_do_grad_delay_correction] ? GRADIENT_DELAY_US : NO_GRADIENT_DELAY_US
+    if gradient_delay_us === :protocol
+        gradient_delay_us = scan_info[:protocol_do_grad_delay_correction] ? GRADIENT_DELAY_US : NO_GRADIENT_DELAY_US
     end
 
     # Single 2H channel + no PHASCOR: coil compression / noise decorrelation and
@@ -365,7 +365,7 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
     # not apply here. Rather than expose dead knobs, this function bypasses that path
     # and forces the off-states directly: identity channel mixing and
     # frequency_drift=nothing.
-    shared = (; do_fov_shift=true, do_freq_cor, gradient_delay_us=gradient_delay,
+    shared = (; do_fov_shift=true, do_freq_cor, gradient_delay_us,
               channel_mixing_matrix=I(main_scan[:n_channels]), frequency_drift=nothing)
 
     is_dw = density_weighted === :auto ? is_density_weighted(main_scan) : Bool(density_weighted)
@@ -396,9 +396,9 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
     if !isnothing(provenance)
         plan = with_denoise_options(
             reconstruction_plan(:deuterium, scan_info; ice, do_freq_cor,
-                gradient_delay_us=gradient_delay, zero_fill, density_weighted=is_dw, kw...),
+                gradient_delay_us, zero_fill, density_weighted=is_dw, kw...),
             denoise_provenance(csi_list, denoise))
-        kw_call = merge((; ice, do_freq_cor, gradient_delay, zero_fill, denoise),
+        kw_call = merge((; ice, do_freq_cor, gradient_delay_us, zero_fill, denoise),
                         gyromagnetic_ratio === :auto ? (;) : (; gyromagnetic_ratio),
                         density_weighted === :auto ? (;) : (; density_weighted),
                         NamedTuple(kw))
