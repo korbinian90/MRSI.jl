@@ -38,13 +38,13 @@ end
     coil_combine_weights(file::AbstractString; ref_point_for_combine=5, combine_method=:musical, kw...)
 
 The weights a reconstruction of `file` would derive, from its PATREFSCAN and with
-the same prescan handling, or `nothing` when it has no PATREFSCAN. Hands the
-weights of a water reference to a metabolite scan measured without one.
+the same prescan handling; an error when it has no PATREFSCAN. Hands the weights
+of a water reference to a metabolite scan measured without one.
 """
 function coil_combine_weights(file::AbstractString; old_headers=:auto,
                               ref_point_for_combine=5, combine_method=:musical, kw...)
     scan_info = read_scan_info(file; old_headers)
-    haskey(scan_info, :PATREFSCAN) || return nothing
+    haskey(scan_info, :PATREFSCAN) || error("$file has no PATREFSCAN to derive coil weights from")
     kw = handle_prescans(scan_info; kw...)
     refscan = reconstruct(scan_info[:PATREFSCAN]; kw...)
     return coil_combine_weights(refscan; ref_point_for_combine, combine_method)
