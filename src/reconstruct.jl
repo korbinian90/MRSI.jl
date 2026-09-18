@@ -3,7 +3,7 @@
 
 Reconstructs a CRT-MRSI dat file in the SIEMENS format.
 
-Set `mmap` to `:auto` (default), `false` (compute in RAM), or a filename/folder for storing the temporary result array.
+Set `mmap` to `:auto` (default: map to a temporary file if the array does not fit into free memory), `false` (RAM), `true` (always map), or a folder for the temporary file.
 Set `datatype` to the desired output type (default: `ComplexF32`).
 Coil combine is performed automatically for AC datasets. Set `combine=true` (default) or `false` to force coil combination (including normalization by the patrefscan).
 Set `ref_point_for_combine=5` (default) to choose the reference point for coil combination.
@@ -121,7 +121,7 @@ end
 
 function reconstruct(info::ScanInfo; datatype=ComplexF32, mmap=:auto, i_rep=1, kw...)
     sz = (info[:n_frequency], info[:n_frequency], info[:n_part], info[:n_fid], get_channel_size(info, kw))
-    csi = mmaped_image(sz, datatype, mmap)
+    csi, mapped = allocate_image(sz, datatype, mmap)
     circles = sort_into_circles(info, i_rep)
 
     accumulate_into_grid!(csi, [circle[:part] for circle in circles], circles) do circle
@@ -129,6 +129,7 @@ function reconstruct(info::ScanInfo; datatype=ComplexF32, mmap=:auto, i_rep=1, k
     end
 
     fft_slice_dim!(csi)
+    sync_mapped!(csi, mapped)
 
     return csi
 end
