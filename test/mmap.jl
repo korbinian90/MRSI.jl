@@ -14,18 +14,20 @@ using TestItemRunner
     stored = read!(name, Vector{ComplexF32}(undef, prod(sz)))
     @test stored[1] == 3im && stored[end] == 7
 
-    # Each array of a reconstruction gets its own file in the chosen folder, deleted right away
-    # on Linux; a folder name may contain dots.
+    # Each array of a reconstruction gets its own file in the chosen folder (created if missing,
+    # dots allowed), deleted right away on Linux. Skipped where the temporary folder is a tmpfs.
     dir = joinpath(mktempdir(), "2026.09.18")
-    mkpath(dir)
-    first, first_mapped = MRSI.allocate_image(sz, ComplexF32, dir)
-    second, _ = MRSI.allocate_image(sz, ComplexF32, dir)
-    first[1] = 1
-    second[1] = 2
-    @test first_mapped && first[1] == 1 && second[1] == 2
-    Sys.iswindows() || @test isempty(readdir(dir))
+    if isnothing(MRSI.backing_problem(dirname(dir), 0))
+        first, first_mapped = MRSI.allocate_image(sz, ComplexF32, dir)
+        second, _ = MRSI.allocate_image(sz, ComplexF32, dir)
+        first[1] = 1
+        second[1] = 2
+        @test first_mapped && first[1] == 1 && second[1] == 2
+        Sys.iswindows() || @test isempty(readdir(dir))
+    end
 
-    @test_throws ArgumentError MRSI.mmaped_image(sz, ComplexF32, joinpath(mktempdir(), "csi.bin"))
+    existing_file = touch(joinpath(mktempdir(), "csi.bin"))
+    @test_throws ArgumentError MRSI.mmaped_image(sz, ComplexF32, existing_file)
 end
 
 @testitem "memory mapping: where the file may go" begin
@@ -52,5 +54,8 @@ end
 
 @testitem "memory mapped reconstruction equals the in-memory one" begin
     file = "$(@__DIR__)/data/test.dat"
-    @test reconstruct(file; mmap=mktempdir()) == reconstruct(file; mmap=false)
+    folder = mktempdir()
+    if isnothing(MRSI.backing_problem(folder, 0)) # not on a tmpfs
+        @test reconstruct(file; mmap=folder) == reconstruct(file; mmap=false)
+    end
 end

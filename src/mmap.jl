@@ -12,8 +12,8 @@ function allocate_image(sz, datatype, arg)
     folder = mmap_folder(arg)
     problem = backing_problem(folder, prod(sz) * sizeof(datatype))
     if !isnothing(problem)
-        # Only a folder the caller chose is an error; the default temporary folder is not theirs to fix.
-        arg isa AbstractString && error("Cannot memory map the result array: $problem. Pass `mmap` a folder on a disk with enough space.")
+        # An explicit request to map is an error; only :auto falls back to memory.
+        arg === :auto || error("Cannot memory map the result array: $problem. Pass `mmap` a folder on a disk with enough space.")
         @warn "Memory mapping is not possible: $problem. Computing in memory; pass `mmap` a folder on a disk with enough space."
         return zeros(datatype, sz), false
     end
@@ -26,10 +26,8 @@ sync_mapped!(image, mapped) = mapped && Mmap.sync!(image)
 # Each array gets its own temporary file: several arrays of one reconstruction share the argument.
 mmap_folder(_) = tempdir()
 function mmap_folder(arg::AbstractString)
-    if !isdir(arg)
-        isempty(splitext(arg)[2]) || throw(ArgumentError("`mmap` takes a folder for the temporary files, not a file name ($arg): one reconstruction maps several arrays"))
-        mkpath(arg)
-    end
+    isfile(arg) && throw(ArgumentError("`mmap` takes a folder for the temporary files, not a file ($arg): one reconstruction maps several arrays"))
+    mkpath(arg)
     return arg
 end
 
