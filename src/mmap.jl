@@ -1,6 +1,14 @@
 # A memory mapped object behaves as normal objects stored in RAM, however,
 # it is dynamically stored to disk when the RAM limit is reached.
-# This allows working with extremely large objects as if they would fit in memory
+# This allows working with extremely large objects as if they would fit in memory.
+#
+# `mmap` argument of the reconstruction: `:auto` maps when 1.5 times the array exceeds the
+# free memory, `false` never maps, `true` always maps, a folder (created if missing) holds the
+# temporary files. The mapping is shared with its file, so the kernel can write the array out
+# under memory pressure. The folder must not be a tmpfs and needs space for the array; if it
+# cannot back the mapping, `true` or a folder is an error and `:auto` computes in RAM with a
+# warning. The file is deleted at once on Linux; on Windows once the array is released (a file
+# still in use at exit is only retried after exit on Julia 1.12 or later).
 mmaped_image(sz, datatype, arg) = first(allocate_image(sz, datatype, arg))
 
 # The array and whether it is memory mapped.

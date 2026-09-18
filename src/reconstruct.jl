@@ -3,7 +3,7 @@
 
 Reconstructs a CRT-MRSI dat file in the SIEMENS format.
 
-Set `mmap` to `:auto` (default: map to a temporary file when the result array does not fit into the currently free memory), `false` (compute in RAM), `true` (always map to a temporary file), or a folder for the temporary files (created if missing). The mapping is shared with the file, so the kernel can write the array out under memory pressure; the folder must not be a tmpfs and needs space for the array. If it cannot back the mapping, `true` or a folder is an error, while `:auto` computes in RAM with a warning. The temporary file is deleted at once on Linux; on Windows it is deleted once the array is released, and a file still in use at exit is only retried after exit on Julia 1.12 or later.
+Set `mmap` to `:auto` (default: map to a temporary file if the array does not fit into free memory), `false` (RAM), `true` (always map), or a folder for the temporary file.
 Set `datatype` to the desired output type (default: `ComplexF32`).
 Coil combine is performed automatically for AC datasets. Set `combine=true` (default) or `false` to force coil combination (including normalization by the patrefscan).
 Set `ref_point_for_combine=5` (default) to choose the reference point for coil combination.
