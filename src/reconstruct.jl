@@ -3,7 +3,7 @@
 
 Reconstructs a CRT-MRSI dat file in the SIEMENS format.
 
-Set `mmap` to `:auto` (default: map to a temporary file when the result array does not fit into the currently free memory), `false` (compute in RAM), `true` (always map to a temporary file), or a filename/folder for storing the result array. The mapping is shared with the file, so the kernel can write the array out under memory pressure.
+Set `mmap` to `:auto` (default: map to a temporary file when the result array does not fit into the currently free memory), `false` (compute in RAM), `true` (always map to a temporary file), or a folder for the temporary files (a file name only chooses its folder). The mapping is shared with the file, so the kernel can write the array out under memory pressure; the folder must not be a tmpfs and needs space for the array. The temporary file is deleted at once on Linux and at exit on Windows.
 Set `datatype` to the desired output type (default: `ComplexF32`).
 Coil combine is performed automatically for AC datasets. Set `combine=true` (default) or `false` to force coil combination (including normalization by the patrefscan).
 Set `ref_point_for_combine=5` (default) to choose the reference point for coil combination.
