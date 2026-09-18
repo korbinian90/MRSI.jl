@@ -113,7 +113,7 @@ function reconstruct_density_weighted(info::ScanInfo; datatype=ComplexF32, mmap=
 
     kz, circle_groups = sort_into_density_weighted_circles(info, i_rep)
     sz = (info[:n_frequency], info[:n_frequency], length(kz), info[:n_fid], get_channel_size(info, kw))
-    kz_data = mmaped_image(sz, datatype, mmap)
+    kz_data, mapped = allocate_image(sz, datatype, mmap)
 
     circles = [circle for group in circle_groups for circle in group]
     slices = [i for (i, group) in enumerate(circle_groups) for _ in group]
@@ -126,6 +126,7 @@ function reconstruct_density_weighted(info::ScanInfo; datatype=ComplexF32, mmap=
         reconstruct(circle; datatype, ice=!effective_area, effective_area,
                     do_hamming_filter, do_hamming_filter_z=false, kw...)
     end
+    sync_mapped!(kz_data, mapped)
 
     return dft_z(kz_data, kz, info[:n_part]; weights=z_density_weights(kz, z_weighting))
 end

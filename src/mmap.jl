@@ -1,50 +1,49 @@
 # A memory mapped object behaves as normal objects stored in RAM, however,
 # it is dynamically stored to disk when the RAM limit is reached.
 # This allows working with extremely large objects as if they would fit in memory
-function mmaped_image(sz, datatype, arg)
+mmaped_image(sz, datatype, arg) = first(allocate_image(sz, datatype, arg))
+
+# The array and whether it is memory mapped.
+function allocate_image(sz, datatype, arg)
     if arg == false || (arg == :auto && is_enough_RAM_available(sz, datatype)) # no mmap
-        return zeros(datatype, sz)
+        return zeros(datatype, sz), false
     end
 
     folder = mmap_folder(arg)
     problem = backing_problem(folder, prod(sz) * sizeof(datatype))
     if !isnothing(problem)
-        arg == :auto || error("Cannot memory map the result array: $problem. Pass `mmap` a folder on a disk with enough space.")
-        @warn "The result array does not fit into free memory, and memory mapping is not possible: $problem. Computing in memory; pass `mmap` a folder on a disk with enough space."
-        return zeros(datatype, sz)
+        # Only a folder the caller chose is an error; the default temporary folder is not theirs to fix.
+        arg isa AbstractString && error("Cannot memory map the result array: $problem. Pass `mmap` a folder on a disk with enough space.")
+        @warn "Memory mapping is not possible: $problem. Computing in memory; pass `mmap` a folder on a disk with enough space."
+        return zeros(datatype, sz), false
     end
-    return map_temporary_file(folder, sz, datatype)
+    return map_temporary_file(folder, sz, datatype), true
 end
+
+# Writes a mapped array out, so that a full disk fails here instead of losing data silently.
+sync_mapped!(image, mapped) = mapped && Mmap.sync!(image)
 
 # Each array gets its own temporary file: several arrays of one reconstruction share the argument.
 mmap_folder(_) = tempdir()
 function mmap_folder(arg::AbstractString)
-    folder = isempty(splitext(arg)[2]) ? arg : dirname(arg) # a file name only chooses the folder
-    folder = isempty(folder) ? pwd() : folder
-    mkpath(folder)
-    return folder
+    if !isdir(arg)
+        isempty(splitext(arg)[2]) || throw(ArgumentError("`mmap` takes a folder for the temporary files, not a file name ($arg): one reconstruction maps several arrays"))
+        mkpath(arg)
+    end
+    return arg
 end
 
 # `keep=true` leaves the file in place for inspection.
 function map_temporary_file(folder, sz, datatype; keep=false)
-    name = tempname(folder; cleanup=false)
+    name = tempname(folder) # removed at exit if still there (on Windows, after the array is released)
     # Shared, so written pages belong to the file and the kernel can write them out under memory
     # pressure; a private mapping keeps every written page in memory. "w+" starts empty and writable.
     image = open(io -> mmap(io, Array{datatype,length(sz)}, sz; shared=true), name, "w+")
-    if keep
-        return image, name
-    elseif Sys.iswindows() # a mapped file cannot be deleted on Windows
-        remove_at_exit(name)
-    else # the mapping keeps the data; the file disappears with the array
-        rm(name)
-    end
+    keep && return image, name
+    # The mapping keeps the data; the file disappears with the array. A mapped file cannot be
+    # deleted on Windows.
+    Sys.iswindows() || rm(name)
     return image
-end
-
-const MMAP_FILES = String[]
-function remove_at_exit(name)
-    isempty(MMAP_FILES) && atexit(() -> foreach(f -> rm(f; force=true), MMAP_FILES))
-    push!(MMAP_FILES, name)
 end
 
 # Why a folder cannot back the mapping, or nothing if it can.
@@ -58,18 +57,21 @@ end
 
 # The type of the file system holding `folder` (longest matching mount point), or "" if unknown.
 function filesystem_type(folder; mounts=isfile("/proc/mounts") ? read("/proc/mounts", String) : "")
-    path = rstrip(abspath(folder), '/') * "/"
+    path = rstrip(ispath(folder) ? realpath(folder) : abspath(folder), '/') * "/"
     best, fs = "", ""
     for line in split(mounts, '\n')
         fields = split(line)
         length(fields) >= 3 || continue
-        point = rstrip(fields[2], '/') * "/"
+        point = rstrip(unescape_mount_point(fields[2]), '/') * "/"
         if startswith(path, point) && length(point) > length(best)
             best, fs = point, fields[3]
         end
     end
     return fs
 end
+
+# /proc/mounts writes space, tab, newline and backslash in mount points as octal escapes.
+unescape_mount_point(s) = replace(s, "\\040" => " ", "\\011" => "\t", "\\012" => "\n", "\\134" => "\\")
 
 # Against the memory that is available now, not the total: other arrays of the same
 # reconstruction and other processes already use part of it.

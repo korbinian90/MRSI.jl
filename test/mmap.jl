@@ -1,46 +1,48 @@
 using TestItemRunner
 
 @testitem "memory mapping: shared temporary files" begin
-
     sz = (4, 4, 2, 8, 3)
-    image = MRSI.mmaped_image(sz, ComplexF32, true)
-    @test size(image) == sz
-    @test all(iszero, image)
-    image[2, 3, 1, 5, 2] = 1 + 2im
-    @test image[2, 3, 1, 5, 2] == 1 + 2im
     @test MRSI.mmaped_image(sz, ComplexF32, false) isa Array{ComplexF32,5}
 
     # Written values reach the file: this is what makes the mapping shared.
     folder = mktempdir()
     kept, name = MRSI.map_temporary_file(folder, sz, ComplexF32; keep=true)
+    @test all(iszero, kept)
     kept[1] = 3im
     kept[end] = 7
-    MRSI.Mmap.sync!(kept)
+    MRSI.sync_mapped!(kept, true)
     stored = read!(name, Vector{ComplexF32}(undef, prod(sz)))
     @test stored[1] == 3im && stored[end] == 7
 
-    # A folder or a file name only chooses where temporary files go; each array gets its own,
-    # and on Linux it is deleted right away.
-    dir = mktempdir()
-    first = MRSI.mmaped_image(sz, ComplexF32, joinpath(dir, "csi.bin"))
-    second = MRSI.mmaped_image(sz, ComplexF32, joinpath(dir, "csi.bin"))
+    # Each array of a reconstruction gets its own file in the chosen folder, deleted right away
+    # on Linux; a folder name may contain dots.
+    dir = joinpath(mktempdir(), "2026.09.18")
+    mkpath(dir)
+    first, first_mapped = MRSI.allocate_image(sz, ComplexF32, dir)
+    second, _ = MRSI.allocate_image(sz, ComplexF32, dir)
     first[1] = 1
     second[1] = 2
-    @test first[1] == 1 && second[1] == 2
+    @test first_mapped && first[1] == 1 && second[1] == 2
     Sys.iswindows() || @test isempty(readdir(dir))
+
+    @test_throws ArgumentError MRSI.mmaped_image(sz, ComplexF32, joinpath(mktempdir(), "csi.bin"))
 end
 
 @testitem "memory mapping: where the file may go" begin
-    mounts = "overlay / overlay rw 0 0\ntmpfs /tmp tmpfs rw 0 0\n/dev/sdb1 /scratch ext4 rw 0 0\n"
+    mounts = "overlay / overlay rw 0 0\ntmpfs /tmp tmpfs rw 0 0\n/dev/sdb1 /scratch ext4 rw 0 0\ntmpfs /mnt/ram\\040disk tmpfs rw 0 0\n"
     if !Sys.iswindows()
         @test MRSI.filesystem_type("/tmp/run1"; mounts) == "tmpfs"
         @test MRSI.filesystem_type("/scratch/run1"; mounts) == "ext4"
         @test MRSI.filesystem_type("/data"; mounts) == "overlay"
         @test MRSI.filesystem_type("/tmpdata"; mounts) == "overlay"
+        @test MRSI.filesystem_type("/mnt/ram disk/x"; mounts) == "tmpfs"
     end
-    @test isnothing(MRSI.backing_problem(tempdir(), 1024))
-    @test occursin("GB free", MRSI.backing_problem(tempdir(), typemax(Int)))
-    @test_throws ErrorException MRSI.mmaped_image((cld(typemax(Int), 16), 1, 1, 1, 1), ComplexF32, true)
+    folder = mktempdir()
+    if isnothing(MRSI.backing_problem(folder, 1024)) # not on a tmpfs
+        @test occursin("GB free", MRSI.backing_problem(folder, typemax(Int)))
+        huge = (cld(typemax(Int), 16), 1, 1, 1, 1)
+        @test_throws ErrorException MRSI.mmaped_image(huge, ComplexF32, folder)
+    end
 end
 
 @testitem "memory mapping: the auto decision uses free memory" begin
@@ -50,5 +52,5 @@ end
 
 @testitem "memory mapped reconstruction equals the in-memory one" begin
     file = "$(@__DIR__)/data/test.dat"
-    @test reconstruct(file; mmap=true) == reconstruct(file; mmap=false)
+    @test reconstruct(file; mmap=mktempdir()) == reconstruct(file; mmap=false)
 end
