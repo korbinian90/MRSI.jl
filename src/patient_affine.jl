@@ -18,21 +18,42 @@ Rotation mapping patient-frame (Cor, Sag, Tra) so that `slice_normal` lands on
 zero-in-plane-rotation row direction is perpendicular to the true Sag
 (left-right) axis. `Rotations.rotation_between` instead returns the
 minimal-angle rotation, which leaves an unwanted twist around `slice_normal`
-for oblique slices (validated against a real reference affine to sub-mm on an
-oblique 3 T case; see test/patient_affine.jl).
+for oblique slices.
+
+Ported from `compute_dircos.m` (Part1's MATLAB reco, the reference that wrote
+the validated template affines): its `Phase_new = [0 nz -ny]/norm` is exactly
+`cross([0,1,0], normal)` once `normal` is relabeled from Sag/Cor/Tra into this
+package's Cor/Sag/Tra order. Cross-checked in Julia against that MATLAB
+function directly (not just a port) for transversal-, coronal- and
+sagittal-dominant normals, each at zero and non-zero in-plane rotation; see
+test/patient_affine.jl.
 """
 function slice_basis_rotation(slice_normal)
     normal = slice_normal ./ norm(slice_normal)
     row = cross([0.0, 1.0, 0.0], normal)
     if norm(row) < 1e-6
-        # normal ~ Sag axis (pure sagittal slice): the Sag cross degenerates.
-        # Untested fallback — no reference affine for this case yet.
-        row = cross([0.0, 0.0, 1.0], normal)
+        # normal ≈ Sag axis (pure sagittal slice): compute_dircos.m divides by
+        # the same zero norm and returns NaN, i.e. this is undefined in the
+        # reference implementation too, not just here. Match that: error
+        # instead of guessing a formula with no reference to validate it.
+        error("slice_basis_rotation: slice_normal $slice_normal is parallel to the Sag axis; " *
+              "the row/column basis is undefined for a pure sagittal slice (matches compute_dircos.m's 0/0).")
     end
     row = row ./ norm(row)
     col = cross(normal, row)
     return transpose(hcat(row, col, normal))
 end
+
+"""
+    slice_aligned_rotation(slice_normal, in_plane_rotation)
+
+Full patient (Cor, Sag, Tra) → slice-aligned rotation: `slice_basis_rotation`
+followed by the protocol's in-plane rotation. Shared by fov_shift.jl
+(patient → voxel) and `build_patient_affine` (voxel → patient, via the
+transpose), so the two cannot silently diverge on the same geometry again.
+"""
+slice_aligned_rotation(slice_normal, in_plane_rotation) =
+    RotZ(-in_plane_rotation) * slice_basis_rotation(slice_normal)
 
 """
     build_patient_affine(scan_info; matrix_size=nothing, voxel_size=nothing,
@@ -72,11 +93,9 @@ function build_patient_affine(scan_info;
                                                   Float64(scan_info[:fov_phase])   / matrix_size[2],
                                                   Float64(scan_info[:fov_slice])   / matrix_size[3]))
     end
-    # Same rotation as fov_shift.jl:4-6, but applied in the inverse direction
-    # since we map voxel→patient (fov_shift maps patient→voxel).
-    R1 = slice_basis_rotation(scan_info[:slice_normal])
-    R2 = RotZ(-scan_info[:in_plane_rotation])
-    R  = R2 * R1
+    # Same rotation as fov_shift.jl, but applied in the inverse direction since
+    # we map voxel→patient (fov_shift maps patient→voxel).
+    R = slice_aligned_rotation(scan_info[:slice_normal], scan_info[:in_plane_rotation])
     R_voxel_to_patient = transpose(Matrix(R))   # 3×3 orthogonal → inverse via transpose
 
     # fov_shift.jl:13-14 pairs array axis 1 (x_coordinates) with the rotated

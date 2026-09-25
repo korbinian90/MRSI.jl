@@ -1,9 +1,7 @@
 function fov_shift!(kdata::AbstractArray{T}, info::Circle, gradient_delay_us) where T
     kspace_coordinates = T.(construct_circle_coordinates(info, gradient_delay_us))
 
-    R1 = rotation_between(info[:slice_normal], [0, 0, 1])
-    R2 = RotZ(-info[:in_plane_rotation])
-    R = R2 * R1
+    R = slice_aligned_rotation(info[:slice_normal], info[:in_plane_rotation])
 
     rotated_position = R * info[:position] # (coronal, sagital, transversal)
 
