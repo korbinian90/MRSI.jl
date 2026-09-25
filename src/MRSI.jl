@@ -16,6 +16,7 @@ include("hamming_filter.jl")
 include("frequency_offset_correction.jl")
 include("fourier_transform.jl")
 include("coil_combination.jl")
+include("resize_grid.jl")
 include("coil_compression.jl")
 include("noise_decorrelation.jl")
 include("noise_spectrum.jl")
@@ -39,7 +40,7 @@ export reconstruct, reconstruct_uncombined, reconstruct_like_ICE, reconstruct_de
     write_provenance, reconstruction_plan,
     read_scan_info,
     read_twix_protocol,
-    coil_combine, coil_combine_weights, apply_coil_weights_and_combine,
+    coil_combine, coil_combine_weights, apply_coil_weights_and_combine, resize_grid,
     combine_prescan, combine_patrefscan,
     build_patient_affine,
     calculate_B0, B0_correction_fids!
