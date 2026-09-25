@@ -11,6 +11,30 @@
 ## both files originate from the same DAT, this convention is self-consistent.
 
 """
+    slice_basis_rotation(slice_normal)
+
+Rotation mapping patient-frame (Cor, Sag, Tra) so that `slice_normal` lands on
+`[0, 0, 1]`, matching the scanner's choice of the remaining (row, column) basis: the
+zero-in-plane-rotation row direction is perpendicular to the true Sag
+(left-right) axis. `Rotations.rotation_between` instead returns the
+minimal-angle rotation, which leaves an unwanted twist around `slice_normal`
+for oblique slices (validated against a real reference affine to sub-mm on an
+oblique 3 T case; see test/patient_affine.jl).
+"""
+function slice_basis_rotation(slice_normal)
+    normal = slice_normal ./ norm(slice_normal)
+    row = cross([0.0, 1.0, 0.0], normal)
+    if norm(row) < 1e-6
+        # normal ~ Sag axis (pure sagittal slice): the Sag cross degenerates.
+        # Untested fallback — no reference affine for this case yet.
+        row = cross([0.0, 0.0, 1.0], normal)
+    end
+    row = row ./ norm(row)
+    col = cross(normal, row)
+    return transpose(hcat(row, col, normal))
+end
+
+"""
     build_patient_affine(scan_info; matrix_size=nothing, voxel_size=nothing,
                          axis_convention=:siemens, scan_type=:ONLINE)
 
@@ -50,10 +74,16 @@ function build_patient_affine(scan_info;
     end
     # Same rotation as fov_shift.jl:4-6, but applied in the inverse direction
     # since we map voxel→patient (fov_shift maps patient→voxel).
-    R1 = rotation_between(scan_info[:slice_normal], [0.0, 0.0, 1.0])
+    R1 = slice_basis_rotation(scan_info[:slice_normal])
     R2 = RotZ(-scan_info[:in_plane_rotation])
     R  = R2 * R1
     R_voxel_to_patient = transpose(Matrix(R))   # 3×3 orthogonal → inverse via transpose
+
+    # fov_shift.jl:13-14 pairs array axis 1 (x_coordinates) with the rotated
+    # frame's *second* component and array axis 2 with its first, not the
+    # naive 1:1 order. Match that here so the affine describes the same grid
+    # the reconstruction actually produced.
+    R_voxel_to_patient = R_voxel_to_patient[:, [2, 1, 3]]
 
     vx, vy, vz = voxel_size
     Nx, Ny, Nz = matrix_size
