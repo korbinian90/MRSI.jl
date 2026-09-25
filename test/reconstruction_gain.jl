@@ -1,0 +1,43 @@
+using TestItemRunner
+
+@testitem "reconstruction_gain gives the ratio of two scans of the same FOV" begin
+    using MRSI
+    import MRSI: sort_into_circles, read_first_kspace_coordinate_normalized, construct_circle_coordinates,
+                 density_compensation!, fourier_transform, ScanInfo, read_radii
+    info = MRSI.read_scan_info("$(@__DIR__)/data/test.dat")[:ONLINE]
+
+    # the same acquisition on a coarser matrix: the inner circles of the same FOV
+    function coarser(info, n)
+        low = ScanInfo(deepcopy(info.general), deepcopy(info.individual))
+        low[:n_frequency] = n
+        low[:headers] = filter(h -> h[:circle] <= n ÷ 2, low[:headers])
+        low[:radii] = read_radii(low)
+        return low
+    end
+
+    # centre of the image of a unit-density square with smooth edges through the slice
+    function centre_value(info; ice)
+        n, fov = info[:n_frequency], info[:fov_readout]
+        edge(k) = 140 * sinc(140 * k) * exp(-2pi^2 * 36 * k^2)
+        image = zeros(ComplexF64, n, n)
+        for c in sort_into_circles(info, 1)
+            k = construct_circle_coordinates(read_first_kspace_coordinate_normalized(c), c[:n_points_on_circle], 0.0 + 0im) .* n ./ fov
+            kdata = reshape(ComplexF64.(info[:fov_slice] .* edge.(real.(k)) .* edge.(imag.(k))), :, 1, 1)
+            density_compensation!(kdata, c; ice)
+            image .+= fourier_transform(kdata, c, [0.0im, 0.0im, 0.0im])[:, :, 1, 1]
+        end
+        return real(sum(image[n÷2:n÷2+1, n÷2:n÷2+1])) / 4
+    end
+
+    low = coarser(info, 12)
+    for ice in (true, false)
+        simulated = centre_value(info; ice) / centre_value(low; ice)
+        @test simulated ≈ reconstruction_gain(info; ice) / reconstruction_gain(low; ice) rtol = 0.02
+        # the absolute value only up to the quadrature factor the two share
+        @test centre_value(info; ice) / reconstruction_gain(info; ice) ≈ 1 atol = 0.2
+    end
+    # without the per-point weighting of ice=false the gain is 1 / k_max^2 times the slice
+    k_max = maximum(info[:radii]) * info[:n_frequency] / info[:fov_readout]
+    @test reconstruction_gain(info; ice=true) ≈ info[:fov_slice] / k_max^2
+    @test reconstruction_gain(info) ≈ info[:max_n_points_on_circle] * reconstruction_gain(info; ice=true)
+end

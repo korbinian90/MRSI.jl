@@ -86,3 +86,32 @@ function number_of_points_correction(info; ice=false)
         points_on_circle_ratio(info)
     end
 end
+
+"""
+    reconstruction_gain(info::ScanInfo; ice=false, do_hamming_filter_z=true)
+
+The factor `reconstruct` scales a spin density by, before coil combination. The
+keywords are those of `reconstruct` (`reconstruct_like_ICE` uses `ice=true`).
+
+The density compensation gives each circle the k-space area it stands for, divided by
+the area inside the outermost circle, so the in-plane gain is `1 / k_max^2`, with `k_max`
+the outermost radius in 1/mm. The partition FFT is unnormalised, which adds the partition
+FOV (the slab thickness for a single partition) and the z window at kz = 0. With
+`ice=false` every circle is also weighted by the largest number of points on a circle.
+
+The image of a real object carries a further factor from how the inner circles sample its
+transform, which grows with the object (about +5 to +20 % for one filling half to most of
+the FOV). Scans with the same in-plane FOV share those circles and that factor, so the
+ratio of their gains is what their images differ by, and it is the only use: the raw data
+also carry the receive gain. Two scans combined with the same coil weights keep that
+ratio, which per-scan reference normalisation would otherwise divide out. Not for
+density-weighted acquisitions.
+"""
+function reconstruction_gain(info::ScanInfo; ice=false, do_hamming_filter_z=true)
+    k_max = maximum(info[:radii]) * info[:n_frequency] / info[:fov_readout]
+    points = ice ? 1 : info[:max_n_points_on_circle]
+    n_part = info[:n_part]
+    z_window = applies_z_apodization(do_hamming_filter_z, n_part) || applies_matlab_z_apodization(do_hamming_filter_z, n_part)
+    window_at_kz0 = z_window ? hamming_filter_kernel_z(n_part)[n_part ÷ 2 + 1] : 1.0
+    return info[:fov_slice] * window_at_kz0 * points / k_max^2
+end
