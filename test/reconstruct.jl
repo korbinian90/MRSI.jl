@@ -123,3 +123,18 @@ end
     @test occursin("density_weighted=true", record)   # the reproduction command keeps the override
 end
 
+
+@testitem "fov_shift_rotation threads through to fov_shift! and defaults to :siemens" begin
+    file = "$(@__DIR__)/data/test.dat"
+    scan_info = MRSI.read_scan_info(file)
+    online_only = MRSI.MeasurementInfo(Dict(:ONLINE => scan_info[:ONLINE]))
+    scan_info[:slice_normal] = [0.10411584125907071, 0.9891004919611717, 0.10411584125907071]  # oblique enough to matter
+    scan_info[:in_plane_rotation] = 0.3
+
+    default = MRSI.reconstruct_repetition(online_only, 1; combine=false)
+    explicit_siemens = MRSI.reconstruct_repetition(online_only, 1; combine=false, fov_shift_rotation=:siemens)
+    legacy = MRSI.reconstruct_repetition(online_only, 1; combine=false, fov_shift_rotation=:ice_legacy)
+
+    @test default == explicit_siemens   # default matches the explicit, physically-correct setting
+    @test default != legacy             # and is not just ignoring the keyword
+end

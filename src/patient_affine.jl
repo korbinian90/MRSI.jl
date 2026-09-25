@@ -11,35 +11,87 @@
 ## both files originate from the same DAT, this convention is self-consistent.
 
 """
+    siemens_orientation_class(sag, cor, tra)
+
+Classify a slice normal (Siemens PCS Sag/Cor/Tra components) as `:sagittal`,
+`:coronal` or `:transverse`. Reimplements the tie-breaking of the scanner's
+The scanner's rule, following spec2nii's Python transcription
+(`spec2nii/GSL/gslfunctions.py::class_ori`, BSD-3-Clause,
+https://github.com/wexeee/spec2nii) — not copied, but the same branch
+structure so it can be checked against spec2nii's own output.
+"""
+function siemens_orientation_class(sag, cor, tra)
+    abs_sag, abs_cor, abs_tra = abs(sag), abs(cor), abs(tra)
+    eq_sag_cor = isapprox(abs_sag, abs_cor; rtol=1e-5, atol=1e-8)
+    eq_sag_tra = isapprox(abs_sag, abs_tra; rtol=1e-5, atol=1e-8)
+    eq_cor_tra = isapprox(abs_cor, abs_tra; rtol=1e-5, atol=1e-8)
+
+    if (eq_sag_cor && eq_sag_tra) ||
+       (eq_sag_cor && (abs_sag < abs_tra)) ||
+       (eq_sag_tra && (abs_sag > abs_cor)) ||
+       (eq_cor_tra && (abs_cor > abs_sag)) ||
+       ((abs_sag > abs_cor) && (abs_sag < abs_tra)) ||
+       ((abs_sag < abs_cor) && (abs_cor < abs_tra)) ||
+       ((abs_sag < abs_tra) && (abs_tra > abs_cor)) ||
+       ((abs_cor < abs_tra) && (abs_tra > abs_sag))
+        return :transverse
+    elseif (eq_sag_cor && (abs_sag > abs_tra)) ||
+           (eq_sag_tra && (abs_sag < abs_cor)) ||
+           ((abs_sag < abs_cor) && (abs_cor > abs_tra)) ||
+           ((abs_sag > abs_tra) && (abs_sag < abs_cor)) ||
+           ((abs_sag < abs_tra) && (abs_tra < abs_cor))
+        return :coronal
+    elseif (eq_cor_tra && (abs_cor < abs_sag)) ||
+           ((abs_sag > abs_cor) && (abs_sag > abs_tra)) ||
+           ((abs_cor > abs_tra) && (abs_cor < abs_sag)) ||
+           ((abs_cor < abs_tra) && (abs_tra < abs_sag))
+        return :sagittal
+    else
+        error("siemens_orientation_class: no case matched for (sag=$sag, cor=$cor, tra=$tra)")
+    end
+end
+
+"""
     slice_basis_rotation(slice_normal)
 
 Rotation mapping patient-frame (Cor, Sag, Tra) so that `slice_normal` lands on
-`[0, 0, 1]`, matching the scanner's choice of the remaining (row, column) basis: the
-zero-in-plane-rotation row direction is perpendicular to the true Sag
-(left-right) axis. `Rotations.rotation_between` instead returns the
-minimal-angle rotation, which leaves an unwanted twist around `slice_normal`
-for oblique slices.
+`[0, 0, 1]`, matching the scanner's choice of the remaining (row, column) basis.
+`Rotations.rotation_between` instead returns the minimal-angle rotation,
+which leaves an unwanted twist around `slice_normal` for oblique slices.
 
-Ported from `compute_dircos.m` (Part1's MATLAB reco, the reference that wrote
-the validated template affines): its `Phase_new = [0 nz -ny]/norm` is exactly
-`cross([0,1,0], normal)` once `normal` is relabeled from Sag/Cor/Tra into this
-package's Cor/Sag/Tra order. Cross-checked in Julia against that MATLAB
-function directly (not just a port) for transversal-, coronal- and
-sagittal-dominant normals, each at zero and non-zero in-plane rotation; see
-test/patient_affine.jl.
+Reimplements the scanner's slice-orientation rule (the Siemens function that actually
+computes phase/read from the slice normal, via `siemens_orientation_class`),
+again following spec2nii's `calc_prs` as the checkable reference, not a
+verbatim copy. This has one formula per dominant axis (transverse/coronal/
+sagittal); an earlier version of this function only implemented the
+transverse formula (it happens to be all that Part1's MATLAB reco,
+`compute_dircos.m`, implements too — validated to be exactly the scanner's
+transverse branch), which aborted or was wrong for coronal- and
+sagittal-dominant normals. Every branch's denominator is guaranteed nonzero
+for a unit normal (whichever pair of components a branch divides by, that
+branch is never chosen when both are ~0), so unlike the transverse-only
+formula this has no degenerate case to guard.
+
+Cross-checked in Julia against spec2nii's `class_ori`/`calc_prs` directly
+(not just a port) for transverse-, coronal- and sagittal-dominant normals,
+exactly and near sagittal (both signs), each at zero and non-zero in-plane
+rotation; see test/patient_affine.jl.
 """
 function slice_basis_rotation(slice_normal)
     normal = slice_normal ./ norm(slice_normal)
-    row = cross([0.0, 1.0, 0.0], normal)
-    if norm(row) < 1e-6
-        # normal ≈ Sag axis (pure sagittal slice): compute_dircos.m divides by
-        # the same zero norm and returns NaN, i.e. this is undefined in the
-        # reference implementation too, not just here. Match that: error
-        # instead of guessing a formula with no reference to validate it.
-        error("slice_basis_rotation: slice_normal $slice_normal is parallel to the Sag axis; " *
-              "the row/column basis is undefined for a pure sagittal slice (matches compute_dircos.m's 0/0).")
+    cor, sag, tra = normal[1], normal[2], normal[3]
+    orientation = siemens_orientation_class(sag, cor, tra)
+    row_sct = if orientation === :transverse
+        denom = sqrt(cor^2 + tra^2)
+        [0.0, tra / denom, -cor / denom]
+    elseif orientation === :coronal
+        denom = sqrt(sag^2 + cor^2)
+        [cor / denom, -sag / denom, 0.0]
+    else # :sagittal
+        denom = sqrt(sag^2 + cor^2)
+        [-cor / denom, sag / denom, 0.0]
     end
-    row = row ./ norm(row)
+    row = [row_sct[2], row_sct[1], row_sct[3]]  # relabel (Sag,Cor,Tra) -> (Cor,Sag,Tra)
     col = cross(normal, row)
     return transpose(hcat(row, col, normal))
 end

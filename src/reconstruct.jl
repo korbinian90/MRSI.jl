@@ -18,6 +18,7 @@ Set `gradient_delay_us=[12.42+10.27im, 12.38+10.75im, 10.14+8.99im]` (default, l
 Set `do_hamming_filter=true` (default) to apply a Hamming filter in-plane.
 Set `do_hamming_filter_z` to `true`/`:ice` (default, per-partition scalar in k-space), `:matlab` (post-FT, pre-coil-combine), or `false` to disable.
 Set `do_fov_shift=true` (default) to apply FOV shift correction.
+Set `fov_shift_rotation=:siemens` (default, Siemens-correct) or `:ice_legacy` (current scanner ICE builds' rotation, for bit-parity checks; see `fov_shift!`).
 Set `do_freq_cor=true` (default) to apply frequency correction.
 Set `unalias_lipids=true` (default) to roll lipids that alias above water at their true frequency; only acts when the spectrum does not reach 1.3 ppm.
 Set `larmor_frequency` to reconstruct as if measured at that Larmor frequency in Hz (a test hook: 7 T data with the 10.5 T frequency gets the 10.5 T ppm scale).
@@ -179,11 +180,11 @@ const GRADIENT_DELAY_US = [12.42 + 10.27im, 12.38 + 10.75im, 10.14 + 8.99im]
 const NO_GRADIENT_DELAY_US = [0.0 + 0.0im, 0.0 + 0.0im, 0.0 + 0.0im]
 
 # Returns [n_freq, n_phase, n_points, n_channels]
-function reconstruct(c::Circle; datatype=ComplexF32, channel_mixing_matrix=I(c[:n_channels]), ice=false, do_fov_shift=true, do_freq_cor=true, do_dens_comp=true, do_hamming_filter=true, do_hamming_filter_z=true, effective_area=true, conj_in_beginning=true, gradient_delay_us=GRADIENT_DELAY_US, frequency_offset_correction_fill_factor=2, unalias_lipids=true, frequency_drift=nothing, kw...)
+function reconstruct(c::Circle; datatype=ComplexF32, channel_mixing_matrix=I(c[:n_channels]), ice=false, do_fov_shift=true, do_freq_cor=true, do_dens_comp=true, do_hamming_filter=true, do_hamming_filter_z=true, effective_area=true, conj_in_beginning=true, gradient_delay_us=GRADIENT_DELAY_US, frequency_offset_correction_fill_factor=2, unalias_lipids=true, frequency_drift=nothing, fov_shift_rotation::Symbol=:siemens, kw...)
     kdata = read_data(c, channel_mixing_matrix, frequency_drift, datatype)
 
     if do_fov_shift
-        fov_shift!(kdata, c, gradient_delay_us)
+        fov_shift!(kdata, c, gradient_delay_us; fov_shift_rotation)
     end
     if conj_in_beginning
         kdata = conj.(kdata)

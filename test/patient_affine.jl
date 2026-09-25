@@ -77,20 +77,15 @@ end
 
 @testitem "slice_basis_rotation: maps the normal onto [0,0,1] and stays orthonormal" begin
     using LinearAlgebra
-    for normal in ([0.0, 0.0, 1.0], [0.479084, 0.039831, 0.876865], [1.0, 0.0, 0.0])
+    # includes exactly coronal ([1,0,0]) and exactly sagittal ([0,±1,0]) in this
+    # package's (Cor,Sag,Tra) order: the full dominant-axis rule (unlike the
+    # transverse-only formula it replaced) has no degenerate case for either.
+    for normal in ([0.0, 0.0, 1.0], [0.479084, 0.039831, 0.876865], [1.0, 0.0, 0.0],
+                   [0.0, 1.0, 0.0], [0.0, -1.0, 0.0])
         R = MRSI.slice_basis_rotation(normal)
         @test R * (normal ./ norm(normal)) ≈ [0.0, 0.0, 1.0] atol=1e-8
         @test R * transpose(R) ≈ I(3) atol=1e-8
     end
-end
-
-@testitem "slice_basis_rotation: pure sagittal is undefined, same as compute_dircos.m" begin
-    # compute_dircos.m's Phase_new = [0 nz -ny]/sqrt(ny^2+nz^2) divides by zero
-    # for a pure sagittal normal (MATLAB returns [NaN NaN NaN], not an error).
-    # Match that this is genuinely undefined in the validated reference, rather
-    # than silently returning an unvalidated guess.
-    @test_throws ErrorException MRSI.slice_basis_rotation([0.0, 1.0, 0.0])
-    @test_throws ErrorException MRSI.slice_basis_rotation([0.0, -1.0, 0.0])
 end
 
 @testsnippet DircosMatlab begin
@@ -101,6 +96,12 @@ end
     # SignalAnalysis/dircos/compute_dircos.m, MATLAB R2026a), not a Julia port of it.
     # normal/phase/read are in that function's native (Sag, Cor, Tra) axis order;
     # to_cst() relabels into this package's (Cor, Sag, Tra) order before comparing.
+    #
+    # Only genuinely transverse-dominant cases: compute_dircos.m has no dominant-
+    # axis branch, it applies the transverse formula unconditionally (see
+    # patient_affine.jl's slice_basis_rotation docstring), so it is not a
+    # reference for coronal-/sagittal-dominant normals — those are covered
+    # against spec2nii's full Siemens rule in the Spec2niiCases testitems below.
     to_cst(v) = [v[2], v[1], v[3]]
 
     dircos_cases = [
@@ -110,14 +111,10 @@ end
         (name="tra_tilt_to_cor",   theta=0.3, n=[0, 0.301131367937097, 0.953582665134142], phase=[0.29552020666134, 0.910992315400289, -0.287681783810618], read=[-0.955336489125606, 0.281802946269113, -0.0889904040849829]),
         (name="tra_tilt_to_sag",   theta=0.0, n=[0.301131367937097, 0, 0.953582665134142], phase=[0, 1, -0], read=[-0.953582665134142, 0, 0.301131367937097]),
         (name="tra_tilt_to_sag",   theta=0.3, n=[0.301131367937097, 0, 0.953582665134142], phase=[0.281802946269113, 0.955336489125606, -0.0889904040849829], read=[-0.910992315400289, 0.29552020666134, 0.287681783810618]),
-        (name="coronal_dominant",  theta=0.0, n=[0.206284249251759, 0.928279121632914, 0.309426373877638], phase=[0, 0.316227766016838, -0.948683298050514], read=[-0.978492109580163, 0.195698421916033, 0.0652328073053442]),
-        (name="coronal_dominant",  theta=0.3, n=[0.206284249251759, 0.928279121632914, 0.309426373877638], phase=[0.28916419043962, 0.244271085662636, -0.925589383947653], read=[-0.934789216603421, 0.280409538086034, -0.218035803189154]),
-        (name="sagittal_dominant", theta=0.0, n=[0.928279121632914, 0.206284249251759, 0.309426373877638], phase=[0, 0.832050294337844, -0.554700196225229], read=[-0.371884218998905, 0.514916610921561, 0.772374916382341]),
-        (name="sagittal_dominant", theta=0.3, n=[0.928279121632914, 0.206284249251759, 0.309426373877638], phase=[0.109899301252647, 0.642719743695746, -0.758177732888439], read=[-0.355274564139632, 0.737806302205608, 0.573952824281824]),
     ]
 end
 
-@testitem "slice_aligned_rotation matches compute_dircos.m for every dominant axis and a tilted in-plane rotation" setup = [DircosMatlab] begin
+@testitem "slice_aligned_rotation matches compute_dircos.m on transverse-dominant normals" setup = [DircosMatlab] begin
     # R's rows equal (+Phase, -Read, +normal) once relabeled into (Cor,Sag,Tra); the
     # sign on the Read row is this package's fixed convention (absorbed into the
     # axis-swap and :ras P-matrix already validated against real reference affines in the
@@ -148,4 +145,213 @@ end
     R_old = Matrix(RotZ(-theta) * MRSI.rotation_between(n, [0.0, 0.0, 1.0]))
     shift_error_mm = norm((R_fixed - R_old) * position)
     @test shift_error_mm > 0.5   # not sub-voxel for this geometry: the old code did misplace data
+end
+
+@testsnippet Spec2niiCases begin
+    using LinearAlgebra
+    using Rotations
+
+    to_cst(v) = [v[2], v[1], v[3]]  # (Sag,Cor,Tra) -> (Cor,Sag,Tra)
+
+    # Ground truth computed by running spec2nii's GSL/gslfunctions.py::calc_prs
+    # directly (pip install spec2nii; not a Julia port), which reimplements the scanner's
+    # the scanner's slice-orientation rule with the full transverse/coronal/sagittal
+    # branching. gp/gr are its (Sag,Cor,Tra)-order phase/read outputs. Covers every
+    # dominant axis, and exactly and near sagittal (both signs), where the
+    # transverse-only formula this replaced divided by zero.
+    slice_cases = [
+        (name="pure_transversal", theta=0.0, n=[0.0, 0.0, 1.0], gp=[0.0, 1.0, -0.0], gr=[-1.0, 0.0, 0.0]),
+        (name="pure_transversal", theta=0.3, n=[0.0, 0.0, 1.0], gp=[0.29552020666133955, 0.955336489125606, -0.0], gr=[-0.955336489125606, 0.29552020666133955, 0.0]),
+        (name="tra_tilt_to_cor", theta=0.0, n=[0.0, 0.301131367937097, 0.953582665134142], gp=[0.0, 0.9535826651341418, -0.30113136793709694], gr=[-1.0000000000000002, 0.0, 0.0]),
+        (name="tra_tilt_to_cor", theta=0.3, n=[0.0, 0.301131367937097, 0.953582665134142], gp=[0.2955202066613396, 0.9109923154002895, -0.28768178381061726], gr=[-0.9553364891256063, 0.2818029462691127, -0.0889904040849828]),
+        (name="tra_tilt_to_sag", theta=0.0, n=[0.301131367937097, 0.0, 0.953582665134142], gp=[0.0, 1.0, -0.0], gr=[-0.953582665134142, 0.0, 0.301131367937097]),
+        (name="tra_tilt_to_sag", theta=0.3, n=[0.301131367937097, 0.0, 0.953582665134142], gp=[0.2818029462691126, 0.955336489125606, -0.08899040408498278], gr=[-0.9109923154002897, 0.29552020666133977, 0.2876817838106173]),
+        (name="coronal_dominant", theta=0.0, n=[0.10411584125907071, 0.9891004919611717, 0.10411584125907071], gp=[0.994505452921406, -0.10468478451804275, 0.0], gr=[0.010899344407120561, 0.10354377186764532, -0.9945651771497511]),
+        (name="coronal_dominant", theta=0.3, n=[0.10411584125907071, 0.9891004919611717, 0.10411584125907071], gp=[0.9468663712985412, -0.1306084713671587, 0.2939141066894662], gr=[0.30430899839283226, 0.06798267433178919, -0.9501444045448296]),
+        (name="sagittal_dominant", theta=0.0, n=[0.9891004919611717, 0.10411584125907071, 0.10411584125907071], gp=[-0.10468478451804275, 0.994505452921406, 0.0], gr=[-0.10354377186764532, -0.010899344407120561, 0.9945651771497511]),
+        (name="sagittal_dominant", theta=0.3, n=[0.9891004919611717, 0.10411584125907071, 0.10411584125907071], gp=[-0.0694099176455164, 0.9533083243218721, -0.2939141066894662], gr=[-0.12985561264192877, 0.28348391555349356, 0.9501444045448296]),
+        (name="exactly_sagittal_pos", theta=0.0, n=[1.0, 0.0, 0.0], gp=[-0.0, 1.0, 0.0], gr=[0.0, -0.0, 1.0]),
+        (name="exactly_sagittal_pos", theta=0.3, n=[1.0, 0.0, 0.0], gp=[-0.0, 0.955336489125606, -0.29552020666133955], gr=[-0.0, 0.29552020666133955, 0.955336489125606]),
+        (name="exactly_sagittal_neg", theta=0.0, n=[-1.0, 0.0, 0.0], gp=[-0.0, -1.0, 0.0], gr=[0.0, 0.0, 1.0]),
+        (name="exactly_sagittal_neg", theta=0.3, n=[-1.0, 0.0, 0.0], gp=[-0.0, -0.955336489125606, -0.29552020666133955], gr=[0.0, -0.29552020666133955, 0.955336489125606]),
+        (name="near_sagittal_pos", theta=0.0, n=[0.9999999999999951, 0.0, 9.99999999999995e-08], gp=[0.0, 1.0, 0.0], gr=[-9.99999999999995e-08, 0.0, 0.9999999999999951]),
+        (name="near_sagittal_pos", theta=0.3, n=[0.9999999999999951, 0.0, 9.99999999999995e-08], gp=[2.955202066613381e-08, 0.955336489125606, -0.2955202066613381], gr=[-9.553364891256012e-08, 0.2955202066613396, 0.9553364891256013]),
+        (name="near_sagittal_neg", theta=0.0, n=[-0.9999999999999951, 0.0, 9.99999999999995e-08], gp=[-0.0, -1.0, 0.0], gr=[9.99999999999995e-08, 0.0, 0.9999999999999951]),
+        (name="near_sagittal_neg", theta=0.3, n=[-0.9999999999999951, 0.0, 9.99999999999995e-08], gp=[-2.955202066613381e-08, -0.955336489125606, -0.2955202066613381], gr=[9.553364891256012e-08, -0.2955202066613396, 0.9553364891256013]),
+    ]
+end
+
+@testitem "slice_aligned_rotation matches spec2nii's Siemens calc_prs on every dominant axis" setup = [Spec2niiCases] begin
+    for c in slice_cases
+        n, phase, read = to_cst(c.n), to_cst(c.gp), to_cst(c.gr)
+        R = Matrix(MRSI.slice_aligned_rotation(n, c.theta))
+        @test R[1, :] ≈ phase atol=1e-9
+        @test R[2, :] ≈ -read atol=1e-9
+        @test R[3, :] ≈ n atol=1e-9
+    end
+end
+
+@testitem "siemens_orientation_class matches spec2nii's class_ori" setup = [Spec2niiCases] begin
+    expected = Dict(
+        "pure_transversal" => :transverse, "tra_tilt_to_cor" => :transverse, "tra_tilt_to_sag" => :transverse,
+        "coronal_dominant" => :coronal, "sagittal_dominant" => :sagittal,
+        "exactly_sagittal_pos" => :sagittal, "exactly_sagittal_neg" => :sagittal,
+        "near_sagittal_pos" => :sagittal, "near_sagittal_neg" => :sagittal,
+    )
+    for c in slice_cases
+        sag, cor, tra = c.n[1], c.n[2], c.n[3]
+        @test MRSI.siemens_orientation_class(sag, cor, tra) == expected[c.name]
+    end
+end
+
+@testsnippet FovShiftEndToEnd begin
+    using LinearAlgebra
+    using Rotations
+
+    # Reconstructs the bundled test.dat's real circles (real trajectory, real
+    # gradient-delay-free k-space geometry) with synthetic flat kdata (a point
+    # object referenced at wherever fov_shift! itself anchors zero position),
+    # onto a square n_frequency x n_frequency grid, with scan_info overridden to
+    # a deliberately oblique, rotated, off-isocenter geometry.
+    function point_image(circles, on, n_frequency, position, slice_normal, in_plane_rotation, fov_shift_rotation)
+        on[:n_frequency] = n_frequency
+        on[:position] = position
+        on[:slice_normal] = slice_normal
+        on[:in_plane_rotation] = in_plane_rotation
+        gradient_delay_us = MRSI.NO_GRADIENT_DELAY_US
+        image = zeros(ComplexF32, n_frequency, n_frequency)
+        for circle in circles
+            kdata = ones(ComplexF32, circle[:n_points_on_circle])
+            MRSI.fov_shift!(kdata, circle, gradient_delay_us; fov_shift_rotation)
+            image .+= MRSI.fourier_transform(kdata, circle, gradient_delay_us)
+        end
+        return image
+    end
+
+    peak_index(image) = (p = argmax(abs.(image)); [p[1] - 1.0, p[2] - 1.0])  # 0-indexed
+
+    # Circles are sorted at the DAT's real n_frequency=16 (fixes how many real
+    # circles exist); the grid size reconstructed onto is then varied
+    # independently via on[:n_frequency], so the same 8 real circles stand in
+    # for both a CSI-sized (16) and a prescan-sized (32, larger, matching how a
+    # PATREFANDIMASCAN's own grid differs from ONLINE's) reconstruction.
+    info0 = MRSI.read_scan_info("$(@__DIR__)/data/test.dat")
+    on0 = info0[:ONLINE]
+    circles0 = MRSI.sort_into_circles(on0, 1)
+
+    slice_normal = [0.9891004919611718, 0.10411584125907072, 0.10411584125907072]  # coronal-dominant (Cor,Sag,Tra): a 96 deg rotation_between twist
+    in_plane_rotation = 0.3
+    position_a = [30.0, -20.0, 5.0]
+    offset = [40.0, -30.0, 15.0]  # mm, all three patient axes
+    position_b = position_a .+ offset
+end
+
+@testitem "fov_shift! places an off-centre object where build_patient_affine predicts (CSI and prescan grid sizes)" setup = [FovShiftEndToEnd] begin
+    for n_frequency in (16, 32), axis_convention in (:siemens, :lps, :ras)
+        info0[:slice_normal] = slice_normal
+        info0[:in_plane_rotation] = in_plane_rotation
+        aff = MRSI.build_patient_affine(info0; matrix_size=(n_frequency, n_frequency, 1),
+            voxel_size=(220.0 / n_frequency, 220.0 / n_frequency, 1.0), axis_convention)
+        to_conv(v) = axis_convention === :siemens ? v :
+                     axis_convention === :lps ? [v[2], v[1], v[3]] : [-v[2], -v[1], v[3]]
+        expected_delta = (inv(aff[1:3, 1:3]) * to_conv(offset))[1:2]
+
+        image_a = point_image(circles0, on0, n_frequency, position_a, slice_normal, in_plane_rotation, :siemens)
+        image_b = point_image(circles0, on0, n_frequency, position_b, slice_normal, in_plane_rotation, :siemens)
+        observed_delta = peak_index(image_b) .- peak_index(image_a)
+
+        # Discrete-argmax rounding on a small test grid, well under the several-
+        # voxel error the old rotation left (see the :ice_legacy testitem below).
+        @test maximum(abs.(observed_delta .- expected_delta)) < 1.0
+    end
+end
+
+@testitem "fov_shift_rotation=:ice_legacy would fail the placement test above" setup = [FovShiftEndToEnd] begin
+    # Same geometry as the :siemens testitem, proving that testitem is not
+    # vacuous: the pre-orientation-fix rotation (still available as :ice_legacy for
+    # bit-parity with an unpatched scanner ICE build) misplaces the same
+    # object by several voxels, comfortably outside the < 1.0 voxel tolerance
+    # used to accept :siemens.
+    n_frequency = 32
+    info0[:slice_normal] = slice_normal
+    info0[:in_plane_rotation] = in_plane_rotation
+    aff = MRSI.build_patient_affine(info0; matrix_size=(n_frequency, n_frequency, 1),
+        voxel_size=(220.0 / n_frequency, 220.0 / n_frequency, 1.0))
+    expected_delta = (inv(aff[1:3, 1:3]) * offset)[1:2]
+
+    image_a = point_image(circles0, on0, n_frequency, position_a, slice_normal, in_plane_rotation, :ice_legacy)
+    image_b = point_image(circles0, on0, n_frequency, position_b, slice_normal, in_plane_rotation, :ice_legacy)
+    observed_delta = peak_index(image_b) .- peak_index(image_a)
+
+    @test maximum(abs.(observed_delta .- expected_delta)) > 1.0
+end
+
+@testitem "fov_shift_rotation=:ice_legacy reproduces the pre-orientation-fix rotation bit for bit" setup = [FovShiftEndToEnd] begin
+    # Literal reimplementation of origin/main's fov_shift.jl R1/R2/R (before the
+    # orientation fix), inlined here (not calling slice_aligned_rotation) so this fails
+    # if :ice_legacy or the pre-fix formula it must match ever drift apart.
+    n = slice_normal
+    theta = in_plane_rotation
+    R_pre_fix = RotZ(-theta) * MRSI.rotation_between(n, [0.0, 0.0, 1.0])
+
+    n_frequency = 16
+    circle = circles0[1]
+    on0[:n_frequency] = n_frequency
+    on0[:position] = position_a
+    on0[:slice_normal] = n
+    on0[:in_plane_rotation] = theta
+    gradient_delay_us = MRSI.NO_GRADIENT_DELAY_US
+
+    kdata_legacy = ones(ComplexF32, circle[:n_points_on_circle])
+    MRSI.fov_shift!(kdata_legacy, circle, gradient_delay_us; fov_shift_rotation=:ice_legacy)
+
+    kdata_manual = ones(ComplexF32, circle[:n_points_on_circle])
+    kspace_coordinates = ComplexF32.(MRSI.construct_circle_coordinates(circle, gradient_delay_us))
+    rotated_position = R_pre_fix * circle[:position]
+    x_coordinates = real.(kspace_coordinates)
+    y_coordinates = imag.(kspace_coordinates)
+    kdata_manual .*= MRSI.calc_shift.(-x_coordinates, rotated_position[2], circle[:n_frequency], circle[:fov_readout]) .*
+                      MRSI.calc_shift.(y_coordinates, rotated_position[1], circle[:n_frequency], circle[:fov_phase])
+
+    @test kdata_legacy == kdata_manual
+end
+
+@testitem "fov_shift! scales by the scan's own n_frequency, not the general n_phase_encoding" setup = [FovShiftEndToEnd] begin
+    # The prescan (PATREFANDIMASCAN) has its own n_frequency (e.g. 128) next to a
+    # different, protocol-wide n_phase_encoding (scaninfo.jl general dict, not
+    # scan-type-specific — e.g. ONLINE's 64). Before the fix, fov_shift1 used
+    # info[:n_phase_encoding] unconditionally, so reconstructing a
+    # PATREFANDIMASCAN circle picked up ONLINE's phase-encoding count instead
+    # of its own grid size. x_coordinates is itself normalised by n_frequency
+    # (read_calc_kspace_trajectory.jl, via max_r), so the fixed code's shift is
+    # exactly invariant to n_frequency (len and the coordinate's own scale
+    # cancel) — changing n_frequency alone is therefore not a way to observe
+    # the bug; the mismatch between n_frequency and n_phase_encoding is.
+    circle = circles0[1]
+    on0[:n_frequency] = 128  # a prescan-sized grid
+    on0[:position] = position_a
+    on0[:slice_normal] = slice_normal
+    on0[:in_plane_rotation] = in_plane_rotation
+    gradient_delay_us = MRSI.NO_GRADIENT_DELAY_US
+
+    kspace_coordinates = ComplexF32.(MRSI.construct_circle_coordinates(circle, gradient_delay_us))
+    x_coordinates = real.(kspace_coordinates)
+    y_coordinates = imag.(kspace_coordinates)
+    R = MRSI.slice_aligned_rotation(circle[:slice_normal], circle[:in_plane_rotation])
+    rotated_position = R * circle[:position]
+    # Manual reproduction of the pre-fix formula: len=n_phase_encoding for axis 1.
+    pre_fix(n_phase_encoding) = ones(ComplexF32, circle[:n_points_on_circle]) .*
+        MRSI.calc_shift.(-x_coordinates, rotated_position[2], n_phase_encoding, circle[:fov_readout]) .*
+        MRSI.calc_shift.(y_coordinates, rotated_position[1], circle[:n_frequency], circle[:fov_phase])
+
+    on0[:n_phase_encoding] = 64  # stale ONLINE-sized mismatch (the real prescan bug)
+    kdata_fixed = ones(ComplexF32, circle[:n_points_on_circle])
+    MRSI.fov_shift!(kdata_fixed, circle, gradient_delay_us)
+    @test kdata_fixed != pre_fix(64)              # the mismatch really mattered pre-fix
+    @test kdata_fixed ≈ pre_fix(circle[:n_frequency])  # the fix is exactly "use n_frequency instead"
+
+    on0[:n_phase_encoding] = 128  # a self-consistent scan (n_phase_encoding == n_frequency, as in every real DAT seen so far)
+    kdata_fixed2 = ones(ComplexF32, circle[:n_points_on_circle])
+    MRSI.fov_shift!(kdata_fixed2, circle, gradient_delay_us)
+    @test kdata_fixed2 ≈ pre_fix(128)             # no mismatch left: old and new formulas agree
 end
