@@ -56,6 +56,20 @@ function check_B0_reference(do_B0_correction, has_refscan)
 end
 
 """
+Shared by `validate(plan)` (checked once, before any reconstruction runs) and
+the `reconstruct`/`reconstruct_density_weighted` entry points that build a
+`Circle` directly, bypassing the plan (e.g. `reconstruct_uncombined`,
+`reconstruct_deuterium`): without this, a typo like `:ice_lecacy` only
+surfaces inside `fov_shift!`, deep in the per-circle threaded loop, as a
+`TaskFailedException` instead of a plain `ArgumentError`.
+"""
+function check_fov_shift_rotation(fov_shift_rotation)
+    fov_shift_rotation in (:siemens, :ice_legacy) ||
+        throw(ArgumentError("fov_shift_rotation must be :siemens or :ice_legacy, got $(repr(fov_shift_rotation))"))
+    return nothing
+end
+
+"""
     applies_noise_decorrelation(do_noise_decorrelation, has_noisadjscan)
 
 Whether noise decorrelation runs. The NOISADJSCAN is optional, so `:auto` decorrelates
@@ -215,8 +229,7 @@ end
 function validate(plan::ReconstructionPlan)
     plan.combine_method in (:musical, :phase_only) ||
         throw(ArgumentError("combine_method must be :musical or :phase_only, got $(repr(plan.combine_method))"))
-    plan.fov_shift_rotation in (:siemens, :ice_legacy) ||
-        throw(ArgumentError("fov_shift_rotation must be :siemens or :ice_legacy, got $(repr(plan.fov_shift_rotation))"))
+    check_fov_shift_rotation(plan.fov_shift_rotation)
     plan.do_hamming_filter_z in (true, false, :ice, :matlab) ||
         throw(ArgumentError("do_hamming_filter_z must be true, false, :ice or :matlab, got $(repr(plan.do_hamming_filter_z))"))
     isnothing(plan.lipid_decon) || plan.lipid_decon in (:L1, :L2) ||

@@ -107,6 +107,7 @@ accumulation and the slice transform differ. Returns `(nx, ny, n_part, n_fid, n_
 """
 function reconstruct_density_weighted(info::ScanInfo; datatype=ComplexF32, mmap=:auto, i_rep=1,
         z_weighting=:none, effective_area=false, do_hamming_filter=false, do_hamming_filter_z=false, kw...)
+    check_fov_shift_rotation(get(kw, :fov_shift_rotation, :siemens))
     if do_hamming_filter_z !== false
         @warn "do_hamming_filter_z is not applicable to a density-weighted acquisition (the sampling density is the apodization); disabling it"
     end

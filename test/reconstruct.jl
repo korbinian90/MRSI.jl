@@ -138,3 +138,14 @@ end
     @test default == explicit_siemens   # default matches the explicit, physically-correct setting
     @test default != legacy             # and is not just ignoring the keyword
 end
+
+@testitem "fov_shift_rotation is rejected up front, not inside the threaded per-circle loop" begin
+    file = "$(@__DIR__)/data/test.dat"
+    scan_info = MRSI.read_scan_info(file)
+    online_only = MRSI.MeasurementInfo(Dict(:ONLINE => scan_info[:ONLINE]))
+
+    # Before this was checked eagerly, a typo only surfaced deep inside
+    # fov_shift! via Threads.@threads, wrapped as a TaskFailedException.
+    @test_throws ArgumentError MRSI.reconstruct(online_only[:ONLINE]; fov_shift_rotation=:ice_lecacy)
+    @test_throws ArgumentError MRSI.reconstruct_repetition(online_only, 1; fov_shift_rotation=:bogus)
+end

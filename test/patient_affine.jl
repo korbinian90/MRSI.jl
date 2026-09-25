@@ -223,6 +223,30 @@ end
     @test R[2, :] ≈ [-0.7071067811865475, 0.0, 0.7071067811865476] atol=1e-9  # -gr, relabelled
 end
 
+@testitem "siemens_orientation_class: an additional near-tie in the same classification band" begin
+    # A second, less extreme near-tie than the one-ulp case above (Cor,Sag,Tra
+    # normal [0.70710679, 0.0, 0.70710678], 1e-8 apart before normalising, still
+    # inside spec2nii's np.isclose default band so it is not usable as a
+    # reference here either). gp/gr are hand-derived from the coronal formula
+    # directly (denom=sqrt(sag^2+cor^2), gp=[cor,-sag,0]/denom, gr=cross(gs,gp)
+    # in (Sag,Cor,Tra)), not by calling slice_basis_rotation/slice_aligned_rotation.
+    using LinearAlgebra
+    n = [0.70710679, 0.0, 0.70710678] ./ norm([0.70710679, 0.0, 0.70710678])  # (Cor,Sag,Tra)
+    cor, sag, tra = n[1], n[2], n[3]
+    @test MRSI.siemens_orientation_class(sag, cor, tra) == :coronal
+
+    denom = sqrt(sag^2 + cor^2)
+    gp = [cor / denom, -sag / denom, 0.0]        # (Sag,Cor,Tra)
+    gr = cross([sag, cor, tra], gp)
+    expected_row1 = [gp[2], gp[1], gp[3]]        # relabel (Sag,Cor,Tra) -> (Cor,Sag,Tra)
+    expected_row2 = -[gr[2], gr[1], gr[3]]
+
+    R = Matrix(MRSI.slice_aligned_rotation(n, 0.0))
+    @test R[1, :] ≈ expected_row1 atol=1e-9
+    @test R[2, :] ≈ expected_row2 atol=1e-9
+    @test R[3, :] ≈ n atol=1e-9
+end
+
 @testsnippet FovShiftEndToEnd begin
     using LinearAlgebra
     using Rotations

@@ -121,6 +121,7 @@ function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=t
 end
 
 function reconstruct(info::ScanInfo; datatype=ComplexF32, mmap=:auto, i_rep=1, kw...)
+    check_fov_shift_rotation(get(kw, :fov_shift_rotation, :siemens))
     sz = (info[:n_frequency], info[:n_frequency], info[:n_part], info[:n_fid], get_channel_size(info, kw))
     csi, mapped = allocate_image(sz, datatype, mmap)
     circles = sort_into_circles(info, i_rep)
