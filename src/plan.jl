@@ -102,6 +102,7 @@ Base.@kwdef struct ReconstructionPlan
     # what will be done to it
     ice::Bool
     do_fov_shift::Bool
+    fov_shift_rotation::Symbol
     gradient_delay::Vector{ComplexF64}
     conj_in_beginning::Bool
     do_freq_cor::Bool
@@ -130,7 +131,7 @@ end
 # Mirrors the keyword defaults of `reconstruct(c::Circle)` and
 # `reconstruct_repetition`. Kept here because the plan is now the one place that
 # has to know them; covered by a test that reconstructs with and without them.
-const RECON_DEFAULTS = (; ice=false, do_fov_shift=true, do_freq_cor=true, do_dens_comp=true,
+const RECON_DEFAULTS = (; ice=false, do_fov_shift=true, fov_shift_rotation=:siemens, do_freq_cor=true, do_dens_comp=true,
     do_hamming_filter=true, do_hamming_filter_z=true, effective_area=true,
     conj_in_beginning=true, frequency_offset_correction_fill_factor=2, unalias_lipids=true)
 
@@ -171,6 +172,7 @@ function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoi
 
         ice=opt(:ice, deuterium ? true : RECON_DEFAULTS.ice),
         do_fov_shift=opt(:do_fov_shift, RECON_DEFAULTS.do_fov_shift),
+        fov_shift_rotation=opt(:fov_shift_rotation, RECON_DEFAULTS.fov_shift_rotation),
         gradient_delay=ComplexF64.(opt(:gradient_delay_us,
             grad_delay_switch_on ? GRADIENT_DELAY_US : NO_GRADIENT_DELAY_US)),
         conj_in_beginning=opt(:conj_in_beginning, RECON_DEFAULTS.conj_in_beginning),
@@ -213,6 +215,8 @@ end
 function validate(plan::ReconstructionPlan)
     plan.combine_method in (:musical, :phase_only) ||
         throw(ArgumentError("combine_method must be :musical or :phase_only, got $(repr(plan.combine_method))"))
+    plan.fov_shift_rotation in (:siemens, :ice_legacy) ||
+        throw(ArgumentError("fov_shift_rotation must be :siemens or :ice_legacy, got $(repr(plan.fov_shift_rotation))"))
     plan.do_hamming_filter_z in (true, false, :ice, :matlab) ||
         throw(ArgumentError("do_hamming_filter_z must be true, false, :ice or :matlab, got $(repr(plan.do_hamming_filter_z))"))
     isnothing(plan.lipid_decon) || plan.lipid_decon in (:L1, :L2) ||

@@ -19,12 +19,20 @@ The scanner's rule, following spec2nii's Python transcription
 (`spec2nii/GSL/gslfunctions.py::class_ori`, BSD-3-Clause,
 https://github.com/wexeee/spec2nii) — not copied, but the same branch
 structure so it can be checked against spec2nii's own output.
+
+Equality is exact (`==`), matching the scanner, not spec2nii's `np.isclose`: mixing
+an approximate equality into a branch set whose other terms are exact `<`/`>`
+lets a near-tie fall into the wrong branch (e.g. a one-ulp difference between
+`abs_cor` and `abs_tra` can make `abs_cor > abs_tra` true while `isapprox`
+still calls them equal, double-counting the pair into two branches at once).
+Exact equality keeps the branch set exhaustive and disjoint for any three
+reals, so this needs no extra tolerance.
 """
 function siemens_orientation_class(sag, cor, tra)
     abs_sag, abs_cor, abs_tra = abs(sag), abs(cor), abs(tra)
-    eq_sag_cor = isapprox(abs_sag, abs_cor; rtol=1e-5, atol=1e-8)
-    eq_sag_tra = isapprox(abs_sag, abs_tra; rtol=1e-5, atol=1e-8)
-    eq_cor_tra = isapprox(abs_cor, abs_tra; rtol=1e-5, atol=1e-8)
+    eq_sag_cor = abs_sag == abs_cor
+    eq_sag_tra = abs_sag == abs_tra
+    eq_cor_tra = abs_cor == abs_tra
 
     if (eq_sag_cor && eq_sag_tra) ||
        (eq_sag_cor && (abs_sag < abs_tra)) ||

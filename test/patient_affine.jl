@@ -204,6 +204,25 @@ end
     end
 end
 
+@testitem "siemens_orientation_class: a one-ulp near-tie classifies like the scanner's exact ==, not spec2nii's isclose" begin
+    # sag=0, cor and tra one ulp apart (0.7071067811865476 vs ...75). Hand-verified
+    # against the scanner's rule (exact ==): cor is the larger of the two by
+    # that one ulp, so this is CORONAL. spec2nii's class_ori itself calls this
+    # TRANSVERSE instead (verified by running it: np.isclose(abs_cor, abs_tra) is
+    # true at this scale, so its eq_cor_tra-based transverse term fires) — i.e.
+    # spec2nii is not a faithful reference at this exact boundary, only at the
+    # non-tied inputs the other testitems use. gp/gr below are the coronal
+    # formula's own prediction (already cross-checked against spec2nii elsewhere),
+    # not spec2nii's classification of this specific input.
+    sag, cor, tra = 0.0, 0.7071067811865476, 0.7071067811865475
+    @test MRSI.siemens_orientation_class(sag, cor, tra) == :coronal
+
+    n = [cor, sag, tra]  # (Cor,Sag,Tra)
+    R = Matrix(MRSI.slice_aligned_rotation(n, 0.0))
+    @test R[1, :] ≈ [0.0, 1.0, 0.0] atol=1e-9                        # +gp, relabelled
+    @test R[2, :] ≈ [-0.7071067811865475, 0.0, 0.7071067811865476] atol=1e-9  # -gr, relabelled
+end
+
 @testsnippet FovShiftEndToEnd begin
     using LinearAlgebra
     using Rotations
@@ -286,34 +305,59 @@ end
     @test maximum(abs.(observed_delta .- expected_delta)) > 1.0
 end
 
-@testitem "fov_shift_rotation=:ice_legacy reproduces the pre-orientation-fix rotation bit for bit" setup = [FovShiftEndToEnd] begin
-    # Literal reimplementation of origin/main's fov_shift.jl R1/R2/R (before the
-    # orientation fix), inlined here (not calling slice_aligned_rotation) so this fails
-    # if :ice_legacy or the pre-fix formula it must match ever drift apart.
+@testitem "fov_shift_rotation=:ice_legacy reproduces the pre-orientation-fix rotation and scale bit for bit" setup = [FovShiftEndToEnd] begin
+    # Literal reimplementation of origin/main's fov_shift.jl (before the orientation fix:
+    # R1/R2/R via rotation_between, and axis 1 scaled by n_phase_encoding, not
+    # n_frequency), inlined here (not calling slice_aligned_rotation/fov_shift!'s
+    # own branch) so this fails if :ice_legacy or the pre-fix formula it must
+    # match ever drift apart.
     n = slice_normal
     theta = in_plane_rotation
     R_pre_fix = RotZ(-theta) * MRSI.rotation_between(n, [0.0, 0.0, 1.0])
 
-    n_frequency = 16
     circle = circles0[1]
-    on0[:n_frequency] = n_frequency
     on0[:position] = position_a
     on0[:slice_normal] = n
     on0[:in_plane_rotation] = theta
     gradient_delay_us = MRSI.NO_GRADIENT_DELAY_US
 
+    function pre_fix_manual(circle)
+        kdata = ones(ComplexF32, circle[:n_points_on_circle])
+        kspace_coordinates = ComplexF32.(MRSI.construct_circle_coordinates(circle, gradient_delay_us))
+        rotated_position = R_pre_fix * circle[:position]
+        x_coordinates = real.(kspace_coordinates)
+        y_coordinates = imag.(kspace_coordinates)
+        kdata .*= MRSI.calc_shift.(-x_coordinates, rotated_position[2], circle[:n_phase_encoding], circle[:fov_readout]) .*
+                  MRSI.calc_shift.(y_coordinates, rotated_position[1], circle[:n_frequency], circle[:fov_phase])
+        return kdata
+    end
+
+    # n_frequency == n_phase_encoding, as in every real ONLINE DAT seen so far.
+    on0[:n_frequency] = 16
+    on0[:n_phase_encoding] = 16
     kdata_legacy = ones(ComplexF32, circle[:n_points_on_circle])
     MRSI.fov_shift!(kdata_legacy, circle, gradient_delay_us; fov_shift_rotation=:ice_legacy)
+    @test kdata_legacy == pre_fix_manual(circle)
 
-    kdata_manual = ones(ComplexF32, circle[:n_points_on_circle])
-    kspace_coordinates = ComplexF32.(MRSI.construct_circle_coordinates(circle, gradient_delay_us))
-    rotated_position = R_pre_fix * circle[:position]
-    x_coordinates = real.(kspace_coordinates)
-    y_coordinates = imag.(kspace_coordinates)
-    kdata_manual .*= MRSI.calc_shift.(-x_coordinates, rotated_position[2], circle[:n_frequency], circle[:fov_readout]) .*
-                      MRSI.calc_shift.(y_coordinates, rotated_position[1], circle[:n_frequency], circle[:fov_phase])
+    # A prescan-shaped mismatch (own n_frequency=128 next to a stale, general
+    # n_phase_encoding=64): :ice_legacy must still match the old formula bit for
+    # bit here too, not just when the two sizes happen to agree.
+    on0[:n_frequency] = 128
+    on0[:n_phase_encoding] = 64
+    kdata_legacy2 = ones(ComplexF32, circle[:n_points_on_circle])
+    MRSI.fov_shift!(kdata_legacy2, circle, gradient_delay_us; fov_shift_rotation=:ice_legacy)
+    @test kdata_legacy2 == pre_fix_manual(circle)
+    @test kdata_legacy2 != kdata_legacy   # sanity: the mismatch actually changed something
+end
 
-    @test kdata_legacy == kdata_manual
+@testitem "fov_shift! rejects an unknown fov_shift_rotation" setup = [FovShiftEndToEnd] begin
+    circle = circles0[1]
+    on0[:n_frequency] = 16
+    on0[:position] = position_a
+    on0[:slice_normal] = slice_normal
+    on0[:in_plane_rotation] = in_plane_rotation
+    kdata = ones(ComplexF32, circle[:n_points_on_circle])
+    @test_throws ErrorException MRSI.fov_shift!(kdata, circle, MRSI.NO_GRADIENT_DELAY_US; fov_shift_rotation=:bogus)
 end
 
 @testitem "fov_shift! scales by the scan's own n_frequency, not the general n_phase_encoding" setup = [FovShiftEndToEnd] begin

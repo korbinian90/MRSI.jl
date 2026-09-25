@@ -138,3 +138,13 @@ end
     @test !occursin("from the NOISADJSCAN", json)
     @test !occursin("from the PATREFSCAN", json)
 end
+
+@testitem "provenance: FOV shift step names the rotation mode" setup = [ProvenanceData] begin
+    info = read_scan_info(datfile)
+    for mode in (:siemens, :ice_legacy)
+        plan = reconstruction_plan(:ice, info; fov_shift_rotation=mode)
+        steps, skipped = MRSI.kspace_steps(plan)
+        fov_step = only(filter(s -> s.method == "FOV shift", steps))
+        @test occursin(string(mode), fov_step.details)
+    end
+end

@@ -240,7 +240,8 @@ function kspace_steps(o)
 
     if o.do_fov_shift
         push!(steps, Step("FOV shift",
-            "Phase ramp to the prescribed FOV offset. " *
+            "Phase ramp to the prescribed FOV offset, $(o.fov_shift_rotation) rotation" *
+            (o.fov_shift_rotation === :ice_legacy ? " (pre-orientation-fix, for bit-parity with an unpatched ICE build)" : "") * ". " *
             (all(iszero, o.gradient_delay) ? "No gradient delay correction." : "Gradient delay $(o.gradient_delay) us.")))
     else
         push!(skipped, Skipped("FOV shift", "do_fov_shift=false"))
