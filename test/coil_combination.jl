@@ -232,3 +232,11 @@ end
     @test clamped == coil_combine_weights(short; ref_point_for_combine=3)
     @test_logs coil_combine_weights(coil_data(8); ref_point_for_combine=5)
 end
+
+@testitem "channel_mixing_matrix is the mixing the reconstruction applies" begin
+    using MRSI
+    file = "$(@__DIR__)/data/test.dat"
+    mixing = channel_mixing_matrix(file)
+    @test MRSI.reconstruct(file; channel_mixing_matrix=mixing) == MRSI.reconstruct(file)
+    @test channel_mixing_matrix(file; do_noise_decorrelation=false) != mixing
+end

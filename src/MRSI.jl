@@ -40,7 +40,7 @@ export reconstruct, reconstruct_uncombined, reconstruct_like_ICE, reconstruct_de
     write_provenance, reconstruction_plan,
     read_scan_info, reconstruction_gain,
     read_twix_protocol,
-    coil_combine, coil_combine_weights, apply_coil_weights_and_combine, resize_grid,
+    coil_combine, coil_combine_weights, apply_coil_weights_and_combine, resize_grid, channel_mixing_matrix,
     combine_prescan, combine_patrefscan,
     build_patient_affine,
     calculate_B0, B0_correction_fids!
