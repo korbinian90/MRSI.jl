@@ -304,17 +304,16 @@ end
         observed_delta = peak_index(image_b) .- peak_index(image_a)
 
         # Discrete-argmax rounding on a small test grid, well under the several-
-        # voxel error the old rotation left (see the :ice_legacy testitem below).
+        # voxel error of MATLAB's rotation (see the :matlab_legacy testitem below).
         @test maximum(abs.(observed_delta .- expected_delta)) < 1.0
     end
 end
 
-@testitem "fov_shift_rotation=:ice_legacy would fail the placement test above" setup = [FovShiftEndToEnd] begin
+@testitem "fov_shift_rotation=:matlab_legacy would fail the placement test above" setup = [FovShiftEndToEnd] begin
     # Same geometry as the :siemens testitem, proving that testitem is not
-    # vacuous: the pre-orientation-fix rotation (still available as :ice_legacy for
-    # bit-parity with an unpatched scanner ICE build) misplaces the same
-    # object by several voxels, comfortably outside the < 1.0 voxel tolerance
-    # used to accept :siemens.
+    # vacuous: MATLAB's minimal-angle rotation misplaces the same object by
+    # several voxels, comfortably outside the < 1.0 voxel tolerance used to
+    # accept :siemens.
     n_frequency = 32
     info0[:slice_normal] = slice_normal
     info0[:in_plane_rotation] = in_plane_rotation
@@ -322,56 +321,54 @@ end
         voxel_size=(220.0 / n_frequency, 220.0 / n_frequency, 1.0))
     expected_delta = (inv(aff[1:3, 1:3]) * offset)[1:2]
 
-    image_a = point_image(circles0, on0, n_frequency, position_a, slice_normal, in_plane_rotation, :ice_legacy)
-    image_b = point_image(circles0, on0, n_frequency, position_b, slice_normal, in_plane_rotation, :ice_legacy)
+    image_a = point_image(circles0, on0, n_frequency, position_a, slice_normal, in_plane_rotation, :matlab_legacy)
+    image_b = point_image(circles0, on0, n_frequency, position_b, slice_normal, in_plane_rotation, :matlab_legacy)
     observed_delta = peak_index(image_b) .- peak_index(image_a)
 
     @test maximum(abs.(observed_delta .- expected_delta)) > 1.0
 end
 
-@testitem "fov_shift_rotation=:ice_legacy reproduces the pre-orientation-fix rotation and scale bit for bit" setup = [FovShiftEndToEnd] begin
-    # Literal reimplementation of origin/main's fov_shift.jl (before the orientation fix:
-    # R1/R2/R via rotation_between, and axis 1 scaled by n_phase_encoding, not
-    # n_frequency), inlined here (not calling slice_aligned_rotation/fov_shift!'s
-    # own branch) so this fails if :ice_legacy or the pre-fix formula it must
-    # match ever drift apart.
-    n = slice_normal
-    theta = in_plane_rotation
-    R_pre_fix = RotZ(-theta) * MRSI.rotation_between(n, [0.0, 0.0, 1.0])
-
-    circle = circles0[1]
-    on0[:position] = position_a
-    on0[:slice_normal] = n
-    on0[:in_plane_rotation] = theta
-    gradient_delay_us = MRSI.NO_GRADIENT_DELAY_US
-
-    function pre_fix_manual(circle)
-        kdata = ones(ComplexF32, circle[:n_points_on_circle])
-        kspace_coordinates = ComplexF32.(MRSI.construct_circle_coordinates(circle, gradient_delay_us))
-        rotated_position = R_pre_fix * circle[:position]
-        x_coordinates = real.(kspace_coordinates)
-        y_coordinates = imag.(kspace_coordinates)
-        kdata .*= MRSI.calc_shift.(-x_coordinates, rotated_position[2], circle[:n_phase_encoding], circle[:fov_readout]) .*
-                  MRSI.calc_shift.(y_coordinates, rotated_position[1], circle[:n_frequency], circle[:fov_phase])
-        return kdata
+@testitem "fov_shift_rotation=:matlab_legacy matches Part1's MATLAB FOV shift" setup = [FovShiftEndToEnd] begin
+    # PRS = Rot*LPH' as computed by the FOV-shift lines of Part1's
+    # op_ReconstructNonCartMRData.m, run in MATLAB (with the pipeline
+    # container's vrrotvec stand-in) at in-plane rotation 0.3. The expected
+    # values are MATLAB's output, not derived here.
+    theta = 0.3
+    cases = [  # (normal (Cor,Sag,Tra), position (Cor,Sag,Tra) mm, MATLAB PRS)
+        ([0.0, 0.0, 1.0], [12.5, -20.0, 8.0],
+         [6.0313019808432831, -22.800732365778863, 8.0]),
+        ([0.1996608645507858, 0.14974564841308932, 0.968355193071311], [30.0, -20.0, 5.0],
+         [21.217155761771448, -28.520494524787477, 7.8366889336183441]),
+        ([0.9891004919611718, 0.10411584125907072, 0.10411584125907072], [-18.0, 25.0, -12.0],
+         [15.333093441245168, 24.233938586151925, -16.450302918933172]),
+        ([0.12016232878986055, 0.9813256851171945, -0.1502029109873257], [-15.0, 40.0, -25.0],
+         [-10.228734925089716, 25.445355830511076, 41.205665247523008]),
+        ([-0.2996257016633534, 0.09987523388778446, 0.9488147219339523], [22.0, 14.0, -30.0],
+         [16.768668891029527, 12.882309119929642, -33.657953820183366]),
+        # antiparallel: vrrotvec turns half a turn about Sag, rotation_between about another axis
+        ([0.0, 0.0, -1.0], [10.0, -6.0, 4.0],
+         [-11.326486131224097, -2.7768168681402408, -3.9999999999999987]),
+    ]
+    for (n, p, prs) in cases
+        @test MRSI.matlab_fov_shift_rotation(n, theta) * p ≈ prs atol = 1e-12
     end
 
-    # n_frequency == n_phase_encoding, as in every real ONLINE DAT seen so far.
-    on0[:n_frequency] = 16
-    on0[:n_phase_encoding] = 16
-    kdata_legacy = ones(ComplexF32, circle[:n_points_on_circle])
-    MRSI.fov_shift!(kdata_legacy, circle, gradient_delay_us; fov_shift_rotation=:ice_legacy)
-    @test kdata_legacy == pre_fix_manual(circle)
-
-    # A prescan-shaped mismatch (own n_frequency=128 next to a stale, general
-    # n_phase_encoding=64): :ice_legacy must still match the old formula bit for
-    # bit here too, not just when the two sizes happen to agree.
+    # MATLAB's ramps, with DataSize the scan's own grid (sim_CalcCartTraj's
+    # nFreqEnc), so a different n_phase_encoding must not enter.
+    n, p, prs = cases[3]
+    on0[:position] = p
+    on0[:slice_normal] = n
+    on0[:in_plane_rotation] = theta
     on0[:n_frequency] = 128
     on0[:n_phase_encoding] = 64
-    kdata_legacy2 = ones(ComplexF32, circle[:n_points_on_circle])
-    MRSI.fov_shift!(kdata_legacy2, circle, gradient_delay_us; fov_shift_rotation=:ice_legacy)
-    @test kdata_legacy2 == pre_fix_manual(circle)
-    @test kdata_legacy2 != kdata_legacy   # sanity: the mismatch actually changed something
+    circle = circles0[1]
+    z = MRSI.construct_circle_coordinates(circle, MRSI.NO_GRADIENT_DELAY_US)
+    x, y = real.(z), imag.(z)
+    expected = @. exp(1im * x / 0.5 * 128 * pi * -prs[2] / circle[:fov_readout]) *
+                  exp(1im * y / 0.5 * 128 * pi * prs[1] / circle[:fov_phase])
+    kdata = ones(ComplexF64, circle[:n_points_on_circle])
+    MRSI.fov_shift!(kdata, circle, MRSI.NO_GRADIENT_DELAY_US; fov_shift_rotation=:matlab_legacy)
+    @test kdata ≈ expected atol = 1e-12
 end
 
 @testitem "fov_shift! rejects an unknown fov_shift_rotation" setup = [FovShiftEndToEnd] begin

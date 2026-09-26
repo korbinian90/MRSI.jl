@@ -59,13 +59,13 @@ end
 Shared by `validate(plan)` (checked once, before any reconstruction runs) and
 the `reconstruct`/`reconstruct_density_weighted` entry points that build a
 `Circle` directly, bypassing the plan (e.g. `reconstruct_uncombined`,
-`reconstruct_deuterium`): without this, a typo like `:ice_lecacy` only
+`reconstruct_deuterium`): without this, a typo like `:matlab_legasy` only
 surfaces inside `fov_shift!`, deep in the per-circle threaded loop, as a
 `TaskFailedException` instead of a plain `ArgumentError`.
 """
 function check_fov_shift_rotation(fov_shift_rotation)
-    fov_shift_rotation in (:siemens, :ice_legacy) ||
-        throw(ArgumentError("fov_shift_rotation must be :siemens or :ice_legacy, got $(repr(fov_shift_rotation))"))
+    fov_shift_rotation in (:siemens, :matlab_legacy) ||
+        throw(ArgumentError("fov_shift_rotation must be :siemens or :matlab_legacy, got $(repr(fov_shift_rotation))"))
     return nothing
 end
 

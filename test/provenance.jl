@@ -141,7 +141,7 @@ end
 
 @testitem "provenance: FOV shift step names the rotation mode" setup = [ProvenanceData] begin
     info = read_scan_info(datfile)
-    for mode in (:siemens, :ice_legacy)
+    for mode in (:siemens, :matlab_legacy)
         plan = reconstruction_plan(:ice, info; fov_shift_rotation=mode)
         steps, skipped = MRSI.kspace_steps(plan)
         fov_step = only(filter(s -> s.method == "FOV shift", steps))

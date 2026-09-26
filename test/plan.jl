@@ -105,7 +105,7 @@ end
     for z in (true, false, :ice, :matlab)
         @test reconstruction_plan(:ice, info; do_hamming_filter_z=z).do_hamming_filter_z == z
     end
-    for r in (:siemens, :ice_legacy)
+    for r in (:siemens, :matlab_legacy)
         @test reconstruction_plan(:ice, info; fov_shift_rotation=r).fov_shift_rotation == r
     end
 end

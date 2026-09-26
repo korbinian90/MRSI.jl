@@ -133,7 +133,7 @@ end
 
     default = MRSI.reconstruct_repetition(online_only, 1; combine=false)
     explicit_siemens = MRSI.reconstruct_repetition(online_only, 1; combine=false, fov_shift_rotation=:siemens)
-    legacy = MRSI.reconstruct_repetition(online_only, 1; combine=false, fov_shift_rotation=:ice_legacy)
+    legacy = MRSI.reconstruct_repetition(online_only, 1; combine=false, fov_shift_rotation=:matlab_legacy)
 
     @test default == explicit_siemens   # default matches the explicit, physically-correct setting
     @test default != legacy             # and is not just ignoring the keyword
@@ -146,6 +146,6 @@ end
 
     # Before this was checked eagerly, a typo only surfaced deep inside
     # fov_shift! via Threads.@threads, wrapped as a TaskFailedException.
-    @test_throws ArgumentError MRSI.reconstruct(online_only[:ONLINE]; fov_shift_rotation=:ice_lecacy)
+    @test_throws ArgumentError MRSI.reconstruct(online_only[:ONLINE]; fov_shift_rotation=:matlab_legasy)
     @test_throws ArgumentError MRSI.reconstruct_repetition(online_only, 1; fov_shift_rotation=:bogus)
 end
