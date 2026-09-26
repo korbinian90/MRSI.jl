@@ -44,24 +44,23 @@ calc_shift(coord, position, len, fov) = exp(2pi * im * coord * position * len / 
     matlab_fov_shift_rotation(slice_normal, in_plane_rotation)
 
 The FOV-shift rotation of Part1's `op_ReconstructNonCartMRData.m`: the
-minimal-angle rotation taking the (Cor, Sag, Tra) `slice_normal` onto z, then
-the one taking `[cos θ, sin θ, 0]` onto x, each as
-`vrrotvec2mat(vrrotvec(a, b))`. For an oblique normal the first leaves a twist
-around the normal that `slice_aligned_rotation` does not have.
+minimal-angle rotation taking the (Cor, Sag, Tra) `slice_normal` onto z,
+`vrrotvec2mat(vrrotvec(normal, [0 0 1]))`, then the one taking
+`[cos θ, sin θ, 0]` onto x, which is `RotZ(-θ)`. For an oblique normal the
+first leaves a twist around the normal that `slice_aligned_rotation` does not
+have.
 """
 matlab_fov_shift_rotation(slice_normal, in_plane_rotation) =
-    vrrotvec_matrix([cos(in_plane_rotation), sin(in_plane_rotation), 0.0], [1.0, 0.0, 0.0]) *
-    vrrotvec_matrix(slice_normal, [0.0, 0.0, 1.0])
+    RotZ(-in_plane_rotation) * vrrotvec_matrix(slice_normal, [0.0, 0.0, 1.0])
 
 # MATLAB's vrrotvec2mat(vrrotvec(a, b)): the rotation about a x b taking a onto b.
-# Collinear vectors (|a x b| <= 1e-12) give the identity, or antiparallel half a
-# turn about a x e_k, e_k the axis of a's smallest component.
+# Only exactly collinear vectors fall back: parallel to the identity,
+# antiparallel to half a turn about a x e_k, e_k the axis of a's smallest component.
 function vrrotvec_matrix(a, b)
     a, b = normalize(float.(a)), normalize(float.(b))
     axis = cross(a, b)
-    s, c = norm(axis), clamp(dot(a, b), -1, 1)
-    s > 1e-12 && return RotMatrix(AngleAxis(atan(s, c), axis...))
-    c > 0 && return one(RotMatrix{3,Float64})
+    iszero(axis) || return RotMatrix(AngleAxis(atan(norm(axis), dot(a, b)), axis...))
+    dot(a, b) > 0 && return one(RotMatrix{3,Float64})
     e = zeros(3)
     e[argmin(abs.(a))] = 1
     return RotMatrix(AngleAxis(pi, cross(a, e)...))

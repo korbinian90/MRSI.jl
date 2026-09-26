@@ -371,6 +371,18 @@ end
     @test kdata ≈ expected atol = 1e-12
 end
 
+@testitem "matlab_fov_shift_rotation: an in-plane rotation at or near pi stays RotZ(-theta)" begin
+    using Rotations
+    # [cos(pi), sin(pi), 0] is not exactly antiparallel to x (sin(pi) = 1.2e-16),
+    # so the in-plane factor must not fall back to a half turn about another axis.
+    n = [0.1996608645507858, 0.14974564841308932, 0.968355193071311]
+    p = [30.0, -20.0, 5.0]
+    R1 = MRSI.rotation_between(n, [0.0, 0.0, 1.0])
+    for theta in (pi, pi - 1e-13, -pi)
+        @test MRSI.matlab_fov_shift_rotation(n, theta) * p ≈ RotZ(-theta) * R1 * p atol = 1e-12
+    end
+end
+
 @testitem "fov_shift! rejects an unknown fov_shift_rotation" setup = [FovShiftEndToEnd] begin
     circle = circles0[1]
     on0[:n_frequency] = 16

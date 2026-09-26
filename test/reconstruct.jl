@@ -149,3 +149,16 @@ end
     @test_throws ArgumentError MRSI.reconstruct(online_only[:ONLINE]; fov_shift_rotation=:matlab_legasy)
     @test_throws ArgumentError MRSI.reconstruct_repetition(online_only, 1; fov_shift_rotation=:bogus)
 end
+
+@testitem "reconstruct_like_MATLAB_full shifts the FOV with MATLAB's rotation by default" begin
+    scan_info = MRSI.read_scan_info("$(@__DIR__)/data/test.dat")
+    scan_info[:slice_normal] = [0.10411584125907071, 0.9891004919611717, 0.10411584125907071]
+    scan_info[:in_plane_rotation] = 0.3
+
+    default = MRSI.reconstruct_like_MATLAB_full(scan_info; combine=false)
+    matlab = MRSI.reconstruct_like_MATLAB_full(scan_info; combine=false, fov_shift_rotation=:matlab_legacy)
+    siemens = MRSI.reconstruct_like_MATLAB_full(scan_info; combine=false, fov_shift_rotation=:siemens)
+
+    @test default == matlab
+    @test default != siemens
+end

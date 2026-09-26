@@ -455,7 +455,7 @@ reconstruct_like_MATLAB_full(f::AbstractString; old_headers=:auto, kw...) =
     reconstruct_like_MATLAB_full(read_scan_info(f; old_headers, kw...); old_headers, kw...)
 
 """
-    reconstruct_like_MATLAB_full(file; ref_point_for_combine=4, do_hamming_filter_z=:matlab, combine_method=nothing, final_scale=1.0e5, ...)
+    reconstruct_like_MATLAB_full(file; ref_point_for_combine=4, do_hamming_filter_z=:matlab, combine_method=nothing, final_scale=1.0e5, fov_shift_rotation=:matlab_legacy, ...)
 
 Reconstruct using defaults that match the full Part1 `MRSI_Reconstruction.m`
 output (the pipeline that produces `CombinedCSI.mat`).
@@ -467,13 +467,14 @@ function reconstruct_like_MATLAB_full(scan_info::MeasurementInfo;
         do_hamming_filter_z = :matlab,
         combine_method = :matlab,
         final_scale = 1.0e5,
+        fov_shift_rotation = :matlab_legacy,
         kw...)
     if combine_method === :matlab
         combine_method = scan_info[:ONLINE][:n_channels] == 1 ? :phase_only : :musical
     end
     kw = handle_prescans(scan_info; kw...)
     csi_list = [reconstruct_repetition(scan_info, i_rep;
-                    ref_point_for_combine, do_hamming_filter_z, combine_method, kw...)
+                    ref_point_for_combine, do_hamming_filter_z, combine_method, fov_shift_rotation, kw...)
                 for i_rep in 1:scan_info[:ONLINE][:n_rep]]
     if final_scale != 1
         csi_list = [csi .* eltype(csi)(final_scale) for csi in csi_list]
