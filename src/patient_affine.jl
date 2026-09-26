@@ -17,7 +17,7 @@ Classify a slice normal (Siemens PCS Sag/Cor/Tra components) as `:sagittal`,
 `:coronal` or `:transverse`. Reimplements the tie-breaking of the scanner's
 The scanner's rule, following spec2nii's Python transcription
 (`spec2nii/GSL/gslfunctions.py::class_ori`, BSD-3-Clause,
-https://github.com/wexeee/spec2nii) — not copied, but the same branch
+https://github.com/wexeee/spec2nii); not copied, but the same branch
 structure so it can be checked against spec2nii's own output.
 
 Equality is exact (`==`), matching the scanner, not spec2nii's `np.isclose`: mixing
@@ -71,14 +71,12 @@ Reimplements the scanner's slice-orientation rule (the Siemens function that act
 computes phase/read from the slice normal, via `siemens_orientation_class`),
 again following spec2nii's `calc_prs` as the checkable reference, not a
 verbatim copy. This has one formula per dominant axis (transverse/coronal/
-sagittal); an earlier version of this function only implemented the
-transverse formula (it happens to be all that Part1's MATLAB reco,
-`compute_dircos.m`, implements too — validated to be exactly the scanner's
-transverse branch), which aborted or was wrong for coronal- and
-sagittal-dominant normals. Every branch's denominator is guaranteed nonzero
-for a unit normal (whichever pair of components a branch divides by, that
-branch is never chosen when both are ~0), so unlike the transverse-only
-formula this has no degenerate case to guard.
+sagittal). Part1's MATLAB `compute_dircos.m` implements only the transverse
+formula (exactly the scanner's transverse branch), so it is a reference for
+transverse-dominant normals only. Every branch's denominator is guaranteed
+nonzero for a unit normal (whichever pair of components a branch divides by,
+that branch is never chosen when both are ~0), so there is no degenerate case
+to guard.
 
 Cross-checked in Julia against spec2nii's `class_ori`/`calc_prs` directly
 (not just a port) for transverse-, coronal- and sagittal-dominant normals,

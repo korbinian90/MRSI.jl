@@ -35,10 +35,9 @@ using TestItemRunner
                        0.0 0.0 3.428571 -59.585201
                        0.0 0.0 0.0 1.0]
 
-    # Header fields from a real oblique 3 T DAT, the case
-    # that exposed the rotation_between twist: the minimal-angle rotation from
-    # slice_normal to [0,0,1] leaves the image basis rotated by ~0.58° around the
-    # normal relative to the validated reference affine.
+    # Header fields from a real oblique 3 T DAT: here the minimal-angle
+    # rotation from slice_normal to [0,0,1] would leave the image basis rotated by
+    # ~0.58° around the normal relative to the validated reference affine.
     oblique_info = fake_scan_info(;
         position = [6.92329893829, -1.99288837282, 3.05888252954],
         slice_normal = [0.479084, 0.039831, 0.876865],
@@ -78,8 +77,8 @@ end
 @testitem "slice_basis_rotation: maps the normal onto [0,0,1] and stays orthonormal" begin
     using LinearAlgebra
     # includes exactly coronal ([1,0,0]) and exactly sagittal ([0,±1,0]) in this
-    # package's (Cor,Sag,Tra) order: the full dominant-axis rule (unlike the
-    # transverse-only formula it replaced) has no degenerate case for either.
+    # package's (Cor,Sag,Tra) order: the full dominant-axis rule has no degenerate
+    # case for either.
     for normal in ([0.0, 0.0, 1.0], [0.479084, 0.039831, 0.876865], [1.0, 0.0, 0.0],
                    [0.0, 1.0, 0.0], [0.0, -1.0, 0.0])
         R = MRSI.slice_basis_rotation(normal)
@@ -100,7 +99,7 @@ end
     # Only genuinely transverse-dominant cases: compute_dircos.m has no dominant-
     # axis branch, it applies the transverse formula unconditionally (see
     # patient_affine.jl's slice_basis_rotation docstring), so it is not a
-    # reference for coronal-/sagittal-dominant normals — those are covered
+    # reference for coronal-/sagittal-dominant normals; those are covered
     # against spec2nii's full Siemens rule in the Spec2niiCases testitems below.
     to_cst(v) = [v[2], v[1], v[3]]
 
@@ -128,15 +127,12 @@ end
     end
 end
 
-@testitem "fov_shift.jl and build_patient_affine cannot silently diverge again" setup = [DircosMatlab] begin
+@testitem "fov_shift.jl and build_patient_affine share the Siemens slice basis" setup = [DircosMatlab] begin
     # fov_shift.jl computes `rotated_position = slice_aligned_rotation(...) * position`
-    # inline (no separate function to call), so this locks in the exact rotation it
-    # now shares with build_patient_affine via slice_aligned_rotation, and quantifies
-    # the previous bug's effect on the actual reconstructed FOV shift, not just the
-    # header: a real 3 T oblique case had a ~0.58° rotation_between twist
-    # and a ~7 mm in-plane offset, i.e. under 0.1 mm of shift error (sub-voxel, why a
-    # maskbench Dice check on that case did not show it); a bigger offset or a more
-    # oblique normal would not stay sub-voxel.
+    # inline, so this pins the rotation it shares with build_patient_affine and checks
+    # that the minimal-angle rotation would misplace a sagittal-dominant, off-centre
+    # slab by more than half a millimetre (for a near-transverse slab with a ~7 mm
+    # offset the difference stays below 0.1 mm).
     n = to_cst([0.9, 0.2, 0.3])  # sagittal-dominant, large twist vs rotation_between
     position = [40.0, 15.0, -10.0]  # mm, plausible off-isocenter slice-center offset
     theta = 0.3
@@ -144,7 +140,7 @@ end
     R_fixed = Matrix(MRSI.slice_aligned_rotation(n, theta))
     R_old = Matrix(RotZ(-theta) * MRSI.rotation_between(n, [0.0, 0.0, 1.0]))
     shift_error_mm = norm((R_fixed - R_old) * position)
-    @test shift_error_mm > 0.5   # not sub-voxel for this geometry: the old code did misplace data
+    @test shift_error_mm > 0.5
 end
 
 @testsnippet Spec2niiCases begin
@@ -209,7 +205,7 @@ end
     # against the scanner's rule (exact ==): cor is the larger of the two by
     # that one ulp, so this is CORONAL. spec2nii's class_ori itself calls this
     # TRANSVERSE instead (verified by running it: np.isclose(abs_cor, abs_tra) is
-    # true at this scale, so its eq_cor_tra-based transverse term fires) — i.e.
+    # true at this scale, so its eq_cor_tra-based transverse term fires), i.e.
     # spec2nii is not a faithful reference at this exact boundary, only at the
     # non-tied inputs the other testitems use. gp/gr below are the coronal
     # formula's own prediction (already cross-checked against spec2nii elsewhere),
@@ -396,14 +392,11 @@ end
 @testitem "fov_shift! scales by the scan's own n_frequency, not the general n_phase_encoding" setup = [FovShiftEndToEnd] begin
     # The prescan (PATREFANDIMASCAN) has its own n_frequency (e.g. 128) next to a
     # different, protocol-wide n_phase_encoding (scaninfo.jl general dict, not
-    # scan-type-specific — e.g. ONLINE's 64). Before the fix, fov_shift1 used
-    # info[:n_phase_encoding] unconditionally, so reconstructing a
-    # PATREFANDIMASCAN circle picked up ONLINE's phase-encoding count instead
-    # of its own grid size. x_coordinates is itself normalised by n_frequency
-    # (read_calc_kspace_trajectory.jl, via max_r), so the fixed code's shift is
-    # exactly invariant to n_frequency (len and the coordinate's own scale
-    # cancel) — changing n_frequency alone is therefore not a way to observe
-    # the bug; the mismatch between n_frequency and n_phase_encoding is.
+    # scan-type-specific, e.g. ONLINE's 64); fov_shift! must use the former.
+    # x_coordinates is itself normalised by n_frequency (read_calc_kspace_trajectory.jl,
+    # via max_r), so the shift is invariant to n_frequency alone (len and the
+    # coordinate's own scale cancel); only a mismatch between n_frequency and
+    # n_phase_encoding shows which of the two is used.
     circle = circles0[1]
     on0[:n_frequency] = 128  # a prescan-sized grid
     on0[:position] = position_a
@@ -421,11 +414,11 @@ end
         MRSI.calc_shift.(-x_coordinates, rotated_position[2], n_phase_encoding, circle[:fov_readout]) .*
         MRSI.calc_shift.(y_coordinates, rotated_position[1], circle[:n_frequency], circle[:fov_phase])
 
-    on0[:n_phase_encoding] = 64  # stale ONLINE-sized mismatch (the real prescan bug)
+    on0[:n_phase_encoding] = 64  # protocol-wide value, differs from the prescan grid
     kdata_fixed = ones(ComplexF32, circle[:n_points_on_circle])
     MRSI.fov_shift!(kdata_fixed, circle, gradient_delay_us)
     @test kdata_fixed != pre_fix(64)              # the mismatch really mattered pre-fix
-    @test kdata_fixed ≈ pre_fix(circle[:n_frequency])  # the fix is exactly "use n_frequency instead"
+    @test kdata_fixed ≈ pre_fix(circle[:n_frequency])  # i.e. the shift uses n_frequency
 
     on0[:n_phase_encoding] = 128  # a self-consistent scan (n_phase_encoding == n_frequency, as in every real DAT seen so far)
     kdata_fixed2 = ones(ComplexF32, circle[:n_points_on_circle])
