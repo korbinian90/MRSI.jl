@@ -32,7 +32,7 @@ using TestItemRunner
                        0.0 0.0 3.428571 -59.585201
                        0.0 0.0 0.0 1.0]
 
-    # oblique scan; reference is the reference affine of the same scan (RAS)
+    # oblique scan; reference is the scanner DICOM affine of the same scan (RAS)
     oblique_info = fake_scan_info(;
         position = [6.92329893829, -1.99288837282, 3.05888252954],
         slice_normal = [0.479084, 0.039831, 0.876865],
@@ -173,7 +173,7 @@ end
 end
 
 @testitem "siemens_orientation_class: a one-ulp near-tie uses exact ==" begin
-    # cor exceeds tra by one ulp, so coronal as on the scanner (spec2nii's isclose says transverse)
+    # cor exceeds tra by one ulp, so coronal under exact comparison (spec2nii's isclose says transverse)
     sag, cor, tra = 0.0, 0.7071067811865476, 0.7071067811865475
     @test MRSI.siemens_orientation_class(sag, cor, tra) == :coronal
 

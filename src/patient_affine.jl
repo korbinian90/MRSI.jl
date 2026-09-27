@@ -14,8 +14,8 @@
     siemens_orientation_class(sag, cor, tra)
 
 Classify a slice normal given as Siemens (Sag, Cor, Tra) components as
-`:sagittal`, `:coronal` or `:transverse`. Ties compare with exact `==`, as on the scanner.
-Siemens rule, as in spec2nii's `class_ori`.
+`:sagittal`, `:coronal` or `:transverse`. Ties compare with exact `==`.
+Same convention as spec2nii's `class_ori`.
 """
 function siemens_orientation_class(sag, cor, tra)
     abs_sag, abs_cor, abs_tra = abs(sag), abs(cor), abs(tra)
@@ -53,7 +53,7 @@ end
 
 Rotation from patient (Cor, Sag, Tra) to the Siemens slice basis, taking
 `slice_normal` to `[0, 0, 1]`; its rows are the phase, -read and normal directions.
-Siemens rule, as in spec2nii's `calc_prs`.
+Same convention as spec2nii's `calc_prs`.
 """
 function slice_basis_rotation(slice_normal)
     normal = slice_normal ./ norm(slice_normal)
@@ -88,7 +88,7 @@ slice_aligned_rotation(slice_normal, in_plane_rotation) =
                          axis_convention=:siemens, scan_type=:ONLINE)
 
 Compute the 4×4 voxel→patient-frame affine matrix for a reconstructed CSI
-volume, mirroring the geometry ICE attaches to its DICOM output.
+volume, matching the geometry of the scanner's DICOM output.
 
 If `matrix_size` and `voxel_size` are not supplied they are derived from
 `scan_info[scan_type]` (default `:ONLINE`). Pass them explicitly when the
