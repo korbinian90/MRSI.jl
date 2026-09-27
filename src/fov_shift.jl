@@ -1,18 +1,9 @@
 """
     fov_shift!(kdata, info, gradient_delay_us; fov_shift_rotation=:siemens)
 
-`fov_shift_rotation` picks the rotation that takes the prescribed position
-into the slice frame:
-- `:siemens` (default): `slice_aligned_rotation`, Siemens' slice basis plus
-  the in-plane rotation, the same geometry `build_patient_affine` describes.
-- `:matlab_legacy`: `matlab_fov_shift_rotation`, the rotation of Part1's
-  `op_ReconstructNonCartMRData.m`, for parity with `MRSI_Reconstruction.m`.
-
-Both scale by the scan's own `info[:n_frequency]`, as MATLAB does.
-
-Current scanner ICE builds also rotate the
-normal onto z by the minimal angle and then in-plane; they are to be changed
-to `:siemens`.
+Phase ramp that shifts the image to `info[:position]`. `fov_shift_rotation` is
+`:siemens` (`slice_aligned_rotation`, the geometry of `build_patient_affine`) or
+`:matlab_legacy` (`matlab_fov_shift_rotation`, for parity with Part1's MATLAB).
 """
 function fov_shift!(kdata::AbstractArray{T}, info::Circle, gradient_delay_us;
                     fov_shift_rotation::Symbol=:siemens) where T
@@ -31,8 +22,7 @@ function fov_shift!(kdata::AbstractArray{T}, info::Circle, gradient_delay_us;
     x_coordinates = real.(kspace_coordinates)
     y_coordinates = imag.(kspace_coordinates)
 
-    # Both axes of this grid are info[:n_frequency] (fourier_transform.jl
-    # always produces a square n_frequency x n_frequency slice).
+    # The reconstructed grid is square, n_frequency x n_frequency.
     fov_shift1 = calc_shift.(-x_coordinates, rotated_position[2], info[:n_frequency], info[:fov_readout])
     fov_shift2 = calc_shift.(y_coordinates, rotated_position[1], info[:n_frequency], info[:fov_phase])
     kdata .*= (fov_shift1 .* fov_shift2)
@@ -43,19 +33,14 @@ calc_shift(coord, position, len, fov) = exp(2pi * im * coord * position * len / 
 """
     matlab_fov_shift_rotation(slice_normal, in_plane_rotation)
 
-The FOV-shift rotation of Part1's `op_ReconstructNonCartMRData.m`: the
-minimal-angle rotation taking the (Cor, Sag, Tra) `slice_normal` onto z,
-`vrrotvec2mat(vrrotvec(normal, [0 0 1]))`, then the one taking
-`[cos θ, sin θ, 0]` onto x, which is `RotZ(-θ)`. For an oblique normal the
-first leaves a twist around the normal that `slice_aligned_rotation` does not
-have.
+FOV-shift rotation of Part1's `op_ReconstructNonCartMRData.m`: the minimal-angle
+rotation taking the (Cor, Sag, Tra) `slice_normal` onto z, then `RotZ(-in_plane_rotation)`.
 """
 matlab_fov_shift_rotation(slice_normal, in_plane_rotation) =
     RotZ(-in_plane_rotation) * vrrotvec_matrix(slice_normal, [0.0, 0.0, 1.0])
 
-# MATLAB's vrrotvec2mat(vrrotvec(a, b)): the rotation about a x b taking a onto b.
-# Only exactly collinear vectors fall back: parallel to the identity,
-# antiparallel to half a turn about a x e_k, e_k the axis of a's smallest component.
+# MATLAB's vrrotvec2mat(vrrotvec(a, b)). Exactly antiparallel vectors get a half
+# turn about a x e_k, e_k the axis of a's smallest component.
 function vrrotvec_matrix(a, b)
     a, b = normalize(float.(a)), normalize(float.(b))
     axis = cross(a, b)

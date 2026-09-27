@@ -158,11 +158,9 @@ end
     @test !all(with_area .≈ 1 / 526)
 end
 
-@testitem "reconstruct_density_weighted rejects an unknown fov_shift_rotation up front" begin
+@testitem "density weighted: rejects an unknown fov_shift_rotation" begin
     file = "$(@__DIR__)/data/test.dat"
     info = MRSI.read_scan_info(file)[:ONLINE]
-    # test.dat is not actually density weighted, but the check runs before
-    # anything that would care, so this still fails eagerly, not deep inside
-    # the per-circle threaded loop.
+    # test.dat is not density weighted, but the check runs first
     @test_throws ArgumentError MRSI.reconstruct_density_weighted(info; fov_shift_rotation=:bogus)
 end

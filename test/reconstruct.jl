@@ -123,34 +123,32 @@ end
     @test occursin("density_weighted=true", record)   # the reproduction command keeps the override
 end
 
-
-@testitem "fov_shift_rotation threads through to fov_shift! and defaults to :siemens" begin
+@testitem "fov_shift_rotation defaults to :siemens and is passed on" begin
     file = "$(@__DIR__)/data/test.dat"
     scan_info = MRSI.read_scan_info(file)
     online_only = MRSI.MeasurementInfo(Dict(:ONLINE => scan_info[:ONLINE]))
-    scan_info[:slice_normal] = [0.10411584125907071, 0.9891004919611717, 0.10411584125907071]  # oblique enough to matter
+    scan_info[:slice_normal] = [0.10411584125907071, 0.9891004919611717, 0.10411584125907071]  # oblique
     scan_info[:in_plane_rotation] = 0.3
 
     default = MRSI.reconstruct_repetition(online_only, 1; combine=false)
     explicit_siemens = MRSI.reconstruct_repetition(online_only, 1; combine=false, fov_shift_rotation=:siemens)
     legacy = MRSI.reconstruct_repetition(online_only, 1; combine=false, fov_shift_rotation=:matlab_legacy)
 
-    @test default == explicit_siemens   # default matches the explicit, physically-correct setting
-    @test default != legacy             # and is not just ignoring the keyword
+    @test default == explicit_siemens
+    @test default != legacy
 end
 
-@testitem "fov_shift_rotation is rejected up front, not inside the threaded per-circle loop" begin
+@testitem "unknown fov_shift_rotation throws an ArgumentError up front" begin
     file = "$(@__DIR__)/data/test.dat"
     scan_info = MRSI.read_scan_info(file)
     online_only = MRSI.MeasurementInfo(Dict(:ONLINE => scan_info[:ONLINE]))
 
-    # Before this was checked eagerly, a typo only surfaced deep inside
-    # fov_shift! via Threads.@threads, wrapped as a TaskFailedException.
+    # not a TaskFailedException from inside the threaded loop
     @test_throws ArgumentError MRSI.reconstruct(online_only[:ONLINE]; fov_shift_rotation=:matlab_legasy)
     @test_throws ArgumentError MRSI.reconstruct_repetition(online_only, 1; fov_shift_rotation=:bogus)
 end
 
-@testitem "reconstruct_like_MATLAB_full shifts the FOV with MATLAB's rotation by default" begin
+@testitem "reconstruct_like_MATLAB_full defaults to fov_shift_rotation=:matlab_legacy" begin
     scan_info = MRSI.read_scan_info("$(@__DIR__)/data/test.dat")
     scan_info[:slice_normal] = [0.10411584125907071, 0.9891004919611717, 0.10411584125907071]
     scan_info[:in_plane_rotation] = 0.3

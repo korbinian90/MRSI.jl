@@ -13,20 +13,9 @@
 """
     siemens_orientation_class(sag, cor, tra)
 
-Classify a slice normal (Siemens PCS Sag/Cor/Tra components) as `:sagittal`,
-`:coronal` or `:transverse`. Reimplements the tie-breaking of the scanner's
-The scanner's rule, following spec2nii's Python transcription
-(`spec2nii/GSL/gslfunctions.py::class_ori`, BSD-3-Clause,
-https://github.com/wexeee/spec2nii); not copied, but the same branch
-structure so it can be checked against spec2nii's own output.
-
-Equality is exact (`==`), matching the scanner, not spec2nii's `np.isclose`: mixing
-an approximate equality into a branch set whose other terms are exact `<`/`>`
-lets a near-tie fall into the wrong branch (e.g. a one-ulp difference between
-`abs_cor` and `abs_tra` can make `abs_cor > abs_tra` true while `isapprox`
-still calls them equal, double-counting the pair into two branches at once).
-Exact equality keeps the branch set exhaustive and disjoint for any three
-reals, so this needs no extra tolerance.
+Classify a slice normal given as Siemens (Sag, Cor, Tra) components as
+`:sagittal`, `:coronal` or `:transverse`. Ties compare with exact `==`, as on the scanner.
+Siemens rule, as in spec2nii's `class_ori`.
 """
 function siemens_orientation_class(sag, cor, tra)
     abs_sag, abs_cor, abs_tra = abs(sag), abs(cor), abs(tra)
@@ -62,26 +51,9 @@ end
 """
     slice_basis_rotation(slice_normal)
 
-Rotation mapping patient-frame (Cor, Sag, Tra) so that `slice_normal` lands on
-`[0, 0, 1]`, matching the scanner's choice of the remaining (row, column) basis.
-`Rotations.rotation_between` instead returns the minimal-angle rotation,
-which leaves an unwanted twist around `slice_normal` for oblique slices.
-
-Reimplements the scanner's slice-orientation rule (the Siemens function that actually
-computes phase/read from the slice normal, via `siemens_orientation_class`),
-again following spec2nii's `calc_prs` as the checkable reference, not a
-verbatim copy. This has one formula per dominant axis (transverse/coronal/
-sagittal). Part1's MATLAB `compute_dircos.m` implements only the transverse
-formula (exactly the scanner's transverse branch), so it is a reference for
-transverse-dominant normals only. Every branch's denominator is guaranteed
-nonzero for a unit normal (whichever pair of components a branch divides by,
-that branch is never chosen when both are ~0), so there is no degenerate case
-to guard.
-
-Cross-checked in Julia against spec2nii's `class_ori`/`calc_prs` directly
-(not just a port) for transverse-, coronal- and sagittal-dominant normals,
-exactly and near sagittal (both signs), each at zero and non-zero in-plane
-rotation; see test/patient_affine.jl.
+Rotation from patient (Cor, Sag, Tra) to the Siemens slice basis, taking
+`slice_normal` to `[0, 0, 1]`; its rows are the phase, -read and normal directions.
+Siemens rule, as in spec2nii's `calc_prs`.
 """
 function slice_basis_rotation(slice_normal)
     normal = slice_normal ./ norm(slice_normal)
@@ -105,10 +77,8 @@ end
 """
     slice_aligned_rotation(slice_normal, in_plane_rotation)
 
-Full patient (Cor, Sag, Tra) → slice-aligned rotation: `slice_basis_rotation`
-followed by the protocol's in-plane rotation. Shared by fov_shift.jl
-(patient → voxel) and `build_patient_affine` (voxel → patient, via the
-transpose), so the two cannot silently diverge on the same geometry again.
+Rotation from patient (Cor, Sag, Tra) to the slice frame: `slice_basis_rotation`,
+then the in-plane rotation (rad). Used by both `fov_shift!` and `build_patient_affine`.
 """
 slice_aligned_rotation(slice_normal, in_plane_rotation) =
     RotZ(-in_plane_rotation) * slice_basis_rotation(slice_normal)
@@ -151,15 +121,11 @@ function build_patient_affine(scan_info;
                                                   Float64(scan_info[:fov_phase])   / matrix_size[2],
                                                   Float64(scan_info[:fov_slice])   / matrix_size[3]))
     end
-    # Same rotation as fov_shift.jl, but applied in the inverse direction since
-    # we map voxel→patient (fov_shift maps patient→voxel).
+    # Inverse of the fov_shift! rotation: voxel→patient.
     R = slice_aligned_rotation(scan_info[:slice_normal], scan_info[:in_plane_rotation])
     R_voxel_to_patient = transpose(Matrix(R))   # 3×3 orthogonal → inverse via transpose
 
-    # fov_shift.jl:13-14 pairs array axis 1 (x_coordinates) with the rotated
-    # frame's *second* component and array axis 2 with its first, not the
-    # naive 1:1 order. Match that here so the affine describes the same grid
-    # the reconstruction actually produced.
+    # fov_shift! puts rotated component 2 on array axis 1 and component 1 on axis 2.
     R_voxel_to_patient = R_voxel_to_patient[:, [2, 1, 3]]
 
     vx, vy, vz = voxel_size
