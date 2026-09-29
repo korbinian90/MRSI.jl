@@ -26,15 +26,15 @@ end
 
 partition_label(part, info) = part - info[:n_part] ÷ 2 - 1
 
-# Once per scan: a scan can be reconstructed more than once, like the PATREFSCAN in reconstruct_like_ICE
+# Once per scan: a scan is sorted per repetition, for the coil compression and for each reconstruction
 function report_circle_layout!(info)
     get(info.individual, :circle_layout_reported, false) && return nothing
     circles = acquired_circles(info)
     type = first(info[:headers]).type
-    @info "$type: circles per partition (SEG $(partition_label(1, info)) to $(partition_label(info[:n_part], info))): " *
-          "$(maximum.(circles; init=0))"
+    segs = "SEG $(partition_label(1, info)) to $(partition_label(info[:n_part], info))"
+    @info "$type: circles per partition ($segs): $(length.(circles))"
     empty = [partition_label(p, info) for p in eachindex(circles) if isempty(circles[p])]
-    isempty(empty) || @warn "$type: no circles in partition(s) SEG $empty, reconstructed without them"
+    isempty(empty) || @warn "$type: no circles in partition(s) SEG $empty, continuing without them"
     info.individual[:circle_layout_reported] = true
     return nothing
 end
@@ -71,6 +71,7 @@ returned: every consumer wants the circles, and each one knows its own partition
 through `circle[:part]`. Group by that if you need per-partition access.
 """
 function sort_into_circles(dat_info, i_rep=1)
+    report_circle_layout!(dat_info)
     circles = initialize_circle_array(dat_info)   # [part][circle], ragged
     for head in dat_info[:headers]
         if head[:REP] == i_rep
@@ -80,6 +81,6 @@ function sort_into_circles(dat_info, i_rep=1)
     absent = ["SEG $(partition_label(p, dat_info)): $(findall(c -> isnothing(c.headers), circles[p]))"
               for p in eachindex(circles) if any(c -> isnothing(c.headers), circles[p])]
     isempty(absent) || @warn "$(first(dat_info[:headers]).type) repetition $i_rep: circles not acquired, " *
-                             "reconstructed without them: $(join(absent, "; "))"
+                             "continuing without them: $(join(absent, "; "))"
     return filter(c -> !isnothing(c.headers), collect(Iterators.flatten(circles)))
 end

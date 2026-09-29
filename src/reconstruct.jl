@@ -122,7 +122,6 @@ end
 function reconstruct(info::ScanInfo; datatype=ComplexF32, mmap=:auto, i_rep=1, kw...)
     sz = (info[:n_frequency], info[:n_frequency], info[:n_part], info[:n_fid], get_channel_size(info, kw))
     csi, mapped = allocate_image(sz, datatype, mmap)
-    report_circle_layout!(info)
     circles = sort_into_circles(info, i_rep)
 
     accumulate_into_grid!(csi, [circle[:part] for circle in circles], circles) do circle

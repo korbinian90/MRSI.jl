@@ -54,8 +54,9 @@ end
     using Test: TestLogger
     using Logging
     base = read_scan_info("$(@__DIR__)/data/test.dat")[:ONLINE]   # 2D, circles 1 to 8
-    # the same circles in 3 partitions, `layout[p]` of them in partition p, without the (SEG, circle) in `skip`
-    function partitions(layout; skip=())
+    # the same circles in 3 partitions, `layout[p]` of them in partition p, without the (SEG, circle) in `skip`.
+    # What read_scan_info derives from the headers is derived again from these, unless `radii` are given.
+    function partitions(layout; skip=(), radii=nothing)
         headers = MRSI.ScanHeaderVD[]
         for (seg, n) in zip(-1:1, layout), h in base[:headers]
             (h[:circle] > n || (seg, h[:circle]) in skip) && continue
@@ -63,13 +64,17 @@ end
             h.dims[Int(MRSI.SEG)] = seg + 1
             push!(headers, h)
         end
-        return MRSI.ScanInfo(base.general, merge(base.individual, Dict{Symbol,Any}(:headers => headers, :n_part => 3)))
+        info = MRSI.ScanInfo(base.general, merge(base.individual, Dict{Symbol,Any}(:headers => headers, :n_part => 3)))
+        info[:radii] = isnothing(radii) ? MRSI.read_radii(info) : radii
+        info[:max_n_points_on_circle] = MRSI.get_max_points_on_circle(info)
+        return info
     end
-    function reco_logs(info)
+    function logs_of(f)
         logger = TestLogger()
-        image = with_logger(() -> MRSI.reconstruct(info), logger)
-        return image, [(r.level, r.message) for r in logger.logs if occursin(r"circles|partition", string(r.message))]
+        value = with_logger(f, logger)
+        return value, [(r.level, r.message) for r in logger.logs if occursin(r"circles|partition", string(r.message))]
     end
+    reco_logs(info) = logs_of(() -> MRSI.reconstruct(info))
 
     csi, logs = reco_logs(partitions([8, 8, 8]))
     @test size(csi)[1:4] == (16, 16, 3, 144)
@@ -78,15 +83,27 @@ end
     # a partition with fewer circles than its neighbour is a shape, not a gap
     csi, logs = reco_logs(partitions([2, 8, 1]))
     @test logs == [(Logging.Info, "ONLINE: circles per partition (SEG -1 to 1): [2, 8, 1]")]
-    # every circle adds its own term, so leaving one out removes exactly that term
-    single, _ = reco_logs(partitions([0, 0, 2]; skip=((1, 1),)))
+
+    # a circle acquired in no partition has no radius for the density compensation
+    @test_throws r"circle 1 is acquired in no partition" partitions([0, 0, 2]; skip=((1, 1),))
+    # kernel test: every circle adds its own term, so leaving one out removes exactly that term.
+    # The isolated circle keeps the complete scan's radii, which on its own it could not have.
+    single, _ = reco_logs(partitions([0, 0, 2]; skip=((1, 1),), radii=base[:radii]))
     @test csi + single ≈ first(reco_logs(partitions([2, 8, 2])))
 
     csi, logs = reco_logs(partitions([8, 8, 8]; skip=((0, 3), (1, 7))))
     @test size(csi)[1:4] == (16, 16, 3, 144)
-    @test (Logging.Warn, "ONLINE repetition 1: circles not acquired, reconstructed without them: SEG 0: [3]; SEG 1: [7]") in logs
+    @test logs == [(Logging.Info, "ONLINE: circles per partition (SEG -1 to 1): [8, 7, 7]"),
+                   (Logging.Warn, "ONLINE repetition 1: circles not acquired, continuing without them: SEG 0: [3]; SEG 1: [7]")]
 
     csi, logs = reco_logs(partitions([0, 8, 8]))
     @test size(csi)[1:4] == (16, 16, 3, 144)
-    @test (Logging.Warn, "ONLINE: no circles in partition(s) SEG [-1], reconstructed without them") in logs
+    @test (Logging.Warn, "ONLINE: no circles in partition(s) SEG [-1], continuing without them") in logs
+
+    # the coil compression sorts the circles too and reports the same, once per scan
+    info = partitions([0, 8, 8])
+    _, logs = logs_of(() -> MRSI.calculate_coil_compression_matrix(info))
+    @test logs == [(Logging.Info, "ONLINE: circles per partition (SEG -1 to 1): [0, 8, 8]"),
+                   (Logging.Warn, "ONLINE: no circles in partition(s) SEG [-1], continuing without them")]
+    @test isempty(last(reco_logs(info)))
 end
