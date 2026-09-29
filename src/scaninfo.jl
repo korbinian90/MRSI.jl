@@ -164,13 +164,16 @@ function create_general_dict_from_twix(twix)
     )
 end
 
+# The sequence plays its dwell on the 10 us gradient raster, rounding half up.
+round_to_raster(dwell_ns) = round(dwell_ns / 1e4, RoundNearestTiesUp) * 1e4
+
 function create_individual_dict_from_twix(twix, type)
     if type == :PATREFSCAN
         return Dict{Symbol, Any}(
             :n_fid => twix["Meas"]["alICEProgramPara"][8],
             :n_frequency => twix["MeasYaps"]["sKSpace"]["lBaseResolution"],
             :n_part => twix["MeasYaps"]["sKSpace"]["lPartitions"],
-            :dwelltime => round(twix["MeasYaps"]["sRXSPEC"]["alDwellTime"][1] * twix["Dicom"]["flReadoutOSFactor"] / 1e4) * 1e4, # in ns
+            :dwelltime => round_to_raster(twix["MeasYaps"]["sRXSPEC"]["alDwellTime"][1] * twix["Dicom"]["flReadoutOSFactor"]), # in ns
         )
     elseif type == :PATREFANDIMASCAN
         # all 0 in builds that predate them, see fix_unset_prescan!
@@ -185,7 +188,7 @@ function create_individual_dict_from_twix(twix, type)
             :n_fid => twix["Meas"]["alICEProgramPara"][7],
             :n_frequency => twix["MeasYaps"]["sKSpace"]["lBaseResolution"],
             :n_part => twix["MeasYaps"]["sKSpace"]["lPartitions"],
-            :dwelltime => round(twix["MeasYaps"]["sRXSPEC"]["alDwellTime"][1] * twix["Dicom"]["flReadoutOSFactor"] / 1e4) * 1e4, # in ns
+            :dwelltime => round_to_raster(twix["MeasYaps"]["sRXSPEC"]["alDwellTime"][1] * twix["Dicom"]["flReadoutOSFactor"]), # in ns
         )
     end
 end
@@ -447,7 +450,7 @@ function fix_protocol_dwelltime!(headers, info)
     (isempty(headers) || first(headers).type != :ONLINE) && return nothing
     adc = adc_dwelltime(headers, info)
     isnothing(adc) && return nothing
-    adc = round(adc / 1e4) * 1e4   # the 10 us raster of the protocol dwell
+    adc = round_to_raster(adc)
     protocol = info[:dwelltime]
     adc == protocol && return nothing
 
