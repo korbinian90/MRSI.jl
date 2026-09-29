@@ -46,8 +46,8 @@ n_circles_acquired(info::ScanInfo) = maximum(h[:circle] for h in info[:headers])
 
 Group the headers by their measured partition coordinate. Returns the sorted
 distinct `kz` (in partition units) and, per `kz`, the circles acquired there.
-Unlike `sort_into_circles` the grouping is driven by the data, not by the
-analytic `circles_per_part` layout, which does not hold for density weighting.
+Unlike `sort_into_circles` the grouping is by the measured kz, not by the SEG
+counter, whose slots are not uniform partitions under density weighting.
 """
 function sort_into_density_weighted_circles(info::ScanInfo, i_rep=1)
     heads = filter(h -> h[:REP] == i_rep, info[:headers])
