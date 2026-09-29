@@ -1,28 +1,42 @@
 """
     circles = initialize_circle_array(info)
 
-Returns empty Circle array of size [nPart][nCircles], with the circles each
-partition holds in the headers: fewer towards the edge of the slab for a
-spherical k-space coverage, the same number in every partition for a cylindrical one.
+Returns empty Circle array of size [nPart][nCircles], sized by the highest circle
+each partition holds in the headers, whatever the layout: spherical, cylindrical
+or any other shape.
 Each Circle can store all headers corresponding to that part and circle.
 """
 function initialize_circle_array(info)
-    [[Circle(info) for _ in 1:n] for n in circles_per_part_acquired(info)]
+    [[Circle(info) for _ in 1:maximum(c; init=0)] for c in acquired_circles(info)]
 end
 
-function circles_per_part_acquired(info)
-    n = zeros(Int, info[:n_part])
+# The circle labels each partition holds in the headers
+function acquired_circles(info)
+    circles = [Set{Int}() for _ in 1:info[:n_part]]
     for h in info[:headers]
         part = part_from_one(h, info)
-        checkbounds(Bool, n, part) ||
+        checkbounds(Bool, circles, part) ||
             error("$(h.type): partition $(h[:SEG]) is outside the $(info[:n_part]) partitions of the protocol")
         h[:circle] <= max_n_circles(info) ||
             error("$(h.type): circle $(h[:circle]) is beyond the $(max_n_circles(info)) circles of the protocol")
-        n[part] = max(n[part], h[:circle])
+        push!(circles[part], h[:circle])
     end
-    empty = findall(==(0), n) .- info[:n_part] ÷ 2 .- 1
-    isempty(empty) || error("$(first(info[:headers]).type): no circles in partition(s) $empty")
-    return n
+    return circles
+end
+
+partition_label(part, info) = part - info[:n_part] ÷ 2 - 1
+
+# Once per scan: a scan can be reconstructed more than once, like the PATREFSCAN in reconstruct_like_ICE
+function report_circle_layout!(info)
+    get(info.individual, :circle_layout_reported, false) && return nothing
+    circles = acquired_circles(info)
+    type = first(info[:headers]).type
+    @info "$type: circles per partition (SEG $(partition_label(1, info)) to $(partition_label(info[:n_part], info))): " *
+          "$(maximum.(circles; init=0))"
+    empty = [partition_label(p, info) for p in eachindex(circles) if isempty(circles[p])]
+    isempty(empty) || @warn "$type: no circles in partition(s) SEG $empty, reconstructed without them"
+    info.individual[:circle_layout_reported] = true
+    return nothing
 end
 
 # store headers in circle_array
@@ -63,5 +77,9 @@ function sort_into_circles(dat_info, i_rep=1)
             store!(circles, head, dat_info)
         end
     end
-    return collect(Iterators.flatten(circles))
+    absent = ["SEG $(partition_label(p, dat_info)): $(findall(c -> isnothing(c.headers), circles[p]))"
+              for p in eachindex(circles) if any(c -> isnothing(c.headers), circles[p])]
+    isempty(absent) || @warn "$(first(dat_info[:headers]).type) repetition $i_rep: circles not acquired, " *
+                             "reconstructed without them: $(join(absent, "; "))"
+    return filter(c -> !isnothing(c.headers), collect(Iterators.flatten(circles)))
 end

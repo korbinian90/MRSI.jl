@@ -206,7 +206,14 @@ max_n_circles(info) = info[:n_frequency] ÷ 2
 gyromagnetic_ratio(info) = haskey(info, :gyromagnetic_ratio) ? info[:gyromagnetic_ratio] : GYRO_MAGNETIC_RATIO_OVER_TWO_PI
 max_r(info) = max_r(info[:n_frequency], info[:fov_readout], gyromagnetic_ratio(info))
 circles_per_part(info) = calculate_n_circles_per_part(info[:n_part], max_n_circles(info))
-read_radii(info, n_circles=max_n_circles(info)) = [radius_normalized(info[:headers][findfirst(h -> h[:circle] == i, info[:headers])], info) for i in 1:n_circles]
+function read_radii(info, n_circles=max_n_circles(info))
+    map(1:n_circles) do i
+        h = findfirst(h -> h[:circle] == i, info[:headers])
+        isnothing(h) && error("$(first(info[:headers]).type): circle $i is acquired in no partition, " *
+                              "and the density compensation needs its radius")
+        radius_normalized(info[:headers][h], info)
+    end
+end
 get_max_points_on_circle(info) = maximum([get_n_points_on_circle(h, info[:oversampling_factor]) for h in info[:headers]])
 
 function calculate_n_circles_per_part(n_part, max_n_circles)

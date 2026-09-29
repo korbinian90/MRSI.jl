@@ -47,5 +47,46 @@ end
     @test_throws r"partition 2 is outside the 3 partitions" MRSI.initialize_circle_array(outside)
     beyond = scan([2, 5, 2])
     @test_throws r"circle 5 is beyond the 4 circles" MRSI.initialize_circle_array(beyond)
-    @test_throws r"no circles in partition\(s\) \[-1\]" MRSI.initialize_circle_array(scan([0, 4, 4]))
+    @test length.(MRSI.initialize_circle_array(scan([0, 4, 1]))) == [0, 4, 1]
+end
+
+@testitem "circles per partition: any layout reconstructs, gaps with a warning" begin
+    using Test: TestLogger
+    using Logging
+    base = read_scan_info("$(@__DIR__)/data/test.dat")[:ONLINE]   # 2D, circles 1 to 8
+    # the same circles in 3 partitions, `layout[p]` of them in partition p, without the (SEG, circle) in `skip`
+    function partitions(layout; skip=())
+        headers = MRSI.ScanHeaderVD[]
+        for (seg, n) in zip(-1:1, layout), h in base[:headers]
+            (h[:circle] > n || (seg, h[:circle]) in skip) && continue
+            h = deepcopy(h)
+            h.dims[Int(MRSI.SEG)] = seg + 1
+            push!(headers, h)
+        end
+        return MRSI.ScanInfo(base.general, merge(base.individual, Dict{Symbol,Any}(:headers => headers, :n_part => 3)))
+    end
+    function reco_logs(info)
+        logger = TestLogger()
+        image = with_logger(() -> MRSI.reconstruct(info), logger)
+        return image, [(r.level, r.message) for r in logger.logs if occursin(r"circles|partition", string(r.message))]
+    end
+
+    csi, logs = reco_logs(partitions([8, 8, 8]))
+    @test size(csi)[1:4] == (16, 16, 3, 144)
+    @test logs == [(Logging.Info, "ONLINE: circles per partition (SEG -1 to 1): [8, 8, 8]")]
+
+    # a partition with fewer circles than its neighbour is a shape, not a gap
+    csi, logs = reco_logs(partitions([2, 8, 1]))
+    @test logs == [(Logging.Info, "ONLINE: circles per partition (SEG -1 to 1): [2, 8, 1]")]
+    # every circle adds its own term, so leaving one out removes exactly that term
+    single, _ = reco_logs(partitions([0, 0, 2]; skip=((1, 1),)))
+    @test csi + single ≈ first(reco_logs(partitions([2, 8, 2])))
+
+    csi, logs = reco_logs(partitions([8, 8, 8]; skip=((0, 3), (1, 7))))
+    @test size(csi)[1:4] == (16, 16, 3, 144)
+    @test (Logging.Warn, "ONLINE repetition 1: circles not acquired, reconstructed without them: SEG 0: [3]; SEG 1: [7]") in logs
+
+    csi, logs = reco_logs(partitions([0, 8, 8]))
+    @test size(csi)[1:4] == (16, 16, 3, 144)
+    @test (Logging.Warn, "ONLINE: no circles in partition(s) SEG [-1], reconstructed without them") in logs
 end
