@@ -164,13 +164,16 @@ function create_general_dict_from_twix(twix)
     )
 end
 
+# The sequence plays its dwell on the 10 us gradient raster, rounding half up.
+round_to_raster(dwell_ns) = round(dwell_ns / 1e4, RoundNearestTiesUp) * 1e4
+
 function create_individual_dict_from_twix(twix, type)
     if type == :PATREFSCAN
         return Dict{Symbol, Any}(
             :n_fid => twix["Meas"]["alICEProgramPara"][8],
             :n_frequency => twix["MeasYaps"]["sKSpace"]["lBaseResolution"],
             :n_part => twix["MeasYaps"]["sKSpace"]["lPartitions"],
-            :dwelltime => round(twix["MeasYaps"]["sRXSPEC"]["alDwellTime"][1] * twix["Dicom"]["flReadoutOSFactor"] / 1e4) * 1e4, # in ns
+            :dwelltime => round_to_raster(twix["MeasYaps"]["sRXSPEC"]["alDwellTime"][1] * twix["Dicom"]["flReadoutOSFactor"]), # in ns
         )
     elseif type == :PATREFANDIMASCAN
         # all 0 in builds that predate them, see fix_unset_prescan!
@@ -185,7 +188,7 @@ function create_individual_dict_from_twix(twix, type)
             :n_fid => twix["Meas"]["alICEProgramPara"][7],
             :n_frequency => twix["MeasYaps"]["sKSpace"]["lBaseResolution"],
             :n_part => twix["MeasYaps"]["sKSpace"]["lPartitions"],
-            :dwelltime => round(twix["MeasYaps"]["sRXSPEC"]["alDwellTime"][1] * twix["Dicom"]["flReadoutOSFactor"] / 1e4) * 1e4, # in ns
+            :dwelltime => round_to_raster(twix["MeasYaps"]["sRXSPEC"]["alDwellTime"][1] * twix["Dicom"]["flReadoutOSFactor"]), # in ns
         )
     end
 end
@@ -203,7 +206,14 @@ max_n_circles(info) = info[:n_frequency] ÷ 2
 gyromagnetic_ratio(info) = haskey(info, :gyromagnetic_ratio) ? info[:gyromagnetic_ratio] : GYRO_MAGNETIC_RATIO_OVER_TWO_PI
 max_r(info) = max_r(info[:n_frequency], info[:fov_readout], gyromagnetic_ratio(info))
 circles_per_part(info) = calculate_n_circles_per_part(info[:n_part], max_n_circles(info))
-read_radii(info, n_circles=max_n_circles(info)) = [radius_normalized(info[:headers][findfirst(h -> h[:circle] == i, info[:headers])], info) for i in 1:n_circles]
+function read_radii(info, n_circles=max_n_circles(info))
+    map(1:n_circles) do i
+        h = findfirst(h -> h[:circle] == i, info[:headers])
+        isnothing(h) && error("$(first(info[:headers]).type): circle $i is acquired in no partition, " *
+                              "and the density compensation needs its radius")
+        radius_normalized(info[:headers][h], info)
+    end
+end
 get_max_points_on_circle(info) = maximum([get_n_points_on_circle(h, info[:oversampling_factor]) for h in info[:headers]])
 
 function calculate_n_circles_per_part(n_part, max_n_circles)
@@ -447,7 +457,7 @@ function fix_protocol_dwelltime!(headers, info)
     (isempty(headers) || first(headers).type != :ONLINE) && return nothing
     adc = adc_dwelltime(headers, info)
     isnothing(adc) && return nothing
-    adc = round(adc / 1e4) * 1e4   # the 10 us raster of the protocol dwell
+    adc = round_to_raster(adc)
     protocol = info[:dwelltime]
     adc == protocol && return nothing
 

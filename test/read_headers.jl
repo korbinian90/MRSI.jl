@@ -323,3 +323,11 @@ end
     info[:density_selection] = 20
     @test isempty(MRSI.fix_old_headers!(headers, info))
 end
+
+@testitem "dwell rounds half up to the 10 us raster" begin
+    @test MRSI.round_to_raster(729_900) == 730_000
+    @test MRSI.round_to_raster(1_063_800) == 1_060_000
+    @test MRSI.round_to_raster(745_200) == 750_000
+    @test MRSI.round_to_raster(725_000) == 730_000
+    @test MRSI.round_to_raster(360_000) == 360_000
+end
