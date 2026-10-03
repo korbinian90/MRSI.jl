@@ -82,7 +82,9 @@ end
 
     # a partition with fewer circles than its neighbour is a shape, not a gap
     csi, logs = reco_logs(partitions([2, 8, 1]))
-    @test logs == [(Logging.Info, "ONLINE: circles per partition (SEG -1 to 1): [2, 8, 1]")]
+    @test logs == [(Logging.Info, "ONLINE: circles per partition (SEG -1 to 1): [2, 8, 1]"),
+                   (Logging.Warn, "ONLINE: circles per partition [2, 8, 1] match neither the spherical layout [2, 8, 2] " *
+                                  "nor the cylindrical layout of 8 per partition, continuing with the acquired circles")]
 
     # a circle acquired in no partition has no radius for the density compensation
     @test_throws r"circle 1 is acquired in no partition" partitions([0, 0, 2]; skip=((1, 1),))
@@ -94,6 +96,8 @@ end
     csi, logs = reco_logs(partitions([8, 8, 8]; skip=((0, 3), (1, 7))))
     @test size(csi)[1:4] == (16, 16, 3, 144)
     @test logs == [(Logging.Info, "ONLINE: circles per partition (SEG -1 to 1): [8, 7, 7]"),
+                   (Logging.Warn, "ONLINE: circles per partition [8, 7, 7] match neither the spherical layout [2, 8, 2] " *
+                                  "nor the cylindrical layout of 8 per partition, continuing with the acquired circles"),
                    (Logging.Warn, "ONLINE repetition 1: circles not acquired, continuing without them: SEG 0: [3]; SEG 1: [7]")]
 
     csi, logs = reco_logs(partitions([0, 8, 8]))
@@ -104,6 +108,43 @@ end
     info = partitions([0, 8, 8])
     _, logs = logs_of(() -> MRSI.calculate_coil_compression_matrix(info))
     @test logs == [(Logging.Info, "ONLINE: circles per partition (SEG -1 to 1): [0, 8, 8]"),
-                   (Logging.Warn, "ONLINE: no circles in partition(s) SEG [-1], continuing without them")]
+                   (Logging.Warn, "ONLINE: no circles in partition(s) SEG [-1], continuing without them"),
+                   (Logging.Warn, "ONLINE: circles per partition [0, 8, 8] match neither the spherical layout [2, 8, 2] " *
+                                  "nor the cylindrical layout of 8 per partition, continuing with the acquired circles")]
     @test isempty(last(reco_logs(info)))
+end
+
+@testitem "circles per partition: warn once when neither spherical nor cylindrical" begin
+    using Test: TestLogger
+    using Logging
+    # `layout[p]` circles in partition p, SEG -n_part÷2 upwards, of up to 8 circles
+    function scan(layout)
+        n_part = length(layout)
+        headers = MRSI.ScanHeaderVD[]
+        for (p, n) in enumerate(layout), circle in 1:n
+            dims = zeros(Int, 16)
+            dims[Int(MRSI.LIN)] = circle
+            dims[Int(MRSI.SEG)] = p - n_part ÷ 2   # h[:SEG] = dims[SEG] - 1
+            dims[Int(MRSI.REP)] = dims[Int(MRSI.SET)] = dims[Int(MRSI.IDB)] = 1
+            push!(headers, MRSI.ScanHeaderVD(0, :ONLINE, dims, zeros(Int16, 24), (0, 0)))
+        end
+        return MRSI.ScanInfo(Dict{Symbol,Any}(), Dict{Symbol,Any}(:headers => headers, :n_part => n_part, :n_frequency => 16))
+    end
+    # warnings of sorting the scan twice, as for two repetitions
+    function warnings(layout)
+        info, logger = scan(layout), TestLogger()
+        with_logger(() -> (MRSI.sort_into_circles(info); MRSI.sort_into_circles(info)), logger)
+        return [r.message for r in logger.logs if r.level == Logging.Warn]
+    end
+
+    @test MRSI.circles_per_part(scan(zeros(Int, 5))) == [2, 7, 8, 7, 2]
+    @test isempty(warnings([2, 7, 8, 7, 2]))   # spherical
+    @test isempty(warnings([8, 8, 8, 8, 8]))   # cylindrical
+    @test isempty(warnings([8]))               # 2D, both at once
+    @test isempty(warnings([2, 7, 8, 7]))      # even: SEG -2 to 1 of the spherical [2, 7, 8, 7, 2]
+    @test isempty(warnings([8, 8, 8, 8]))
+    @test warnings([2, 8, 8, 8, 2]) == ["ONLINE: circles per partition [2, 8, 8, 8, 2] match neither the spherical layout " *
+                                        "[2, 7, 8, 7, 2] nor the cylindrical layout of 8 per partition, continuing with the acquired circles"]
+    @test warnings([7]) == ["ONLINE: circles per partition [7] match neither the spherical layout [8] " *
+                            "nor the cylindrical layout of 8 per partition, continuing with the acquired circles"]
 end
