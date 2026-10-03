@@ -157,3 +157,10 @@ end
     @test all(without_area .≈ 1 / 526)
     @test !all(with_area .≈ 1 / 526)
 end
+
+@testitem "density weighted: rejects an unknown fov_shift_rotation" begin
+    file = "$(@__DIR__)/data/test.dat"
+    info = MRSI.read_scan_info(file)[:ONLINE]
+    # test.dat is not density weighted, but the check runs first
+    @test_throws ArgumentError MRSI.reconstruct_density_weighted(info; fov_shift_rotation=:bogus)
+end

@@ -96,6 +96,7 @@ end
     @test_throws ArgumentError reconstruction_plan(:ice, info; combine_method=:nonsense)
     @test_throws ArgumentError reconstruction_plan(:ice, info; do_hamming_filter_z=:sideways)
     @test_throws ArgumentError reconstruction_plan(:ice, info; lipid_decon=:L3)
+    @test_throws ArgumentError reconstruction_plan(:ice, info; fov_shift_rotation=:bogus)
 
     # and accepts the valid ones
     for m in (:musical, :phase_only)
@@ -103,6 +104,9 @@ end
     end
     for z in (true, false, :ice, :matlab)
         @test reconstruction_plan(:ice, info; do_hamming_filter_z=z).do_hamming_filter_z == z
+    end
+    for r in (:siemens, :matlab_legacy)
+        @test reconstruction_plan(:ice, info; fov_shift_rotation=r).fov_shift_rotation == r
     end
 end
 

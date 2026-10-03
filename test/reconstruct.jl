@@ -123,3 +123,40 @@ end
     @test occursin("density_weighted=true", record)   # the reproduction command keeps the override
 end
 
+@testitem "fov_shift_rotation defaults to :siemens and is passed on" begin
+    file = "$(@__DIR__)/data/test.dat"
+    scan_info = MRSI.read_scan_info(file)
+    online_only = MRSI.MeasurementInfo(Dict(:ONLINE => scan_info[:ONLINE]))
+    scan_info[:slice_normal] = [0.10411584125907071, 0.9891004919611717, 0.10411584125907071]  # oblique
+    scan_info[:in_plane_rotation] = 0.3
+
+    default = MRSI.reconstruct_repetition(online_only, 1; combine=false)
+    explicit_siemens = MRSI.reconstruct_repetition(online_only, 1; combine=false, fov_shift_rotation=:siemens)
+    legacy = MRSI.reconstruct_repetition(online_only, 1; combine=false, fov_shift_rotation=:matlab_legacy)
+
+    @test default == explicit_siemens
+    @test default != legacy
+end
+
+@testitem "unknown fov_shift_rotation throws an ArgumentError up front" begin
+    file = "$(@__DIR__)/data/test.dat"
+    scan_info = MRSI.read_scan_info(file)
+    online_only = MRSI.MeasurementInfo(Dict(:ONLINE => scan_info[:ONLINE]))
+
+    # not a TaskFailedException from inside the threaded loop
+    @test_throws ArgumentError MRSI.reconstruct(online_only[:ONLINE]; fov_shift_rotation=:matlab_legasy)
+    @test_throws ArgumentError MRSI.reconstruct_repetition(online_only, 1; fov_shift_rotation=:bogus)
+end
+
+@testitem "reconstruct_like_MATLAB_full defaults to fov_shift_rotation=:matlab_legacy" begin
+    scan_info = MRSI.read_scan_info("$(@__DIR__)/data/test.dat")
+    scan_info[:slice_normal] = [0.10411584125907071, 0.9891004919611717, 0.10411584125907071]
+    scan_info[:in_plane_rotation] = 0.3
+
+    default = MRSI.reconstruct_like_MATLAB_full(scan_info; combine=false)
+    matlab = MRSI.reconstruct_like_MATLAB_full(scan_info; combine=false, fov_shift_rotation=:matlab_legacy)
+    siemens = MRSI.reconstruct_like_MATLAB_full(scan_info; combine=false, fov_shift_rotation=:siemens)
+
+    @test default == matlab
+    @test default != siemens
+end
