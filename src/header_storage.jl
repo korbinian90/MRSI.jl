@@ -35,6 +35,13 @@ function report_circle_layout!(info)
     @info "$type: circles per partition ($segs): $(length.(circles))"
     empty = [partition_label(p, info) for p in eachindex(circles) if isempty(circles[p])]
     isempty(empty) || @warn "$type: no circles in partition(s) SEG $empty, continuing without them"
+    counts = length.(circles)
+    # An even partition count n runs SEG -n/2 to n/2 - 1, the first n of its n + 1 spherical counts
+    spherical = vcat(circles_per_part(info))[1:info[:n_part]]
+    cylindrical = max_n_circles(info)
+    counts == spherical || all(==(cylindrical), counts) ||
+        @warn "$type: circles per partition $counts match neither the spherical layout $spherical " *
+              "nor the cylindrical layout of $cylindrical per partition, continuing with the acquired circles"
     info.individual[:circle_layout_reported] = true
     return nothing
 end
