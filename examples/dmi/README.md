@@ -142,9 +142,18 @@ Two things are handled automatically and need no flags:
 
 `denoise=true` runs tensor MP-PCA, the same `denoise_recursive_tensor.m` you sent,
 with the settings from your `MRSI_Reconstruction.m` (an `nx/4` cubic patch,
-tensor modes `{t, rep, xy, z}`):
+tensor modes `{t, rep, xy, z}`). The denoiser is a package of its own, TensorMPPCA,
+under GPL-3.0 like the MATLAB code it is ported from. Install it once:
 
 ```julia
+using Pkg
+Pkg.add(url="git@github.com:korbinian90/MRSI.jl.git", subdir="lib/TensorMPPCA")
+```
+
+and load it next to MRSI:
+
+```julia
+using MRSI, TensorMPPCA
 csi_list = reconstruct_deuterium(dat; denoise=true)[:ONLINE]
 ```
 

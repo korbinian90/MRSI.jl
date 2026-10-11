@@ -99,6 +99,18 @@ csi = reconstruct_deuterium(dat_file)[:ONLINE][1]  # (x, y, z, FID, coil)
 Julia users; [examples/dmi/reconstruct_dmi.jl](examples/dmi/reconstruct_dmi.jl) is
 a minimal runnable script.
 
+The denoising is in a package of its own, [lib/TensorMPPCA](lib/TensorMPPCA), because
+it is under another licence (see [Licence](#licence)). MRSI does not install or load
+it; `denoise` and `denoise_tmppca` work once it is loaded next to MRSI:
+
+```julia
+using Pkg
+Pkg.add(url="git@github.com:korbinian90/MRSI.jl.git", subdir="lib/TensorMPPCA")
+
+using MRSI, TensorMPPCA
+csi_list = reconstruct_deuterium(dat_file; denoise=true)[:ONLINE]
+```
+
 ## Threads
 
 Reconstruction and `denoise_tmppca` both spread their inner loop over
@@ -188,6 +200,15 @@ using MRSI
 # <modify something in ~/.julia/dev/MRSI/src>
 image = reconstruct("path-to-dat-file/file.dat")   # uses the changed code
 ```
+
+## Licence
+
+MRSI.jl is MIT licensed, see [LICENSE](LICENSE). That covers everything in this
+repository except the folder [lib/TensorMPPCA](lib/TensorMPPCA): the tensor MP-PCA
+denoiser is a port of GPL-3.0 code, so it is a separate package under GPL-3.0 with
+its own licence file. MRSI.jl does not depend on it and never loads it. The glue in
+`ext/MRSITensorMPPCAExt.jl`, which runs only once a user loads TensorMPPCA, is part
+of MRSI.jl and MIT licensed.
 
 ## Questions
 
