@@ -26,4 +26,8 @@ MRSITensorMPPCAExt = "TensorMPPCA"
 [compat]
 ImageFiltering = "0.7.8"
 Statistics = "1.8"
+TensorMPPCA = "0.1"
 julia = "1.8"
+
+[extras]
+TensorMPPCA = "a9e48835-2318-40d8-97c9-26a26ad1ebbc"
