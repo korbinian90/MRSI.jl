@@ -1,12 +1,10 @@
-# SPDX-License-Identifier: GPL-3.0-only
-# A port of GPL-3.0 code, licensed under the GNU GPL v3 (https://www.gnu.org/licenses/gpl-3.0.txt);
-# not covered by the MIT licence of this repository.
 # Tensor MP-PCA denoising (tMPPCA).
 #
 # Port of the reference MATLAB implementation:
 #   Olesen JL, Ianus A, Ostergaard L, Shemesh N, Jespersen SN.
 #   Tensor denoising of multidimensional MRI data. Magn Reson Med. 2022;
 #   doi:10.1002/mrm.29478 -- github.com/sunenj/Tensor-MP-PCA (GPL-3.0)
+# This port is licensed under GPL-3.0 like the reference: see the LICENSE file of this package.
 #
 # Julia and MATLAB share column-major storage and 1-based indexing, so the
 # reshape/permute logic transcribes directly and `indices` is given 1-based,
@@ -19,7 +17,11 @@
 # which is `denoise_tmppca(csi, (p, p, p); indices=[[4], [5], [1, 2], [3]])` here.
 # The fifth axis holding the repetitions matters: it is the most redundant axis
 # in a dynamic series, and denoising the repetitions one at a time throws that
-# redundancy away. `denoise_reconstruction` stacks them before calling in.
+# redundancy away. `MRSI.denoise_reconstruction` stacks them before calling in.
+
+module TensorMPPCA
+
+using LinearAlgebra, ProgressMeter
 
 """
     denoised, sigma2, p, snr_gain = denoise_tmppca(data, window; indices, ...)
@@ -386,4 +388,6 @@ function tmppca_snr_gain(p_out, mode_sizes)
         vec(prod(p_out, dims=2) .+ sum((modes .- p_out) .* p_out, dims=2))
     end
     return [r > 0 ? sqrt(prod(mode_sizes) / r) : (isnan(r) ? NaN : Inf) for r in retained]
+end
+
 end

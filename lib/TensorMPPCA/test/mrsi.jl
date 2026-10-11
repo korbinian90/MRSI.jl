@@ -1,0 +1,73 @@
+# The `denoise` option and the provenance of MRSI.jl, which reach this package through
+# MRSI's extension. `denoise_tmppca` unqualified is this package's own function.
+
+@testitem "mrsi: the exported denoise_tmppca is this package's" setup = [TMPPCAData] begin
+    import MRSI
+
+    data = ComplexF32.(reshape(golden_data(), 5, 5, 4, 6, 1))
+    indices = [[4], [5], [1, 2], [3]]
+    @test isequal(MRSI.denoise_tmppca(data, (3, 3, 3); indices), denoise_tmppca(data, (3, 3, 3); indices))
+end
+
+@testitem "mrsi: reconstruct_deuterium denoise keyword dispatch" setup = [TMPPCAData] begin
+    import MRSI
+
+    csi = ComplexF32.(reshape(golden_data(), 5, 5, 4, 6, 1))
+
+    @test MRSI.denoise_reconstruction(csi, false) === csi
+
+    patch = size(csi, 1) ÷ 4
+    expected = first(denoise_tmppca(csi, (patch, patch, patch); indices=[[4], [5], [1, 2], [3]]))
+    @test MRSI.denoise_reconstruction(csi, true) == expected
+    @test MRSI.denoise_reconstruction(csi, (;)) == expected
+    @test MRSI.denoise_reconstruction(csi, (; window=(3, 3, 3))) != expected
+end
+
+@testitem "mrsi: repetitions are denoised together" setup = [TMPPCAData] begin
+    import MRSI
+
+    # one repetition per noise realisation, sharing the same underlying signal
+    noise = lcg_noise(5, 5, 4, 6)
+    reps = [ComplexF32.(reshape(low_rank() .+ 0.5 .* circshift(noise, (0, 0, 0, i)), 5, 5, 4, 6, 1))
+            for i in 0:2]
+    options = (; window=(3, 3, 3))
+
+    joint = MRSI.denoise_reconstruction(reps, options)
+    stacked = reshape(cat(reps...; dims=6), 5, 5, 4, 6, 3)
+    expected = first(denoise_tmppca(stacked, options.window; indices=[[4], [5], [1, 2], [3]]))
+
+    @test length(joint) == length(reps)
+    @test all(size(c) == (5, 5, 4, 6, 1) for c in joint)
+    @test cat(joint...; dims=6) == reshape(expected, 5, 5, 4, 6, 1, 3)
+
+    # the whole point: this is not the same as denoising each repetition alone
+    @test joint != [MRSI.denoise_reconstruction(r, options) for r in reps]
+
+    @test MRSI.denoise_reconstruction(reps, false) === reps
+    @test MRSI.denoise_reconstruction(reps[1:1], options) == [MRSI.denoise_reconstruction(reps[1], options)]
+end
+
+@testitem "mrsi: reconstruct_deuterium denoises with the option on" begin
+    import MRSI
+
+    file = joinpath(pkgdir(MRSI), "test", "data", "test.dat")
+    plain = MRSI.reconstruct_deuterium(file)[:ONLINE]
+    denoised = MRSI.reconstruct_deuterium(file; denoise=(; window=(2, 2, 1)))[:ONLINE]
+    @test denoised == MRSI.denoise_reconstruction(plain, (; window=(2, 2, 1)))
+    @test denoised != plain
+end
+
+@testitem "mrsi: provenance reports the resolved tensor modes" begin
+    import MRSI
+
+    csi = ComplexF32.(randn(ComplexF64, 8, 8, 4, 6, 1))
+    resolved = MRSI.denoise_provenance([csi, csi], true)
+
+    @test resolved.window == (2, 2, 2)          # size(csi, 1) ÷ 4
+    @test resolved.indices == [[4], [5], [1, 2], [3]]
+    # two repetitions of one coil give a mode of 2, which per-repetition denoising loses
+    @test resolved.modes == [6, 2, 4, 2]
+    @test isnothing(MRSI.denoise_provenance([csi], false))
+
+    @test MRSI.tmppca_mode_sizes(size(csi), (2, 2, 2), [[4], [5], [1, 2], [3]]) == [6, 4, 2]
+end
