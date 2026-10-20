@@ -79,7 +79,7 @@ function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=t
     # measured without one.
     has_refscan = haskey(scan_info, :PATREFSCAN)
     check_B0_reference(do_B0_correction, has_refscan)
-    weight_source = resolved_coil_weight_source(scan_info, combine, coil_weights, coil_reference, kw)
+    weight_source = resolved_coil_weight_source(scan_info, combine, coil_weights, coil_reference, get_channel_size(scan_info[:ONLINE], kw))
     weight_source === :single_channel &&
         @warn "No PATREFSCAN in this measurement: the single channel needs no coil reference and is passed on"
 
@@ -127,8 +127,7 @@ function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=t
     return csi
 end
 
-function resolved_coil_weight_source(scan_info, combine, coil_weights, coil_reference, kw)
-    n_channels = get_channel_size(scan_info[:ONLINE], kw)
+function resolved_coil_weight_source(scan_info, combine, coil_weights, coil_reference, n_channels)
     source = coil_weight_source(scan_info, combine == true, !isnothing(coil_weights), coil_reference, n_channels)
     source === :unavailable && throw(no_coil_reference_error(scan_info, n_channels))
     return source
@@ -265,11 +264,12 @@ function reconstruct_like_ICE(scan_info::MeasurementInfo; ice=true, prescan=true
     end
     # The channels are combined as the protocol asks (alFree[5], ucUncombImages, a patref in alICEProgramPara[7]).
     if !haskey(kw, :combine)
-        kw[:combine] = protocol_combines_channels(scan_info)
+        kw[:combine] = default_combine(scan_info; kw...)
     end
+    # fail before the navigator fit and the coil compression when several channels have no coil reference
+    resolved_coil_weight_source(scan_info, kw[:combine], get(kw, :coil_weights, nothing), get(kw, :coil_reference, :auto),
+                                data_channels(scan_info; kw...))
     kw = handle_prescans(scan_info; kw...)
-    # fail before the reconstruction, not after it, when several channels have no coil reference
-    resolved_coil_weight_source(scan_info, kw[:combine], get(kw, :coil_weights, nothing), get(kw, :coil_reference, :auto), kw)
 
     reco_scans = Dict{Symbol, Any}()
     if haskey(scan_info, :PATREFANDIMASCAN) && prescan
@@ -295,7 +295,7 @@ function reconstruct_like_ICE(scan_info::MeasurementInfo; ice=true, prescan=true
         passed = Base.structdiff(NamedTuple(kw), (; frequency_drift=0, channel_mixing_matrix=0))
         # An explicit keyword, so it is not in kw; the replay needs it.
         isnothing(larmor_frequency) || (passed = merge(passed, (; larmor_frequency)))
-        plan = reconstruction_plan(:ice, scan_info; ice, passed...)
+        plan = reconstruction_plan(:ice, scan_info; ice, data_channels=get_channel_size(scan_info[:ONLINE], kw), passed...)
         write_provenance(provenance, ice_provenance(plan, scan_info, reco_scans[:ONLINE];
             call=reproduce_block("reconstruct_like_ICE", scan_info[:filename], merge((; ice), passed)),
             hash_input))

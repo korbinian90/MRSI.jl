@@ -130,17 +130,34 @@ alICEProgramPara[7], or when the measurement has one.
 function protocol_combines_channels(scan_info::MeasurementInfo)
     setting(key, default) = haskey(scan_info, key) ? scan_info[key] : default
     online = scan_info[:ONLINE]
+    proton = abs(gyromagnetic_ratio(online) - GYRO_MAGNETIC_RATIO_OVER_TWO_PI) < 0.05
+    proton || return false # alFree[5] is not read for another nucleus
     return coil_combination_requested(;
-        proton=abs(gyromagnetic_ratio(online) - GYRO_MAGNETIC_RATIO_OVER_TWO_PI) < 0.05,
+        proton,
         uncombined_images=setting(:uncombined_images, false),
         mode=coil_combine_mode(setting(:coil_combine_setting, 0), setting(:sequence_file_name, "")),
         patref_expected=haskey(scan_info, :PATREFSCAN) || setting(:protocol_n_fid_patref, 0) > 0,
         n_channels=online[:n_channels])
 end
 
-# The channels of the reconstructed data: all acquired, or the compression's
-function data_channels(scan_info::MeasurementInfo)
-    n_channels, n_compressed = scan_info[:ONLINE][:n_channels], scan_info[:n_compressed_coils]
+"""
+    default_combine(scan_info; coil_weights=nothing, coil_reference=:auto, ...)
+
+The `combine` of `reconstruct_like_ICE` when the caller gives none: what the protocol asks, except that
+supplied weights or a named reference are a request to combine.
+"""
+function default_combine(scan_info::MeasurementInfo; coil_weights=nothing, coil_reference=:auto, _...)
+    (!isnothing(coil_weights) || coil_reference in (:refscan, :prescan)) && return true
+    return protocol_combines_channels(scan_info)
+end
+
+# The channels `reconstruct_like_ICE` will reconstruct, before `handle_prescans` has made the channel mixing matrix: those
+# of a given matrix, all acquired for `I`, else all acquired or the compression's
+function data_channels(scan_info::MeasurementInfo; channel_mixing_matrix=nothing, n_compressed_coils=:from_dat, _...)
+    channel_mixing_matrix isa AbstractMatrix && return size(channel_mixing_matrix, 2)
+    n_channels = scan_info[:ONLINE][:n_channels]
+    channel_mixing_matrix isa UniformScaling && return n_channels
+    n_compressed = n_compressed_coils isa Number ? n_compressed_coils : scan_info[:n_compressed_coils]
     return 0 < n_compressed < n_channels ? n_compressed : n_channels
 end
 
@@ -259,11 +276,12 @@ function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoi
         scan_info[:protocol_do_grad_delay_correction]
 
     mode_z = opt(:do_hamming_filter_z, deuterium ? RECON_DEFAULTS.do_hamming_filter_z : :ice)
-    combine = deuterium ? false : opt(:combine, true)
+    combine = deuterium ? false : haskey(kw, :combine) ? kw[:combine] : default_combine(scan_info; kw...)
     external_weights = !deuterium && !isnothing(opt(:coil_weights, nothing))
     coil_reference = opt(:coil_reference, :auto)
-    coil_source = coil_weight_source(scan_info, combine, external_weights, coil_reference, data_channels(scan_info))
-    coil_source === :unavailable && throw(no_coil_reference_error(scan_info, data_channels(scan_info)))
+    n_data_channels = opt(:data_channels, data_channels(scan_info))
+    coil_source = coil_weight_source(scan_info, combine, external_weights, coil_reference, n_data_channels)
+    coil_source === :unavailable && throw(no_coil_reference_error(scan_info, n_data_channels))
     has_phascor = haskey(scan_info, :PHASCOR)
     fill_factor = opt(:frequency_offset_correction_fill_factor,
         RECON_DEFAULTS.frequency_offset_correction_fill_factor)

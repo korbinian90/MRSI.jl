@@ -170,3 +170,59 @@ end
     @test size(passed_on) == (16, 16, 1, 144, 1)
     @test passed_on == combined(measurement(); combine=false)
 end
+
+@testitem "explicit weights or a named reference are a request to combine, in the plan and in the reconstruction" setup = [CoilReferenceData] begin
+    patref = (:ONLINE, :PATREFSCAN)
+    mode_2 = measurement(; scans=patref, general=(; coil_combine_setting=2))
+    weights = ones(ComplexF32, 16, 16, 1, 1, 1)
+
+    @test !MRSI.default_combine(mode_2)
+    @test !MRSI.default_combine(mode_2; coil_reference=:auto)
+    @test MRSI.default_combine(mode_2; coil_weights=weights)
+    @test MRSI.default_combine(mode_2; coil_reference=:refscan)
+
+    # the plan resolves the same default as the reconstruction
+    @test !reconstruction_plan(:ice, mode_2).combine
+    @test isnothing(reconstruction_plan(:ice, mode_2).coil_source)
+    @test reconstruction_plan(:ice, mode_2; coil_weights=weights).coil_source === :supplied
+    @test reconstruction_plan(:ice, mode_2; combine=true).coil_source === :refscan
+    @test reconstruction_plan(:ice, measurement(; scans=patref)).coil_source === :refscan
+
+    kw = (; do_noise_decorrelation=false, n_compressed_coils=0)
+    combined = MRSI.reconstruct_like_ICE(mode_2; kw..., coil_weights=weights)[:ONLINE][1]
+    @test size(combined) == (16, 16, 1, 144)
+    @test combined == MRSI.reconstruct_like_ICE(mode_2; kw..., combine=true, coil_weights=weights)[:ONLINE][1]
+    @test size(MRSI.reconstruct_like_ICE(mode_2; kw...)[:ONLINE][1]) == (16, 16, 1, 144, 1)
+    @test size(MRSI.reconstruct_like_ICE(mode_2; kw..., coil_reference=:refscan)[:ONLINE][1]) == (16, 16, 1, 144)
+end
+
+@testitem "another nucleus is never combined, and does not read alFree[5]" setup = [CoilReferenceData] begin
+    deuterium = (; gyromagnetic_ratio=6.536, coil_combine_setting=4)
+    @test !MRSI.protocol_combines_channels(measurement(; scans=(:ONLINE, :PATREFSCAN), general=deuterium))
+    # for 1H a value that is no mode is an error, as in ICE
+    @test_throws ArgumentError MRSI.protocol_combines_channels(measurement(; general=(; coil_combine_setting=4)))
+end
+
+@testitem "the channels of the data decide whether a single channel passes on, and the check comes first" setup = [CoilReferenceData] begin
+    online_only = measurement(; general=(; n_channels=4, n_compressed_coils=4))
+    info = online_only
+    @test MRSI.data_channels(info) == 4
+    @test MRSI.data_channels(info; n_compressed_coils=3) == 3
+    @test MRSI.data_channels(info; n_compressed_coils=0) == 4
+    @test MRSI.data_channels(info; n_compressed_coils=:from_dat) == 4
+    @test MRSI.data_channels(info; channel_mixing_matrix=ones(ComplexF32, 4, 2)) == 2
+    @test MRSI.data_channels(measurement(; general=(; n_channels=4, n_compressed_coils=2))) == 2
+
+    # the identity bypasses the compression, as it does in handle_prescans, and so does a direct call without a matrix
+    compressed = measurement(; general=(; n_channels=4, n_compressed_coils=1))
+    @test MRSI.data_channels(compressed) == 1
+    @test MRSI.data_channels(compressed; channel_mixing_matrix=MRSI.I) == 4
+    @test_throws r"4 channels have no coil reference" MRSI.reconstruct_repetition(compressed, 1)
+
+    # a mixing matrix to one channel leaves nothing to combine, also in the plan
+    @test reconstruction_plan(:ice, online_only; data_channels=1).coil_source === :single_channel
+    @test_throws r"4 channels have no coil reference" reconstruction_plan(:ice, online_only)
+
+    # several channels without a reference fail before the coil compression is calculated (which needs a prescan)
+    @test_throws r"3 channels have no coil reference" MRSI.reconstruct_like_ICE(online_only; n_compressed_coils=3)
+end
