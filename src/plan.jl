@@ -35,17 +35,28 @@ applies_matlab_z_apodization(do_hamming_filter_z, n_part) =
     do_hamming_filter_z === :matlab && n_part > 1
 
 """
-    coil_weight_source(combine, has_weights, has_refscan)
+    coil_weight_source(combine, has_weights, has_refscan, coil_reference=:refscan)
 
 Where the coil-combine weights come from: `:supplied` by the caller, the
-`:refscan`, or for a measurement without one the `:online` data itself at the same
-FID point, as `MRSI_Reconstruction.m` does without an image. `nothing` when the
-channels are not combined.
+`:prescan` when `coil_reference` asks for it, the `:refscan`, or for a measurement
+without one the `:online` data itself at the same FID point, as
+`MRSI_Reconstruction.m` does without an image. `nothing` when the channels are not
+combined.
 """
-function coil_weight_source(combine, has_weights, has_refscan)
+function coil_weight_source(combine, has_weights, has_refscan, coil_reference=:refscan)
     combine || return nothing
     has_weights && return :supplied
+    coil_reference === :prescan && return :prescan
     return has_refscan ? :refscan : :online
+end
+
+"""The coil reference is the PATREFSCAN (`:refscan`) or the PATREFANDIMASCAN (`:prescan`), which then has to exist."""
+function check_coil_reference(coil_reference, has_prescan)
+    coil_reference in (:refscan, :prescan) ||
+        throw(ArgumentError("coil_reference must be :refscan or :prescan, got $(repr(coil_reference))"))
+    coil_reference === :prescan && !has_prescan &&
+        throw(ArgumentError("coil_reference=:prescan needs a PATREFANDIMASCAN, and the measurement has none"))
+    return nothing
 end
 
 """B0 correction estimates its field map on the PATREFSCAN, so it needs one."""
@@ -105,6 +116,7 @@ Base.@kwdef struct ReconstructionPlan
     old_headers_applied::Vector{String}
     has_phascor::Bool
     has_patrefscan::Bool
+    has_prescan::Bool
     has_noisadjscan::Bool
     # what will be done to it
     ice::Bool
@@ -128,6 +140,7 @@ Base.@kwdef struct ReconstructionPlan
     lipid_decon::Any
     combine::Bool
     combine_method::Symbol
+    coil_reference::Symbol
     ref_point_for_combine::Int
     external_weights::Bool
     do_B0_correction::Bool
@@ -175,6 +188,7 @@ function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoi
         old_headers_applied=old_headers_applied(scan),
         has_phascor,
         has_patrefscan=haskey(scan_info, :PATREFSCAN),
+        has_prescan=haskey(scan_info, :PATREFANDIMASCAN),
         has_noisadjscan=haskey(scan_info, :NOISADJSCAN),
 
         ice=opt(:ice, deuterium ? true : RECON_DEFAULTS.ice),
@@ -208,6 +222,7 @@ function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoi
                                    nothing,
         lipid_decon=deuterium ? nothing : opt(:lipid_decon, nothing),
         combine, combine_method=opt(:combine_method, :musical),
+        coil_reference=opt(:coil_reference, :refscan),
         ref_point_for_combine=opt(:ref_point_for_combine, 5),
         external_weights,
         do_B0_correction=!deuterium && opt(:do_B0_correction, false),
@@ -222,6 +237,7 @@ end
 function validate(plan::ReconstructionPlan)
     plan.combine_method in (:musical, :phase_only) ||
         throw(ArgumentError("combine_method must be :musical or :phase_only, got $(repr(plan.combine_method))"))
+    check_coil_reference(plan.coil_reference, plan.has_prescan)
     check_fov_shift_rotation(plan.fov_shift_rotation)
     plan.do_hamming_filter_z in (true, false, :ice, :matlab) ||
         throw(ArgumentError("do_hamming_filter_z must be true, false, :ice or :matlab, got $(repr(plan.do_hamming_filter_z))"))

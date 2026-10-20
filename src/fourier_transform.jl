@@ -11,6 +11,49 @@ function fourier_transform(kdata::AbstractArray{T}, c::Circle, gradient_delay_us
     return image
 end
 
+fourier_transform(kdata, c::Circle, gradient_delay_us, ::Nothing) = fourier_transform(kdata, c, gradient_delay_us)
+
+"""
+    fourier_transform(kdata, c::Circle, gradient_delay_us, resample)
+
+The transform onto the circle's grid followed by `resample`, an `(n_out, n_grid)` matrix
+applied along both in-plane axes. The DFT factorises per k-space sample into the two
+axes, so `resample` is applied to each factor: neither the `n_grid x n_grid` image nor
+its DFT matrix is formed, and nothing is memoized.
+"""
+function fourier_transform(kdata::AbstractArray{T}, c::Circle, gradient_delay_us, resample::AbstractMatrix) where T
+    xy = T(read_first_kspace_coordinate_normalized(c))
+    k = construct_circle_coordinates(xy, c[:n_points_on_circle], gradient_delay_to_rad(gradient_delay_us, c))
+    r_range = c[:n_frequency] / 2 - 0.5
+    along(r, k_axis) = resample * cis.(-2pi .* r .* transpose(k_axis))
+    bx = along(r_range:-1:-r_range, real.(k)) # includes LR flip, as calculate_dft_matrix
+    by = along(-r_range:r_range, imag.(k))
+    n_out = size(resample, 1)
+    dft_matrix = reshape(reshape(bx, n_out, 1, :) .* reshape(by, 1, n_out, :), n_out^2, :)
+    image_matrix = T.(dft_matrix) * reshape(kdata, length(k), :)
+    return reshape(image_matrix, n_out, n_out, size(kdata)[2:end]...)
+end
+
+"""
+    resample_matrix(n_in, n_out, position, window)
+
+Fourier interpolation from `n_in` to `n_out` samples over one field of view, as an
+`(n_out, n_in)` matrix. Keeps the frequencies `abs(s) <= n_out/2` the input holds, each
+at full amplitude and weighted by `window(s, n_out)`, so a signal band-limited to them is
+interpolated exactly. The band edge `-+n_out/2` of an even `n_out` is one frequency on the
+output grid and gets both input modes; an even `n_in` holds only one of them at
+`n_out = n_in`. `position(i, n)` is the centre of sample `i` of `n` in units of the field
+of view.
+"""
+function resample_matrix(n_in, n_out, position, window)
+    weights = [(s == 0 || 2s == n_in ? 1 : 2) * window(s, n_out) for s in 0:n_out÷2]
+    return [sum(weights[s+1] * cospi(2s * (position(o, n_out) - position(i, n_in))) for s in 0:n_out÷2) / n_in
+            for o in 1:n_out, i in 1:n_in]
+end
+
+# pixel centres of the in-plane grid, as calculate_dft_matrix places them
+position_in_plane(i, n) = (i - (n + 1) / 2) / n
+
 """
     get_dft_matrix(circle::Circle, n_grid)
 Retrieves the DFT matrix for a given circle. Memoizes the matrix for the same circle

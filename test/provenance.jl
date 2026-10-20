@@ -139,6 +139,16 @@ end
     @test !occursin("from the PATREFSCAN", json)
 end
 
+@testitem "provenance: the prescan as coil reference is named" setup = [ProvenanceData] begin
+    info = read_scan_info(datfile)
+    with_prescan = MRSI.MeasurementInfo(Dict(:ONLINE => info[:ONLINE], :PATREFANDIMASCAN => info[:ONLINE]))
+    for (reference, source) in ((:refscan, "metabolite data itself"), (:prescan, "PATREFANDIMASCAN at FID point 2"))
+        steps, _ = MRSI.ice_steps(reconstruction_plan(:ice, with_prescan; coil_reference=reference))
+        step = only(filter(s -> s.method == "RF coil combination", steps))
+        @test occursin(source, step.details)
+    end
+end
+
 @testitem "provenance: FOV shift step names the rotation mode" setup = [ProvenanceData] begin
     info = read_scan_info(datfile)
     for mode in (:siemens, :matlab_legacy)

@@ -1,4 +1,7 @@
-function density_compensation!(data, info; do_hamming_filter=true, do_hamming_filter_z=true, ice=false, effective_area=true)
+density_compensation!(data, info; kw...) = data .*= density_compensation_factor(info; kw...)
+
+"""The scalar `density_compensation!` multiplies a circle's samples with."""
+function density_compensation_factor(info; do_hamming_filter=true, do_hamming_filter_z=true, ice=false, effective_area=true)
     dcf = number_of_points_correction(info; ice)
 
     # A density-weighted acquisition varies the radial sample density on purpose,
@@ -16,8 +19,37 @@ function density_compensation!(data, info; do_hamming_filter=true, do_hamming_fi
         dcf *= hamming_filter_kernel_z(info[:n_part])[info[:part]]
     end
 
-    data .*= dcf
+    return dcf
 end
+
+"""
+    inplane_gain(scan, k_edge; do_dens_comp=true, ice=false, effective_area=true)
+
+The image amplitude a reconstruction of `scan` gives an object that is smooth on the scale
+of `1 / k_edge`: the in-plane density compensation of its circles inside the radius
+`k_edge`, in cycles per field of view, per unit area of k-space. Two grids of the same
+field of view with the same gain give the same amplitude. An error unless it is finite
+and positive.
+"""
+function inplane_gain(scan, k_edge; do_dens_comp=true, ice=false, effective_area=true, _...)
+    total = 0.0
+    for c in circles_by_index(scan)
+        circle_radius(c) < k_edge || continue
+        dcf = do_dens_comp ? density_compensation_factor(c; do_hamming_filter=false, do_hamming_filter_z=false, ice, effective_area) : 1.0
+        total += c[:n_points_on_circle] * dcf
+    end
+    gain = total / (pi * k_edge^2)
+    isfinite(gain) && gain > 0 ||
+        throw(ArgumentError("$(first(scan[:headers]).type): no circle inside the radius $k_edge to scale a reference by"))
+    return gain
+end
+
+# One circle of each index, from whichever partition holds it: its radius, points and in-plane
+# density compensation do not depend on the partition, and a partition may be missing.
+circles_by_index(scan) = unique(c -> c[:circle], sort_into_circles(scan))
+
+# in cycles per field of view, the same unit on every grid of one field of view
+circle_radius(c) = radius_normalized(c) * c[:n_frequency]
 
 function calculate_effective_area_per_circle(radii)
     n = length(radii)
