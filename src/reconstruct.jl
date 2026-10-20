@@ -8,6 +8,7 @@ Set `datatype` to the desired output type (default: `ComplexF32`).
 Coil combine is performed automatically for AC datasets. Set `combine=true` (default) or `false` to force coil combination (including normalization by the patrefscan).
 Set `ref_point_for_combine=5` (default) to choose the reference point for coil combination.
 Set `coil_weights` to the result of `coil_combine_weights(refscan)` to combine with those instead of deriving new ones from the patrefscan.
+Set `coil_reference=:refscan` (default) to derive the weights from the patrefscan (without one, from the data itself), or `:prescan` to derive them from the PATREFANDIMASCAN at FID point 2, brought onto the MRSI grid as ICE does (see `prescan_coil_reference`).
 Set `combine_method=:musical` (default) for sensitivity-corrected MUSICAL, or `:phase_only` to apply only the refscan phase (`|weights|=1`) — matches `MRSI_Reconstruction.m` single-channel "Phase VC" branch.
 Set `ice=false` (default) to read radii for density compensation from headers, or `true` to use calculated radii.
 Set `old_headers=:auto` (default) to detect the header layout from the data; `false` forces the newer layout, `true` the older one with part and circle stored in LIN.
@@ -74,12 +75,14 @@ function handle_prescans(scan_info::MeasurementInfo; frequency_drift_correction=
     return kw
 end
 
-function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=true, ref_point_for_combine=5, combine_method=:musical, coil_weights=nothing, zero_fill=false, brain_mask=nothing, do_B0_correction=false, do_hamming_filter_z=true, kw...)
+function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=true, ref_point_for_combine=5, combine_method=:musical, coil_reference=:refscan, coil_weights=nothing, zero_fill=false, brain_mask=nothing, do_B0_correction=false, do_hamming_filter_z=true, kw...)
     # The PATREFSCAN is optional: a short water-reference acquisition can be
     # measured without one.
     has_refscan = haskey(scan_info, :PATREFSCAN)
     check_B0_reference(do_B0_correction, has_refscan)
-    weight_source = coil_weight_source(combine == true, !isnothing(coil_weights), has_refscan)
+    check_coil_reference(coil_reference)
+    weight_source = coil_weight_source(combine == true, !isnothing(coil_weights), has_refscan, coil_reference)
+    check_prescan_source(weight_source, haskey(scan_info, :PATREFANDIMASCAN))
     weight_source === :online &&
         @warn "No PATREFSCAN in this measurement: coil weights from the metabolite data itself, at FID point $ref_point_for_combine"
 
@@ -103,6 +106,10 @@ function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=t
     if weight_source === :supplied
         # Weights from another pass (a water reference), so no refscan is needed.
         csi = apply_coil_weights_and_combine(csi, coil_weights)
+        GC.gc() # Garbage collection should delete the temporary mmap file
+    elseif weight_source === :prescan
+        reference = prescan_coil_reference(scan_info; do_hamming_filter_z, kw...)
+        csi = coil_combine(csi, reference; ref_point_for_combine=PRESCAN_REFERENCE_POINT, combine_method)
         GC.gc() # Garbage collection should delete the temporary mmap file
     elseif !isnothing(weight_source)
         csi = coil_combine(csi, weight_source === :refscan ? refscan : csi; ref_point_for_combine, combine_method)
@@ -182,7 +189,7 @@ const GRADIENT_DELAY_US = [12.42 + 10.27im, 12.38 + 10.75im, 10.14 + 8.99im]
 const NO_GRADIENT_DELAY_US = [0.0 + 0.0im, 0.0 + 0.0im, 0.0 + 0.0im]
 
 # Returns [n_freq, n_phase, n_points, n_channels]
-function reconstruct(c::Circle; datatype=ComplexF32, channel_mixing_matrix=I(c[:n_channels]), ice=false, do_fov_shift=true, do_freq_cor=true, do_dens_comp=true, do_hamming_filter=true, do_hamming_filter_z=true, effective_area=true, conj_in_beginning=true, gradient_delay_us=GRADIENT_DELAY_US, frequency_offset_correction_fill_factor=2, unalias_lipids=true, frequency_drift=nothing, fov_shift_rotation::Symbol=:siemens, kw...)
+function reconstruct(c::Circle; datatype=ComplexF32, channel_mixing_matrix=I(c[:n_channels]), ice=false, do_fov_shift=true, do_freq_cor=true, do_dens_comp=true, do_hamming_filter=true, do_hamming_filter_z=true, effective_area=true, conj_in_beginning=true, gradient_delay_us=GRADIENT_DELAY_US, frequency_offset_correction_fill_factor=2, unalias_lipids=true, frequency_drift=nothing, fov_shift_rotation::Symbol=:siemens, resample=nothing, kw...)
     kdata = read_data(c, channel_mixing_matrix, frequency_drift, datatype)
 
     if do_fov_shift
@@ -198,7 +205,7 @@ function reconstruct(c::Circle; datatype=ComplexF32, channel_mixing_matrix=I(c[:
         density_compensation!(kdata, c; do_hamming_filter, do_hamming_filter_z, ice, effective_area)
     end
 
-    csi = fourier_transform(kdata, c, gradient_delay_us)
+    csi = fourier_transform(kdata, c, gradient_delay_us, resample)
 
     return csi
 end

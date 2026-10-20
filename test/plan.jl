@@ -97,6 +97,11 @@ end
     @test_throws ArgumentError reconstruction_plan(:ice, info; do_hamming_filter_z=:sideways)
     @test_throws ArgumentError reconstruction_plan(:ice, info; lipid_decon=:L3)
     @test_throws ArgumentError reconstruction_plan(:ice, info; fov_shift_rotation=:bogus)
+    @test_throws ArgumentError reconstruction_plan(:ice, info; coil_reference=:bogus)
+    @test_throws ArgumentError reconstruction_plan(:ice, info; coil_reference=:prescan) # test.dat has no prescan
+    # which is only needed when it is the source of the weights
+    @test reconstruction_plan(:ice, info; coil_reference=:prescan, combine=false).coil_reference == :prescan
+    @test reconstruction_plan(:ice, info; coil_reference=:prescan, coil_weights=ones(ComplexF32, 1, 1, 1, 1, 1)).external_weights
 
     # and accepts the valid ones
     for m in (:musical, :phase_only)
@@ -108,6 +113,12 @@ end
     for r in (:siemens, :matlab_legacy)
         @test reconstruction_plan(:ice, info; fov_shift_rotation=r).fov_shift_rotation == r
     end
+
+    # the prescan as coil reference, where the measurement has one
+    with_prescan = MRSI.MeasurementInfo(Dict(:ONLINE => info[:ONLINE], :PATREFANDIMASCAN => info[:ONLINE]))
+    @test reconstruction_plan(:ice, with_prescan).coil_reference == :refscan
+    plan = reconstruction_plan(:ice, with_prescan; coil_reference=:prescan)
+    @test plan.coil_reference == :prescan && plan.has_prescan && !plan.has_patrefscan
 end
 
 @testitem "plan: RECON_DEFAULTS still match the real defaults" setup = [PlanData] begin
