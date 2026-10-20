@@ -109,19 +109,15 @@ are weighted with the MRSI's Hamming windows where the MRSI data get them (along
 window by partition, in plane separable, approximating the circles' radial window), and the
 amplitude is scaled to the MRSI grid's: by the ratio of the two density compensations over the
 MRSI's k-space disc (`inplane_gain`), with the settings in `kw`. Only the kept partitions are
-reconstructed, straight onto the MRSI grid. An error for an even number of MRSI partitions, whose
-z window and crop are not exact, and for a prescan on a coarser grid or with fewer than two FID points.
+reconstructed, straight onto the MRSI grid. An error where `prescan_reference_problem` finds one.
 """
 function prescan_coil_reference(scan_info::MeasurementInfo; datatype=ComplexF32, mmap=:auto, do_dens_comp=true,
                                 do_hamming_filter=true, do_hamming_filter_z=true, kw...)
     prescan, mrsi = scan_info[:PATREFANDIMASCAN], scan_info[:ONLINE]
     n_in, p_in = prescan[:n_frequency], prescan[:n_part]
     n_out, p_out = mrsi[:n_frequency], mrsi[:n_part]
-    iseven(p_out) && throw(ArgumentError("the prescan coil reference needs an odd number of MRSI partitions, got $p_out"))
-    n_in >= n_out && p_in >= p_out || throw(ArgumentError("the prescan grid $((n_in, n_in, p_in)) is coarser " *
-                                                          "than the MRSI grid $((n_out, n_out, p_out))"))
-    prescan[:n_fid] >= PRESCAN_REFERENCE_POINT ||
-        throw(ArgumentError("the prescan has $(prescan[:n_fid]) FID points, the coil reference is its point $PRESCAN_REFERENCE_POINT"))
+    problem = prescan_reference_problem(prescan, mrsi)
+    isnothing(problem) || throw(ArgumentError("the prescan cannot be the coil reference: $problem"))
     # acquired before the first navigator, so there is no drift to correct
     kw = (; kw..., datatype, do_dens_comp, frequency_drift=nothing)
 
@@ -147,6 +143,44 @@ function prescan_coil_reference(scan_info::MeasurementInfo; datatype=ComplexF32,
     fft_slice_dim!(reference)
     sync_mapped!(reference, mapped)
     return reference
+end
+
+"""
+    prescan_reference_problem(prescan, mrsi)
+
+Why the prescan cannot be brought onto the MRSI's grid as a coil reference, or `nothing`. As ICE:
+a point 2 has to exist, the MRSI needs an odd number of partitions (the z window and crop are
+exact only for those), and the prescan grid must be at least the MRSI's.
+"""
+function prescan_reference_problem(prescan, mrsi)
+    n_in, p_in = prescan[:n_frequency], prescan[:n_part]
+    n_out, p_out = mrsi[:n_frequency], mrsi[:n_part]
+    prescan[:n_fid] >= PRESCAN_REFERENCE_POINT ||
+        return "the prescan has $(prescan[:n_fid]) FID points and the reference is its point $PRESCAN_REFERENCE_POINT"
+    iseven(p_out) &&
+        return "the MRSI data have an even number of partitions ($p_out), which the prescan reference does not support"
+    n_in >= n_out && p_in >= p_out ||
+        return "the prescan grid $((n_in, n_in, p_in)) is coarser than the MRSI grid $((n_out, n_out, p_out))"
+    return nothing
+end
+
+"""
+    prescan_choice_problem(scan_info, n_channels)
+
+Why the prescan is not the coil reference of a measurement without a PATREFSCAN, or `nothing` when it
+is. On top of `prescan_reference_problem`, ICE takes it only on the MRSI's own grid or, for several
+channels, resampled from a finer one.
+"""
+function prescan_choice_problem(scan_info::MeasurementInfo, n_channels)
+    haskey(scan_info, :PATREFANDIMASCAN) || return "the measurement has no PATREFANDIMASCAN"
+    prescan, mrsi = scan_info[:PATREFANDIMASCAN], scan_info[:ONLINE]
+    problem = prescan_reference_problem(prescan, mrsi)
+    isnothing(problem) || return problem
+    on_grid = (prescan[:n_frequency], prescan[:n_part]) == (mrsi[:n_frequency], mrsi[:n_part])
+    on_grid || n_channels > 1 ||
+        return "the prescan grid $((prescan[:n_frequency], prescan[:n_frequency], prescan[:n_part])) is not the MRSI grid " *
+               "$((mrsi[:n_frequency], mrsi[:n_frequency], mrsi[:n_part])), and a single channel is not resampled"
+    return nothing
 end
 
 """

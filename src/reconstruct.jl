@@ -8,7 +8,7 @@ Set `datatype` to the desired output type (default: `ComplexF32`).
 Coil combine is performed automatically for AC datasets. Set `combine=true` (default) or `false` to force coil combination (including normalization by the patrefscan).
 Set `ref_point_for_combine=5` (default) to choose the reference point for coil combination.
 Set `coil_weights` to the result of `coil_combine_weights(refscan)` to combine with those instead of deriving new ones from the patrefscan.
-Set `coil_reference=:refscan` (default) to derive the weights from the patrefscan (without one, from the data itself), or `:prescan` to derive them from the PATREFANDIMASCAN at FID point 2, brought onto the MRSI grid as ICE does (see `prescan_coil_reference`).
+Set `coil_reference=:auto` (default) to take the coil reference as ICE does: the patrefscan, else the PATREFANDIMASCAN at FID point 2 brought onto the MRSI grid (see `prescan_coil_reference`), else a single channel is passed on unchanged, and several channels without a reference are an error. `:refscan` and `:prescan` insist on one of them.
 Set `combine_method=:musical` (default) for sensitivity-corrected MUSICAL, or `:phase_only` to apply only the refscan phase (`|weights|=1`) — matches `MRSI_Reconstruction.m` single-channel "Phase VC" branch.
 Set `ice=false` (default) to read radii for density compensation from headers, or `true` to use calculated radii.
 Set `old_headers=:auto` (default) to detect the header layout from the data; `false` forces the newer layout, `true` the older one with part and circle stored in LIN.
@@ -74,16 +74,14 @@ function handle_prescans(scan_info::MeasurementInfo; frequency_drift_correction=
     return kw
 end
 
-function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=true, ref_point_for_combine=5, combine_method=:musical, coil_reference=:refscan, coil_weights=nothing, zero_fill=false, brain_mask=nothing, do_B0_correction=false, do_hamming_filter_z=true, kw...)
+function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=true, ref_point_for_combine=5, combine_method=:musical, coil_reference=:auto, coil_weights=nothing, zero_fill=false, brain_mask=nothing, do_B0_correction=false, do_hamming_filter_z=true, kw...)
     # The PATREFSCAN is optional: a short water-reference acquisition can be
     # measured without one.
     has_refscan = haskey(scan_info, :PATREFSCAN)
     check_B0_reference(do_B0_correction, has_refscan)
-    check_coil_reference(coil_reference)
-    weight_source = coil_weight_source(combine == true, !isnothing(coil_weights), has_refscan, coil_reference)
-    check_prescan_source(weight_source, haskey(scan_info, :PATREFANDIMASCAN))
-    weight_source === :online &&
-        @warn "No PATREFSCAN in this measurement: coil weights from the metabolite data itself, at FID point $ref_point_for_combine"
+    weight_source = resolved_coil_weight_source(scan_info, combine, coil_weights, coil_reference, kw)
+    weight_source === :single_channel &&
+        @warn "No PATREFSCAN in this measurement: the single channel needs no coil reference and is passed on"
 
     refscan = has_refscan ? reconstruct(scan_info[:PATREFSCAN]; i_rep, do_hamming_filter_z, kw...) : nothing
     csi = reconstruct(scan_info[:ONLINE]; i_rep, do_hamming_filter_z, kw...)
@@ -110,8 +108,10 @@ function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=t
         reference = prescan_coil_reference(scan_info; do_hamming_filter_z, kw...)
         csi = coil_combine(csi, reference; ref_point_for_combine=PRESCAN_REFERENCE_POINT, combine_method)
         GC.gc() # Garbage collection should delete the temporary mmap file
+    elseif weight_source === :single_channel
+        csi = dropdims(csi; dims=5)
     elseif !isnothing(weight_source)
-        csi = coil_combine(csi, weight_source === :refscan ? refscan : csi; ref_point_for_combine, combine_method)
+        csi = coil_combine(csi, refscan; ref_point_for_combine, combine_method)
         GC.gc() # Garbage collection should delete the temporary mmap file
     end
 
@@ -125,6 +125,13 @@ function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=t
         csi = PaddedView(0, csi, filled_size[1:ndims(csi)])
     end
     return csi
+end
+
+function resolved_coil_weight_source(scan_info, combine, coil_weights, coil_reference, kw)
+    n_channels = get_channel_size(scan_info[:ONLINE], kw)
+    source = coil_weight_source(scan_info, combine == true, !isnothing(coil_weights), coil_reference, n_channels)
+    source === :unavailable && throw(no_coil_reference_error(scan_info, n_channels))
+    return source
 end
 
 function reconstruct(info::ScanInfo; datatype=ComplexF32, mmap=:auto, i_rep=1, kw...)
@@ -256,7 +263,13 @@ function reconstruct_like_ICE(scan_info::MeasurementInfo; ice=true, prescan=true
     if !haskey(kw, :do_hamming_filter_z)
         kw[:do_hamming_filter_z] = :ice
     end
+    # The channels are combined as the protocol asks (alFree[5], ucUncombImages, a patref in alICEProgramPara[7]).
+    if !haskey(kw, :combine)
+        kw[:combine] = protocol_combines_channels(scan_info)
+    end
     kw = handle_prescans(scan_info; kw...)
+    # fail before the reconstruction, not after it, when several channels have no coil reference
+    resolved_coil_weight_source(scan_info, kw[:combine], get(kw, :coil_weights, nothing), get(kw, :coil_reference, :auto), kw)
 
     reco_scans = Dict{Symbol, Any}()
     if haskey(scan_info, :PATREFANDIMASCAN) && prescan

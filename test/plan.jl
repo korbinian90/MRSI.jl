@@ -116,9 +116,19 @@ end
 
     # the prescan as coil reference, where the measurement has one
     with_prescan = MRSI.MeasurementInfo(Dict(:ONLINE => info[:ONLINE], :PATREFANDIMASCAN => info[:ONLINE]))
-    @test reconstruction_plan(:ice, with_prescan).coil_reference == :refscan
+    @test reconstruction_plan(:ice, info).coil_source === :refscan
+    @test reconstruction_plan(:ice, with_prescan).coil_source === :prescan # on the MRSI grid, no PATREFSCAN
     plan = reconstruction_plan(:ice, with_prescan; coil_reference=:prescan)
     @test plan.coil_reference == :prescan && plan.has_prescan && !plan.has_patrefscan
+    @test isnothing(reconstruction_plan(:ice, info; combine=false).coil_source)
+    @test reconstruction_plan(:ice, info; coil_reference=:refscan).coil_source === :refscan
+
+    # several channels without a coil reference are refused when the plan is made
+    online_only = MRSI.MeasurementInfo(Dict(:ONLINE => info[:ONLINE]))
+    @test reconstruction_plan(:ice, online_only).coil_source === :single_channel
+    two_channels = MRSI.ScanInfo(merge(info[:ONLINE].general, Dict(:n_channels => 2, :n_compressed_coils => 2)), info[:ONLINE].individual)
+    @test_throws r"2 channels have no coil reference" reconstruction_plan(:ice, MRSI.MeasurementInfo(Dict(:ONLINE => two_channels)))
+    @test isnothing(reconstruction_plan(:ice, MRSI.MeasurementInfo(Dict(:ONLINE => two_channels)); combine=false).coil_source)
 end
 
 @testitem "plan: RECON_DEFAULTS still match the real defaults" setup = [PlanData] begin

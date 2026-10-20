@@ -1,0 +1,172 @@
+using TestItemRunner
+
+@testsnippet CoilReferenceData begin
+    using MRSI
+    datfile = "$(@__DIR__)/data/test.dat"
+
+    # test.dat with other protocol settings, and the scans it is given (the PATREFSCAN of test.dat is not among them)
+    function measurement(; scans=(:ONLINE,), general=(;))
+        info = read_scan_info(datfile)
+        online = info[:ONLINE]
+        changed = merge(online.general, Dict{Symbol,Any}(pairs(general)))
+        pool = Dict(:ONLINE => online, :PATREFSCAN => info[:PATREFSCAN], :PATREFANDIMASCAN => online)
+        return MRSI.MeasurementInfo(Dict(s => MRSI.ScanInfo(changed, pool[s].individual) for s in scans))
+    end
+
+    # the same scan with another grid, partition count or FID length, as a finer or odd prescan
+    function regridded(scan; n_frequency=scan[:n_frequency], n_part=scan[:n_part], n_fid=scan[:n_fid])
+        individual = merge(scan.individual, Dict{Symbol,Any}(:n_frequency => n_frequency, :n_part => n_part, :n_fid => n_fid))
+        return MRSI.ScanInfo(scan.general, individual)
+    end
+end
+
+@testitem "the protocol's combination settings are read from the header" setup = [CoilReferenceData] begin
+    info = read_scan_info(datfile)
+    @test info[:coil_combine_setting] == 0              # absent alFree[5] is 0, auto
+    @test info[:uncombined_images] === false
+    @test info[:protocol_n_fid_patref] == info[:PATREFSCAN][:n_fid]
+
+    twix(; free=Any[], meas=Dict(), yaps=Dict()) =
+        Dict("MeasYaps" => merge(Dict("sWipMemBlock" => Dict("alFree" => free)), yaps), "Meas" => meas)
+    @test MRSI.coil_combine_setting(twix()) == 0
+    @test MRSI.coil_combine_setting(twix(; free=Any[Dict(), Dict(), Dict(), Dict(), Dict(), 2])) == 2
+    @test MRSI.coil_combine_setting(twix(; free=Any[Dict(), Dict(), Dict(), Dict(), Dict(), 0x80000001])) == 0x80000001
+
+    # an empty ucUncombImages is the default, a set one is read from either copy of the protocol
+    @test !MRSI.uncombined_images(twix(; meas=Dict("ucUncombImages" => Int64[])))
+    @test MRSI.uncombined_images(twix(; meas=Dict("ucUncombImages" => Int64[1])))
+    @test MRSI.uncombined_images(twix(; yaps=Dict("ucUncombImages" => 1)))
+    @test !MRSI.uncombined_images(twix(; yaps=Dict("ucUncombImages" => 0)))
+end
+
+@testitem "coil_combine_mode: the four modes, and the DMI sequences that wrote other values" begin
+    for mode in 0:3
+        @test MRSI.coil_combine_mode(mode, "csi_fid_ViennaCrt") == mode
+    end
+    # 1H scans acquired with DMI sequences wrote other values into alFree[5] and mean no combination
+    backslash = Char(92)
+    for name in ("fn_bs_dw_crt_v2", "%CustomerSeq%$(backslash)fn_bs_dw_crt_v2", "fn_csi_DMI_b", "C:/seq/fn_csi_DMI_b")
+        @test MRSI.coil_combine_mode(0x80000001, name) == 2
+        @test MRSI.coil_combine_mode(3, name) == 2
+        @test MRSI.coil_combine_mode(1, name) == 1
+    end
+    @test_throws ArgumentError MRSI.coil_combine_mode(0x80000001, "csi_fid_ViennaCrt")
+    @test_throws ArgumentError MRSI.coil_combine_mode(-1, "fn_csi_but_not_the_family")
+    @test_throws r"alFree.5. = 4 is not a coil combination mode" MRSI.coil_combine_mode(4, "")
+end
+
+@testitem "coil_combination_requested follows ICE's decision" begin
+    requested(; proton=true, uncombined_images=false, mode=0, patref_expected=true, n_channels=4) =
+        MRSI.coil_combination_requested(; proton, uncombined_images, mode, patref_expected, n_channels)
+
+    # a patref is expected: combine, in the modes that do
+    for mode in (0, 1, 3), n_channels in (1, 4)
+        @test requested(; mode, n_channels)
+    end
+    # not for another nucleus, with uncombined images requested, or in mode 2, whatever else holds
+    @test !requested(; proton=false, mode=1)
+    @test !requested(; uncombined_images=true, mode=1)
+    for patref_expected in (true, false), n_channels in (1, 4)
+        @test !requested(; mode=2, patref_expected, n_channels)
+        @test !requested(; mode=1, uncombined_images=true, patref_expected, n_channels)
+    end
+    # MUSICAL off, no patref: the prescan is the expected reference, but a single channel in auto mode needs none
+    @test requested(; patref_expected=false, mode=0, n_channels=4)
+    @test !requested(; patref_expected=false, mode=0, n_channels=1)
+    @test requested(; patref_expected=false, mode=1, n_channels=1)
+    @test requested(; patref_expected=false, mode=3, n_channels=1)
+end
+
+@testitem "protocol_combines_channels reads the protocol and the scans of a measurement" setup = [CoilReferenceData] begin
+    patref = measurement(; scans=(:ONLINE, :PATREFSCAN))
+    @test MRSI.protocol_combines_channels(patref)
+    @test !MRSI.protocol_combines_channels(measurement(; scans=(:ONLINE, :PATREFSCAN), general=(; uncombined_images=true)))
+    @test !MRSI.protocol_combines_channels(measurement(; scans=(:ONLINE, :PATREFSCAN), general=(; coil_combine_setting=2)))
+    @test !MRSI.protocol_combines_channels(measurement(; scans=(:ONLINE, :PATREFSCAN), general=(; gyromagnetic_ratio=6.536)))
+
+    # one channel, MUSICAL off ([7] = 0) in auto mode passes on; the announcement of a patref that was not acquired
+    # (a stale [7]) keeps the prescan as the expected reference
+    off = (; protocol_n_fid_patref=0)
+    @test !MRSI.protocol_combines_channels(measurement(; general=off))
+    @test MRSI.protocol_combines_channels(measurement())
+    @test MRSI.protocol_combines_channels(measurement(; general=(; off..., coil_combine_setting=1)))
+    @test MRSI.protocol_combines_channels(measurement(; general=(; off..., n_channels=4)))
+    # a patref in the measurement is expected whatever the protocol announces
+    @test MRSI.protocol_combines_channels(measurement(; scans=(:ONLINE, :PATREFSCAN), general=off))
+end
+
+@testitem "the prescan is the coil reference on the MRSI grid, or for several channels resampled from a finer one" setup = [CoilReferenceData] begin
+    online = read_scan_info(datfile)[:ONLINE]
+    n = online[:n_frequency]
+    problem(prescan, mrsi=online; n_channels=1) = MRSI.prescan_choice_problem(
+        MRSI.MeasurementInfo(Dict(:ONLINE => mrsi, :PATREFANDIMASCAN => prescan)), n_channels)
+
+    @test isnothing(problem(online))
+    @test isnothing(problem(online; n_channels=4))
+    @test isnothing(problem(regridded(online; n_frequency=2n), online; n_channels=4))
+    @test isnothing(problem(regridded(online; n_frequency=2n, n_part=3), online; n_channels=4))
+
+    # a single channel is only taken on the MRSI grid
+    @test occursin("single channel is not resampled", problem(regridded(online; n_frequency=2n)))
+    @test occursin("single channel is not resampled", problem(regridded(online; n_part=3)))
+    # a finer MRSI than prescan, an even number of MRSI partitions, a prescan without point 2
+    @test occursin("coarser", problem(regridded(online; n_frequency=n ÷ 2); n_channels=4))
+    @test occursin("even number of partitions (2)", problem(regridded(online; n_part=2), regridded(online; n_part=2); n_channels=4))
+    @test occursin("1 FID points", problem(regridded(online; n_fid=1); n_channels=4))
+    # no prescan at all
+    @test occursin("no PATREFANDIMASCAN", MRSI.prescan_choice_problem(MRSI.MeasurementInfo(Dict(:ONLINE => online)), 4))
+end
+
+@testitem "no coil reference: the single channel passes on, several channels are refused" setup = [CoilReferenceData] begin
+    kw = (; do_noise_decorrelation=false, n_compressed_coils=0)
+    two_channels = (; channel_mixing_matrix=ComplexF32[1 0.5im])
+
+    # one channel, nothing to combine with: ICE passes it on, with the channel axis of the combined layout
+    online_only = measurement()
+    single = @test_logs (:warn, r"single channel needs no coil reference") match_mode=:any MRSI.reconstruct_like_ICE(online_only; kw..., combine=true)
+    uncombined = MRSI.reconstruct_like_ICE(online_only; kw..., combine=false)[:ONLINE][1]
+    @test single[:ONLINE][1] == dropdims(uncombined; dims=5)
+
+    # several channels: no data-derived substitute, and the error names the way out
+    err = try
+        MRSI.reconstruct_like_ICE(online_only; kw..., two_channels...)
+        nothing
+    catch e
+        e
+    end
+    @test err isa ArgumentError
+    @test occursin("no PATREFSCAN", err.msg) && occursin("combine=false", err.msg)
+
+    # asked not to combine, they are kept, and a prescan on the MRSI grid is their reference
+    @test size(MRSI.reconstruct_like_ICE(online_only; kw..., two_channels..., combine=false)[:ONLINE][1]) == (16, 16, 1, 144, 2)
+    with_prescan = measurement(; scans=(:ONLINE, :PATREFANDIMASCAN))
+    combined = MRSI.reconstruct_like_ICE(with_prescan; kw..., two_channels...)[:ONLINE][1]
+    @test size(combined) == (16, 16, 1, 144)
+    @test combined == MRSI.reconstruct_like_ICE(with_prescan; kw..., two_channels..., coil_reference=:prescan)[:ONLINE][1]
+end
+
+@testitem "reconstruct_like_ICE combines the channels as the protocol asks" setup = [CoilReferenceData] begin
+    kw = (; do_noise_decorrelation=false, n_compressed_coils=0)
+    patref = (:ONLINE, :PATREFSCAN)
+    combined(info; extra...) = MRSI.reconstruct_like_ICE(info; kw..., extra...)[:ONLINE][1]
+
+    # with a patref the default is the combination, as before
+    reference = combined(measurement(; scans=patref))
+    @test size(reference) == (16, 16, 1, 144)
+    @test reference == combined(measurement(; scans=patref); combine=true)
+
+    # uncombined images and mode 2 keep the channel axis, and combine=true wins over the protocol
+    for general in ((; uncombined_images=true), (; coil_combine_setting=2))
+        info = measurement(; scans=patref, general)
+        @test size(combined(info)) == (16, 16, 1, 144, 1)
+        @test combined(info) == combined(info; combine=false)
+        @test combined(info; combine=true) == reference
+    end
+
+    # a patref in the measurement is combined with whatever the protocol announces about it,
+    # and one channel without a patref announced is passed on as it is
+    @test combined(measurement(; scans=patref, general=(; protocol_n_fid_patref=0))) == reference
+    passed_on = combined(measurement(; general=(; protocol_n_fid_patref=0)))
+    @test size(passed_on) == (16, 16, 1, 144, 1)
+    @test passed_on == combined(measurement(); combine=false)
+end
