@@ -5,6 +5,34 @@ using TestItemRunner
     @test size(image) == (16, 16, 1, 144)
 end
 
+@testitem "reconstruct_like_ICE hands the prescan over without the Hamming windows" begin
+    file = "$(@__DIR__)/data/test.dat"
+    info = MRSI.read_scan_info(file)
+    # test.dat has no prescan of its own, so its water reference stands in for one
+    with_prescan = MRSI.MeasurementInfo(Dict(:ONLINE => info[:ONLINE], :PATREFSCAN => info[:PATREFSCAN], :PATREFANDIMASCAN => info[:PATREFSCAN]))
+    kw = (; do_noise_decorrelation=false, n_compressed_coils=0)
+
+    reco = MRSI.reconstruct_like_ICE(with_prescan; kw...)
+    prescan = reco[:PATREFANDIMASCAN][1]
+    # the PATREFSCAN of the same data keeps its filter
+    filtered = MRSI.combine_prescan(reco[:PATREFSCAN_UNCOMBINED][1])
+    unfiltered = MRSI.reconstruct_like_ICE(with_prescan; kw..., do_hamming_filter=false, do_hamming_filter_z=false)[:PATREFANDIMASCAN][1]
+
+    @test unfiltered != filtered
+    @test prescan == unfiltered
+    # pipeline_cli passes both filters explicitly
+    @test MRSI.reconstruct_like_ICE(with_prescan; kw..., do_hamming_filter=true, do_hamming_filter_z=true)[:PATREFANDIMASCAN][1] == unfiltered
+end
+
+@testitem "unfiltered_prescan_kw switches both Hamming windows off" begin
+    kw = Dict{Symbol,Any}(:do_hamming_filter => true, :do_hamming_filter_z => :ice, :ref_point_for_combine => 5)
+    unfiltered = MRSI.unfiltered_prescan_kw(kw)
+    @test unfiltered[:do_hamming_filter] === false
+    @test unfiltered[:do_hamming_filter_z] === false
+    @test unfiltered[:ref_point_for_combine] == 5
+    @test kw[:do_hamming_filter] === true
+end
+
 @testitem "reconstruct without a PATREFSCAN" begin
     file = "$(@__DIR__)/data/test.dat"
     scan_info = MRSI.read_scan_info(file)

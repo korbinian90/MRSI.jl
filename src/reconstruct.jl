@@ -223,6 +223,9 @@ function reconstruct_uncombined(scan_info::MeasurementInfo; scans=[:ONLINE, :PAT
     return reco_scans
 end
 
+# The prescan goes to FIRE without the Hamming windows; they only shape the MRSI data.
+unfiltered_prescan_kw(kw) = merge(kw, Dict{Symbol,Any}(:do_hamming_filter => false, :do_hamming_filter_z => false))
+
 reconstruct_like_ICE(f::AbstractString; kw...) = reconstruct_like_ICE(MRSI.read_scan_info(f; kw...); kw...)
 function reconstruct_like_ICE(scan_info::MeasurementInfo; ice=true, prescan=true,
         provenance=nothing, hash_input=false, larmor_frequency=nothing, kw...)
@@ -251,7 +254,8 @@ function reconstruct_like_ICE(scan_info::MeasurementInfo; ice=true, prescan=true
     reco_scans = Dict{Symbol, Any}()
     if haskey(scan_info, :PATREFANDIMASCAN) && prescan
         # acquired before the first navigator, so there is no drift to correct
-        reco_scans[:PATREFANDIMASCAN] = [combine_prescan(reconstruct(scan_info[:PATREFANDIMASCAN]; i_rep, ice, kw..., frequency_drift=nothing)) for i_rep in 1:scan_info[:PATREFANDIMASCAN][:n_rep]]
+        prescan_kw = unfiltered_prescan_kw(kw)
+        reco_scans[:PATREFANDIMASCAN] = [combine_prescan(reconstruct(scan_info[:PATREFANDIMASCAN]; i_rep, ice, prescan_kw..., frequency_drift=nothing)) for i_rep in 1:scan_info[:PATREFANDIMASCAN][:n_rep]]
     end
     # combine_patrefscan takes an RSOS over channels and discards the phase, so
     # the uncombined scans are kept as well: B0 estimation needs the phase.
