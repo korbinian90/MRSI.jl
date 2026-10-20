@@ -361,15 +361,16 @@ function ice_steps(o)
             ["lipid"]))
     end
 
-    source = coil_weight_source(o.combine, o.external_weights, o.has_patrefscan, o.coil_reference)
+    source = o.coil_source
     method = o.combine_method === :musical ? "MUSICAL, sensitivity-corrected" : "phase-only (unit-magnitude weights)"
     if isnothing(source)
         push!(skipped, Skipped("RF coil combination", "combine=false, channels kept separate"))
+    elseif source === :single_channel
+        push!(skipped, Skipped("RF coil combination", "single channel passed on unchanged, it needs no coil reference"))
     else
         description = source === :supplied ? "weights supplied by the caller, derived from another scan" :
                       source === :refscan ? "$method from the PATREFSCAN at FID point $(o.ref_point_for_combine)" :
-                      source === :prescan ? "$method from the PATREFANDIMASCAN at FID point $PRESCAN_REFERENCE_POINT, on the MRSI grid" :
-                      "$method from the metabolite data itself at FID point $(o.ref_point_for_combine), as the measurement has no PATREFSCAN"
+                      "$method from the PATREFANDIMASCAN at FID point $PRESCAN_REFERENCE_POINT, on the MRSI grid"
         push!(steps, Step("RF coil combination", uppercasefirst(description) * ".", ["musical"]))
     end
 

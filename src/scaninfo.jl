@@ -139,6 +139,17 @@ end
 # text omits zero entries, so an absent alFree[4] is 0.
 density_selection(twix) = something(wip_mem_block_free(twix, 5), 0) & 0xff
 
+# The coil combination mode of the CRT special card, alFree[5] as the sequence wrote it: 0 auto, 1 combine,
+# 2 no combination, 3 combine with the prescan as reference where no patref is acquired. The protocol text
+# omits zero entries, so an absent alFree[5] is 0; `coil_combine_mode` resolves it.
+coil_combine_setting(twix) = something(wip_mem_block_free(twix, 6), 0)
+
+# MEAS.ucUncombImages, the console's request for uncombined channel images: set in either copy of the protocol
+function uncombined_images(twix)
+    nonzero(value) = value isa Real ? value != 0 : value isa AbstractVector && any(x -> x isa Real && x != 0, value)
+    return any(nonzero(get(twix[section], "ucUncombImages", 0)) for section in ("MeasYaps", "Meas"))
+end
+
 function create_general_dict_from_twix(twix)
     return Dict{Symbol, Any}(
         :oversampling_factor => twix["Dicom"]["flReadoutOSFactor"],
@@ -157,6 +168,9 @@ function create_general_dict_from_twix(twix)
         :wipMemBlock_alFree_2 => wip_mem_block_free(twix, 2),
         :wipMemBlock_alFree_59 => wip_mem_block_free(twix, 59),
         :density_selection => density_selection(twix),
+        :coil_combine_setting => coil_combine_setting(twix),
+        :uncombined_images => uncombined_images(twix),
+        :protocol_n_fid_patref => twix["Meas"]["alICEProgramPara"][8], # a patref is expected when it is not 0
         :vec_size => twix["MeasYaps"]["sSpecPara"]["lVectorSize"],
         :n_compressed_coils => twix["Meas"]["alICEProgramPara"][10],
         # ICE protocol flags — inverted logic mirroring the ICE protocol configuration.

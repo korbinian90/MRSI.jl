@@ -31,8 +31,9 @@ end
     without_patref = MRSI.MeasurementInfo(Dict(:ONLINE => info[:ONLINE], :PATREFANDIMASCAN => info[:ONLINE]))
     kw = (; do_noise_decorrelation=false, n_compressed_coils=0)
 
-    reco = MRSI.reconstruct_like_ICE(without_patref; kw..., coil_reference=:prescan)
+    reco = MRSI.reconstruct_like_ICE(without_patref; kw...) # the prescan is on the MRSI grid, so it is the reference
     @test !haskey(reco, :PATREFSCAN)
+    @test reco[:ONLINE][1] == MRSI.reconstruct_like_ICE(without_patref; kw..., coil_reference=:prescan)[:ONLINE][1]
     uncombined = MRSI.reconstruct_like_ICE(without_patref; kw..., combine=false)
     reference = MRSI.prescan_coil_reference(without_patref; ice=true)
     @test reco[:ONLINE][1] == MRSI.coil_combine(uncombined[:ONLINE][1], reference; ref_point_for_combine=2)
@@ -53,39 +54,54 @@ end
     @test kw[:do_hamming_filter] === true
 end
 
-@testitem "reconstruct without a PATREFSCAN" begin
+@testitem "reconstruct without a PATREFSCAN passes a single channel on and refuses several" begin
     file = "$(@__DIR__)/data/test.dat"
     scan_info = MRSI.read_scan_info(file)
     online_only = MRSI.MeasurementInfo(Dict(:ONLINE => scan_info[:ONLINE]))
 
-    csi = @test_logs (:warn, r"coil weights from the metabolite data itself") match_mode=:any MRSI.reconstruct_repetition(online_only, 1)
-
-    # nothing supplied the coil-combine weights, so the data weights itself
+    # one channel needs no coil reference: its data come back unchanged, not weighted by themselves
     uncombined = MRSI.reconstruct_repetition(online_only, 1; combine=false)
+    csi = @test_logs (:warn, r"single channel needs no coil reference") match_mode=:any MRSI.reconstruct_repetition(online_only, 1)
     @test size(csi) == (16, 16, 1, 144)
-    @test csi == MRSI.coil_combine(uncombined, uncombined)
+    @test csi == dropdims(uncombined; dims=5)
+
+    # several channels would need a reference of their own, which ICE does not replace by the data
+    two_channels = (; channel_mixing_matrix=ComplexF32[1 0.5im])
+    @test_throws r"2 channels have no coil reference" MRSI.reconstruct_repetition(online_only, 1; two_channels...)
+    @test size(MRSI.reconstruct_repetition(online_only, 1; two_channels..., combine=false)) == (16, 16, 1, 144, 2)
+    @test_throws ArgumentError MRSI.reconstruct_repetition(online_only, 1; coil_reference=:refscan)
 
     # the B0 field map has nothing to be estimated on
     @test_throws ArgumentError MRSI.reconstruct_repetition(online_only, 1; do_B0_correction=true)
 end
 
-@testitem "plan: where the coil weights come from" begin
-    @test isnothing(MRSI.coil_weight_source(false, true, true))
-    @test MRSI.coil_weight_source(true, true, false) === :supplied
-    @test MRSI.coil_weight_source(true, false, true) === :refscan
-    @test MRSI.coil_weight_source(true, false, false) === :online
-    @test MRSI.coil_weight_source(true, false, true, :prescan) === :prescan
-    @test MRSI.coil_weight_source(true, false, false, :prescan) === :prescan
-    @test MRSI.coil_weight_source(true, true, true, :prescan) === :supplied
-    @test isnothing(MRSI.coil_weight_source(false, false, true, :prescan))
+@testitem "plan: where the coil weights come from, in ICE's order" begin
+    source(combine, weights, refscan, reference, problem, n_channels) =
+        MRSI.coil_weight_source(combine, weights, refscan, reference, problem, n_channels)
+    # not combined, or weights from the caller
+    @test isnothing(source(false, true, true, :auto, nothing, 4))
+    @test source(true, true, false, :auto, "no prescan", 4) === :supplied
+    # patref > prescan > a single channel on its own > nothing
+    @test source(true, false, true, :auto, nothing, 4) === :refscan
+    @test source(true, false, false, :auto, nothing, 4) === :prescan
+    @test source(true, false, false, :auto, "no prescan", 1) === :single_channel
+    @test source(true, false, false, :auto, "no prescan", 4) === :unavailable
+    # insisting on one of them
+    @test source(true, false, true, :prescan, nothing, 4) === :prescan
+    @test source(true, false, true, :refscan, nothing, 4) === :refscan
+    @test source(true, true, true, :prescan, nothing, 4) === :supplied
+    @test isnothing(source(false, false, true, :prescan, nothing, 4))
+    @test isnothing(MRSI.check_coil_reference(:auto))
     @test isnothing(MRSI.check_coil_reference(:prescan))
     @test isnothing(MRSI.check_coil_reference(:refscan))
     @test_throws ArgumentError MRSI.check_coil_reference(:patref)
-    # the prescan is only required where it is the source
-    @test isnothing(MRSI.check_prescan_source(:prescan, true))
-    @test isnothing(MRSI.check_prescan_source(:supplied, false))
-    @test isnothing(MRSI.check_prescan_source(nothing, false))
-    @test_throws ArgumentError MRSI.check_prescan_source(:prescan, false)
+    # a scan is only required where it is the source
+    @test isnothing(MRSI.check_reference_source(:refscan, false, true))
+    @test isnothing(MRSI.check_reference_source(:prescan, true, false))
+    @test isnothing(MRSI.check_reference_source(:supplied, false, false))
+    @test isnothing(MRSI.check_reference_source(nothing, false, false))
+    @test_throws ArgumentError MRSI.check_reference_source(:prescan, false, true)
+    @test_throws ArgumentError MRSI.check_reference_source(:refscan, true, false)
     @test isnothing(MRSI.check_B0_reference(false, false))
     @test_throws ArgumentError MRSI.check_B0_reference(true, false)
 end

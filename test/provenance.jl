@@ -139,14 +139,21 @@ end
     @test !occursin("from the PATREFSCAN", json)
 end
 
-@testitem "provenance: the prescan as coil reference is named" setup = [ProvenanceData] begin
+@testitem "provenance: the coil reference is named" setup = [ProvenanceData] begin
     info = read_scan_info(datfile)
     with_prescan = MRSI.MeasurementInfo(Dict(:ONLINE => info[:ONLINE], :PATREFANDIMASCAN => info[:ONLINE]))
-    for (reference, source) in ((:refscan, "metabolite data itself"), (:prescan, "PATREFANDIMASCAN at FID point 2"))
-        steps, _ = MRSI.ice_steps(reconstruction_plan(:ice, with_prescan; coil_reference=reference))
-        step = only(filter(s -> s.method == "RF coil combination", steps))
-        @test occursin(source, step.details)
-    end
+    online_only = MRSI.MeasurementInfo(Dict(:ONLINE => info[:ONLINE]))
+    combination(scan_info; kw...) = MRSI.ice_steps(reconstruction_plan(:ice, scan_info; kw...))
+
+    steps, _ = combination(info)
+    @test occursin("PATREFSCAN at FID point 5", only(filter(s -> s.method == "RF coil combination", steps)).details)
+    steps, _ = combination(with_prescan)
+    @test occursin("PATREFANDIMASCAN at FID point 2", only(filter(s -> s.method == "RF coil combination", steps)).details)
+
+    # a single channel without a reference is passed on, which is no combination and cites no method
+    steps, skipped = combination(online_only)
+    @test isempty(filter(s -> s.method == "RF coil combination", steps))
+    @test occursin("single channel passed on unchanged", only(filter(s -> s.method == "RF coil combination", skipped)).reason)
 end
 
 @testitem "provenance: FOV shift step names the rotation mode" setup = [ProvenanceData] begin

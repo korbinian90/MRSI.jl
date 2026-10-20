@@ -99,6 +99,21 @@ csi = reconstruct_deuterium(dat_file)[:ONLINE][1]  # (x, y, z, FID, coil)
 Julia users; [examples/dmi/reconstruct_dmi.jl](examples/dmi/reconstruct_dmi.jl) is
 a minimal runnable script.
 
+## Coil combination
+
+`reconstruct_like_ICE` combines the channels as ICE does. The protocol decides whether they are combined
+at all (alFree[5], the console's uncombined-images request, and whether a patref is expected);
+`combine=true` or `combine=false` overrides it. The coil reference is the first of
+
+1. the PATREFSCAN,
+2. the PATREFANDIMASCAN (prescan) at FID point 2: on the MRSI grid, or for several channels from a finer
+   grid over the same field of view, cropped and Fourier interpolated onto it (the MRSI needs an odd number
+   of partitions),
+3. a single channel, which needs none and is passed on unchanged.
+
+Several channels without any of these are an error, as ICE reconstructs no MRSI for them. Pass
+`coil_reference=:refscan` or `:prescan` to insist on one, or `coil_weights` derived from another scan.
+
 ## Threads
 
 Reconstruction and `denoise_tmppca` both spread their inner loop over

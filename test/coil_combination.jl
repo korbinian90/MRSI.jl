@@ -192,7 +192,7 @@ end
 
     # what ICE refuses: an even number of MRSI partitions, a coarser prescan, a prescan without a second FID point
     even = MRSI.MeasurementInfo(Dict(:ONLINE => moved(online, 2, 0), :PATREFANDIMASCAN => moved(online, 2, 0)))
-    @test_throws r"odd number of MRSI partitions" MRSI.prescan_coil_reference(even; ice=true)
+    @test_throws r"even number of partitions \(2\)" MRSI.prescan_coil_reference(even; ice=true)
     @test_throws r"coarser" MRSI.prescan_coil_reference(MRSI.MeasurementInfo(Dict(:ONLINE => online, :PATREFANDIMASCAN => coarse)); ice=true)
     one_point = Dict{Symbol,Any}(online.individual)
     one_point[:n_fid] = 1

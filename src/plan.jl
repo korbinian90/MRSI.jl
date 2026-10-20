@@ -35,33 +35,130 @@ applies_matlab_z_apodization(do_hamming_filter_z, n_part) =
     do_hamming_filter_z === :matlab && n_part > 1
 
 """
-    coil_weight_source(combine, has_weights, has_refscan, coil_reference=:refscan)
+    coil_weight_source(combine, has_weights, has_refscan, coil_reference, prescan_problem, n_channels)
 
-Where the coil-combine weights come from: `:supplied` by the caller, the
-`:prescan` when `coil_reference` asks for it, the `:refscan`, or for a measurement
-without one the `:online` data itself at the same FID point, as
-`MRSI_Reconstruction.m` does without an image. `nothing` when the channels are not
-combined.
+Where the coil-combine weights come from, in ICE's order: `:supplied` by the caller, the
+`:refscan` (the PATREFSCAN), the `:prescan` brought onto the MRSI grid, or for a single channel
+that needs none `:single_channel`, passed on unchanged. `:unavailable` for several channels
+without any of these, which ICE does not reconstruct. `nothing` when the channels are not combined.
+
+`coil_reference` is `:auto` for that order, or `:refscan` or `:prescan` to insist on one.
+`prescan_problem` is `prescan_choice_problem` of the measurement, `nothing` when the prescan may be the
+reference.
 """
-function coil_weight_source(combine, has_weights, has_refscan, coil_reference=:refscan)
+function coil_weight_source(combine, has_weights, has_refscan, coil_reference, prescan_problem, n_channels)
     combine || return nothing
     has_weights && return :supplied
     coil_reference === :prescan && return :prescan
-    return has_refscan ? :refscan : :online
+    (coil_reference === :refscan || has_refscan) && return :refscan
+    isnothing(prescan_problem) && return :prescan
+    return n_channels == 1 ? :single_channel : :unavailable
 end
 
-"""The coil reference is the PATREFSCAN (`:refscan`) or the PATREFANDIMASCAN (`:prescan`)."""
+function coil_weight_source(scan_info::MeasurementInfo, combine, has_weights, coil_reference, n_channels)
+    check_coil_reference(coil_reference)
+    has_refscan = haskey(scan_info, :PATREFSCAN)
+    prescan_problem = combine && !has_weights && !has_refscan ? prescan_choice_problem(scan_info, n_channels) : nothing
+    source = coil_weight_source(combine, has_weights, has_refscan, coil_reference, prescan_problem, n_channels)
+    check_reference_source(source, haskey(scan_info, :PATREFANDIMASCAN), has_refscan)
+    return source
+end
+
+"""The error for several channels that have no coil reference: ICE drops such a measurement with a warning."""
+function no_coil_reference_error(scan_info::MeasurementInfo, n_channels)
+    return ArgumentError("the measurement has no PATREFSCAN and the prescan is no replacement " *
+                         "($(prescan_choice_problem(scan_info, n_channels))), so the $n_channels channels have no coil reference. " *
+                         "Pass combine=false to keep the channels, or coil_weights derived from another scan")
+end
+
+"""The coil reference is `:auto`, the PATREFSCAN (`:refscan`) or the PATREFANDIMASCAN (`:prescan`)."""
 function check_coil_reference(coil_reference)
-    coil_reference in (:refscan, :prescan) ||
-        throw(ArgumentError("coil_reference must be :refscan or :prescan, got $(repr(coil_reference))"))
+    coil_reference in (:auto, :refscan, :prescan) ||
+        throw(ArgumentError("coil_reference must be :auto, :refscan or :prescan, got $(repr(coil_reference))"))
     return nothing
 end
 
-"""A `:prescan` source needs a PATREFANDIMASCAN."""
-function check_prescan_source(weight_source, has_prescan)
+"""A `:refscan` or `:prescan` source needs its scan."""
+function check_reference_source(weight_source, has_prescan, has_refscan)
+    weight_source === :refscan && !has_refscan &&
+        throw(ArgumentError("coil_reference=:refscan needs a PATREFSCAN, and the measurement has none"))
     weight_source === :prescan && !has_prescan &&
         throw(ArgumentError("coil_reference=:prescan needs a PATREFANDIMASCAN, and the measurement has none"))
     return nothing
+end
+
+"""
+    coil_combine_mode(setting, sequence_file_name)
+
+The coil combination mode of the protocol, alFree[5] of the CRT special card: 0 auto, 1 combine,
+2 no combination, 3 combine with the prescan as reference where no patref is acquired. 1H scans acquired
+with DMI sequences wrote other values there and mean no combination; anything else is an error.
+"""
+function coil_combine_mode(setting, sequence_file_name)
+    if !(setting in 0:2)
+        name = last(split(string(sequence_file_name), ('\\', '/')))
+        dmi_family = startswith(name, "fn_") && occursin("DMI", name) || startswith(name, "fn_bs_dw_crt_")
+        dmi_family && (setting = 2)
+    end
+    setting in 0:3 || throw(ArgumentError("alFree[5] = $setting is not a coil combination mode " *
+                                          "(0 auto, 1 combine, 2 no combination, 3 prescan reference without patref)"))
+    return setting
+end
+
+"""
+    coil_combination_requested(; proton, uncombined_images, mode, patref_expected, n_channels)
+
+Whether the protocol asks for the channels to be combined, as ICE decides it: not for another nucleus
+than 1H, not when uncombined images are requested or the mode is 2, and otherwise when a patref is
+expected. Without one (MUSICAL off) the prescan is the expected reference, except for a single channel
+in auto mode, which needs none and is passed on.
+"""
+function coil_combination_requested(; proton, uncombined_images, mode, patref_expected, n_channels)
+    proton || return false
+    uncombined_images && return false
+    mode == 2 && return false
+    patref_expected && return true
+    return !(mode == 0 && n_channels == 1)
+end
+
+"""
+    protocol_combines_channels(scan_info)
+
+`coil_combination_requested` for a measurement. A patref is expected when the protocol announces one in
+alICEProgramPara[7], or when the measurement has one.
+"""
+function protocol_combines_channels(scan_info::MeasurementInfo)
+    setting(key, default) = haskey(scan_info, key) ? scan_info[key] : default
+    online = scan_info[:ONLINE]
+    proton = abs(gyromagnetic_ratio(online) - GYRO_MAGNETIC_RATIO_OVER_TWO_PI) < 0.05
+    proton || return false # alFree[5] is not read for another nucleus
+    return coil_combination_requested(;
+        proton,
+        uncombined_images=setting(:uncombined_images, false),
+        mode=coil_combine_mode(setting(:coil_combine_setting, 0), setting(:sequence_file_name, "")),
+        patref_expected=haskey(scan_info, :PATREFSCAN) || setting(:protocol_n_fid_patref, 0) > 0,
+        n_channels=online[:n_channels])
+end
+
+"""
+    default_combine(scan_info; coil_weights=nothing, coil_reference=:auto, ...)
+
+The `combine` of `reconstruct_like_ICE` when the caller gives none: what the protocol asks, except that
+supplied weights or a named reference are a request to combine.
+"""
+function default_combine(scan_info::MeasurementInfo; coil_weights=nothing, coil_reference=:auto, _...)
+    (!isnothing(coil_weights) || coil_reference in (:refscan, :prescan)) && return true
+    return protocol_combines_channels(scan_info)
+end
+
+# The channels `reconstruct_like_ICE` will reconstruct, before `handle_prescans` has made the channel mixing matrix: those
+# of a given matrix, all acquired for `I`, else all acquired or the compression's
+function data_channels(scan_info::MeasurementInfo; channel_mixing_matrix=nothing, n_compressed_coils=:from_dat, _...)
+    channel_mixing_matrix isa AbstractMatrix && return size(channel_mixing_matrix, 2)
+    n_channels = scan_info[:ONLINE][:n_channels]
+    channel_mixing_matrix isa UniformScaling && return n_channels
+    n_compressed = n_compressed_coils isa Number ? n_compressed_coils : scan_info[:n_compressed_coils]
+    return 0 < n_compressed < n_channels ? n_compressed : n_channels
 end
 
 """B0 correction estimates its field map on the PATREFSCAN, so it needs one."""
@@ -146,6 +243,7 @@ Base.@kwdef struct ReconstructionPlan
     combine::Bool
     combine_method::Symbol
     coil_reference::Symbol
+    coil_source::Union{Nothing,Symbol}   # resolved: where the coil weights come from, see `coil_weight_source`
     ref_point_for_combine::Int
     external_weights::Bool
     do_B0_correction::Bool
@@ -178,8 +276,12 @@ function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoi
         scan_info[:protocol_do_grad_delay_correction]
 
     mode_z = opt(:do_hamming_filter_z, deuterium ? RECON_DEFAULTS.do_hamming_filter_z : :ice)
-    combine = deuterium ? false : opt(:combine, true)
+    combine = deuterium ? false : haskey(kw, :combine) ? kw[:combine] : default_combine(scan_info; kw...)
     external_weights = !deuterium && !isnothing(opt(:coil_weights, nothing))
+    coil_reference = opt(:coil_reference, :auto)
+    n_data_channels = opt(:data_channels, data_channels(scan_info))
+    coil_source = coil_weight_source(scan_info, combine, external_weights, coil_reference, n_data_channels)
+    coil_source === :unavailable && throw(no_coil_reference_error(scan_info, n_data_channels))
     has_phascor = haskey(scan_info, :PHASCOR)
     fill_factor = opt(:frequency_offset_correction_fill_factor,
         RECON_DEFAULTS.frequency_offset_correction_fill_factor)
@@ -227,7 +329,7 @@ function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoi
                                    nothing,
         lipid_decon=deuterium ? nothing : opt(:lipid_decon, nothing),
         combine, combine_method=opt(:combine_method, :musical),
-        coil_reference=opt(:coil_reference, :refscan),
+        coil_reference, coil_source,
         ref_point_for_combine=opt(:ref_point_for_combine, 5),
         external_weights,
         do_B0_correction=!deuterium && opt(:do_B0_correction, false),
@@ -242,9 +344,6 @@ end
 function validate(plan::ReconstructionPlan)
     plan.combine_method in (:musical, :phase_only) ||
         throw(ArgumentError("combine_method must be :musical or :phase_only, got $(repr(plan.combine_method))"))
-    check_coil_reference(plan.coil_reference)
-    check_prescan_source(coil_weight_source(plan.combine, plan.external_weights, plan.has_patrefscan, plan.coil_reference),
-                         plan.has_prescan)
     check_fov_shift_rotation(plan.fov_shift_rotation)
     plan.do_hamming_filter_z in (true, false, :ice, :matlab) ||
         throw(ArgumentError("do_hamming_filter_z must be true, false, :ice or :matlab, got $(repr(plan.do_hamming_filter_z))"))
