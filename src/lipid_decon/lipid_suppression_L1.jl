@@ -97,7 +97,7 @@ function w_gradient(x, FT0, lipid_basis, FT_mask, brain_mask, xfm_weight)
 end
 
 function lipid_gradient(x, lipid_basis, mask)
-    grad = similar(x)
+    grad = zero(x)
     Threads.@threads for J in CartesianIndices(mask)
         if mask[J]
             Dx = lipid_xfm(x[J, :], lipid_basis)
