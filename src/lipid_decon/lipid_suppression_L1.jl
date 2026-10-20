@@ -66,16 +66,16 @@ function objective(FT_x::AbstractArray{Complex{T}}, FT_dx, x, dx, t, FT0, mask, 
     G = zero(T)
     
     if xfm_weight > 0
-        G_thread = zeros(T, Threads.nthreads())
+        G_voxel = zeros(T, size(mask))
         Threads.@threads for J in CartesianIndices(mask)
             if mask[J]
                 x_update = x[J, :] + t * dx[J, :]
                 Dx = lipid_xfm(x_update, lipid_basis)
                 D2 = real.(Dx .* conj.(Dx))
-                G_thread[Threads.threadid()] += sum((D2 .+ L1_smooth) .^ T(p_norm / 2))
+                G_voxel[J] = sum((D2 .+ L1_smooth) .^ T(p_norm / 2))
             end
         end
-        G = sum(G_thread)
+        G = sum(G_voxel)
     end
 
     XFM = G * xfm_weight
@@ -97,7 +97,7 @@ function w_gradient(x, FT0, lipid_basis, FT_mask, brain_mask, xfm_weight)
 end
 
 function lipid_gradient(x, lipid_basis, mask)
-    grad = similar(x)
+    grad = zero(x)
     Threads.@threads for J in CartesianIndices(mask)
         if mask[J]
             Dx = lipid_xfm(x[J, :], lipid_basis)
