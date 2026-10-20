@@ -5,6 +5,7 @@ using FFTW, Mmap, Rotations, LinearAlgebra, PaddedViews, ProgressMeter, Memoizat
 include("twix/headers.jl")
 include("scaninfo.jl")
 include("header_storage.jl")
+include("incomplete_repetition.jl")
 include("twix/read_headers.jl")
 include("read_rearrange_data.jl")
 include("twix/read_twix_protocol.jl")

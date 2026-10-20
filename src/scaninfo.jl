@@ -67,7 +67,7 @@ function detect_gyromagnetic_ratio(twix)
     return known[i]
 end
 
-function read_scan_info(filename; old_headers=:auto, gyromagnetic_ratio=nothing, _...)
+function read_scan_info(filename; old_headers=:auto, gyromagnetic_ratio=nothing, strict=false, _...)
     measurement_info = Dict{Symbol, ScanInfo}()
     checkVD(filename) || error("only implemented for VD files")
         
@@ -81,7 +81,7 @@ function read_scan_info(filename; old_headers=:auto, gyromagnetic_ratio=nothing,
     # snaps to the exact historical constant, so existing 1H callers are unchanged.
     general_scan_info[:gyromagnetic_ratio] = isnothing(gyromagnetic_ratio) ? detect_gyromagnetic_ratio(twix) : gyromagnetic_ratio
 
-    headers = read_scan_headers(filename)
+    headers, general_scan_info[:ended_with_acqend] = read_scan_headers_with_end(filename)
 
     for type in keys(headers)
         individual_scan_info = create_individual_dict_from_twix(twix, type)
@@ -103,6 +103,9 @@ function read_scan_info(filename; old_headers=:auto, gyromagnetic_ratio=nothing,
             individual_scan_info[:n_fid] > 0 || error("$type: no FID points after the header fixes")
             individual_scan_info[:radii] = read_radii(scanInfo)
         end
+        # after the radii: an incomplete circle still tells its radius
+        type == :ONLINE && append!(individual_scan_info[:old_headers_applied],
+                                   apply_incomplete_repetition!(scanInfo; strict))
         individual_scan_info[:n_rep] = headers[type][end][:REP]
         individual_scan_info[:max_n_points_on_circle] = get_max_points_on_circle(scanInfo)
         ##
@@ -149,6 +152,7 @@ function create_general_dict_from_twix(twix)
         :in_plane_rotation => get(twix["MeasYaps"]["sSliceArray"]["asSlice"][1], "dInPlaneRot", 0), # defaults to 0 if dInPlaneRot is not present
         :larmor_frequency => twix["MeasYaps"]["sTXSPEC"]["asNucleusInfo"][1]["lFrequency"],
         :sequence_file_name => twix["MeasYaps"]["tSequenceFileName"],
+        :n_averages => get(twix["Meas"], "lAverages", 1),
         :wipMemBlock_alFree_1 => wip_mem_block_free(twix, 1),
         :wipMemBlock_alFree_2 => wip_mem_block_free(twix, 2),
         :wipMemBlock_alFree_59 => wip_mem_block_free(twix, 59),
