@@ -79,8 +79,9 @@ function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=t
     # measured without one.
     has_refscan = haskey(scan_info, :PATREFSCAN)
     check_B0_reference(do_B0_correction, has_refscan)
-    check_coil_reference(coil_reference, haskey(scan_info, :PATREFANDIMASCAN))
+    check_coil_reference(coil_reference)
     weight_source = coil_weight_source(combine == true, !isnothing(coil_weights), has_refscan, coil_reference)
+    check_prescan_source(weight_source, haskey(scan_info, :PATREFANDIMASCAN))
     weight_source === :online &&
         @warn "No PATREFSCAN in this measurement: coil weights from the metabolite data itself, at FID point $ref_point_for_combine"
 

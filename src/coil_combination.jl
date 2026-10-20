@@ -136,6 +136,7 @@ function prescan_coil_reference(scan_info::MeasurementInfo; datatype=ComplexF32,
     z_window = do_dens_comp && applies_z_apodization(do_hamming_filter_z, p_out)
     crop = partition_crop(p_in, p_out, z_window ? vec(hamming_filter_kernel_z(p_out)) : ones(p_out))
     circles = filter(c -> haskey(crop, c[:part]), sort_into_circles(prescan))
+    isempty(circles) && throw(ArgumentError("the prescan holds no circle in the $p_out central partitions of the MRSI grid"))
 
     sz = (n_out, n_out, p_out, prescan[:n_fid], get_channel_size(prescan, kw))
     reference, mapped = allocate_image(sz, datatype, mmap)

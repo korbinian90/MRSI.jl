@@ -78,10 +78,14 @@ end
     @test MRSI.coil_weight_source(true, false, false, :prescan) === :prescan
     @test MRSI.coil_weight_source(true, true, true, :prescan) === :supplied
     @test isnothing(MRSI.coil_weight_source(false, false, true, :prescan))
-    @test isnothing(MRSI.check_coil_reference(:prescan, true))
-    @test isnothing(MRSI.check_coil_reference(:refscan, false))
-    @test_throws ArgumentError MRSI.check_coil_reference(:prescan, false)
-    @test_throws ArgumentError MRSI.check_coil_reference(:patref, true)
+    @test isnothing(MRSI.check_coil_reference(:prescan))
+    @test isnothing(MRSI.check_coil_reference(:refscan))
+    @test_throws ArgumentError MRSI.check_coil_reference(:patref)
+    # the prescan is only required where it is the source
+    @test isnothing(MRSI.check_prescan_source(:prescan, true))
+    @test isnothing(MRSI.check_prescan_source(:supplied, false))
+    @test isnothing(MRSI.check_prescan_source(nothing, false))
+    @test_throws ArgumentError MRSI.check_prescan_source(:prescan, false)
     @test isnothing(MRSI.check_B0_reference(false, false))
     @test_throws ArgumentError MRSI.check_B0_reference(true, false)
 end
@@ -98,6 +102,9 @@ end
     combined = MRSI.reconstruct_repetition(online_only, 1; coil_weights=weights)
 
     @test size(combined) == size(uncombined)[1:4]
+    # supplied weights, or no combination, do not need the prescan that coil_reference names
+    @test MRSI.reconstruct_repetition(online_only, 1; coil_weights=weights, coil_reference=:prescan) == combined
+    @test MRSI.reconstruct_repetition(online_only, 1; combine=false, coil_reference=:prescan) == uncombined
     # the normalisation is applied when the weights are used, so supplying them
     # gives the same result as deriving them from a reference of its own
     @test combined ≈ apply_coil_weights_and_combine(uncombined, weights)

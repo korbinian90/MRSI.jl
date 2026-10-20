@@ -50,11 +50,16 @@ function coil_weight_source(combine, has_weights, has_refscan, coil_reference=:r
     return has_refscan ? :refscan : :online
 end
 
-"""The coil reference is the PATREFSCAN (`:refscan`) or the PATREFANDIMASCAN (`:prescan`), which then has to exist."""
-function check_coil_reference(coil_reference, has_prescan)
+"""The coil reference is the PATREFSCAN (`:refscan`) or the PATREFANDIMASCAN (`:prescan`)."""
+function check_coil_reference(coil_reference)
     coil_reference in (:refscan, :prescan) ||
         throw(ArgumentError("coil_reference must be :refscan or :prescan, got $(repr(coil_reference))"))
-    coil_reference === :prescan && !has_prescan &&
+    return nothing
+end
+
+"""A `:prescan` source needs a PATREFANDIMASCAN."""
+function check_prescan_source(weight_source, has_prescan)
+    weight_source === :prescan && !has_prescan &&
         throw(ArgumentError("coil_reference=:prescan needs a PATREFANDIMASCAN, and the measurement has none"))
     return nothing
 end
@@ -237,7 +242,9 @@ end
 function validate(plan::ReconstructionPlan)
     plan.combine_method in (:musical, :phase_only) ||
         throw(ArgumentError("combine_method must be :musical or :phase_only, got $(repr(plan.combine_method))"))
-    check_coil_reference(plan.coil_reference, plan.has_prescan)
+    check_coil_reference(plan.coil_reference)
+    check_prescan_source(coil_weight_source(plan.combine, plan.external_weights, plan.has_patrefscan, plan.coil_reference),
+                         plan.has_prescan)
     check_fov_shift_rotation(plan.fov_shift_rotation)
     plan.do_hamming_filter_z in (true, false, :ice, :matlab) ||
         throw(ArgumentError("do_hamming_filter_z must be true, false, :ice or :matlab, got $(repr(plan.do_hamming_filter_z))"))

@@ -199,6 +199,10 @@ end
     short = MRSI.MeasurementInfo(Dict(:ONLINE => online, :PATREFANDIMASCAN => MRSI.ScanInfo(online.general, one_point)))
     @test_throws r"1 FID points" MRSI.prescan_coil_reference(short; ice=true)
 
+    # a prescan without a circle in the central partitions would give a reference of zeros, and so zero output
+    missing_centre = MRSI.MeasurementInfo(Dict(:ONLINE => online, :PATREFANDIMASCAN => moved(online, 5, 2)))
+    @test_throws r"holds no circle in the 1 central partitions" MRSI.prescan_coil_reference(missing_centre; ice=true)
+
     # the reconstruction combines with it at FID point 2
     csi = MRSI.reconstruct_repetition(on_grid, 1; coil_reference=:prescan)
     uncombined = MRSI.reconstruct_repetition(on_grid, 1; combine=false)

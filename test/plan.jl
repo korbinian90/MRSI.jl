@@ -99,6 +99,9 @@ end
     @test_throws ArgumentError reconstruction_plan(:ice, info; fov_shift_rotation=:bogus)
     @test_throws ArgumentError reconstruction_plan(:ice, info; coil_reference=:bogus)
     @test_throws ArgumentError reconstruction_plan(:ice, info; coil_reference=:prescan) # test.dat has no prescan
+    # which is only needed when it is the source of the weights
+    @test reconstruction_plan(:ice, info; coil_reference=:prescan, combine=false).coil_reference == :prescan
+    @test reconstruction_plan(:ice, info; coil_reference=:prescan, coil_weights=ones(ComplexF32, 1, 1, 1, 1, 1)).external_weights
 
     # and accepts the valid ones
     for m in (:musical, :phase_only)
