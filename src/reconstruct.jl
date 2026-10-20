@@ -11,6 +11,7 @@ Set `coil_weights` to the result of `coil_combine_weights(refscan)` to combine w
 Set `combine_method=:musical` (default) for sensitivity-corrected MUSICAL, or `:phase_only` to apply only the refscan phase (`|weights|=1`) — matches `MRSI_Reconstruction.m` single-channel "Phase VC" branch.
 Set `ice=false` (default) to read radii for density compensation from headers, or `true` to use calculated radii.
 Set `old_headers=:auto` (default) to detect the header layout from the data; `false` forces the newer layout, `true` the older one with part and circle stored in LIN.
+Set `strict=false` (default) to leave out circles the acquisition did not finish and to zero-fill an incomplete last repetition, with a warning; `true` raises instead. A last repetition of a measurement that did not end regularly (stopped, failed or cut) is dropped with a warning either way.
 Set `lipid_decon=nothing` (default), or `:L1`/`:L2` to perform lipid decontamination.
 Set `n_compressed_coils=:from_dat` (default), or specify the number of compressed coils. Use `0` to disable coil compression.
 Set `do_noise_decorrelation=:auto` (default) to decorrelate when the measurement has a NOISADJSCAN, `true` to require one, or `false` to skip it.
@@ -306,6 +307,9 @@ protocol, see `is_density_weighted`) are dispatched to
 
 - `n_fid=nothing` (default) takes the FID length from `read_scan_info`, which derives
   it from the ADC data where `alICEProgramPara[7]` is 0; pass an integer to override.
+- `strict=false` (default) leaves out circles the acquisition did not finish and zero-fills an
+  incomplete last repetition, with a warning; `true` raises instead. After a stop or failure
+  (no regular ACQEND) the unfinished last repetition is dropped with a warning.
 - `old_headers=:auto` (default) detects the header layout from the data; `false`
   forces the newer layout, `true` the older one.
 - `gyromagnetic_ratio=:auto` (default) preserves the nucleus gyromagnetic ratio
@@ -325,8 +329,8 @@ protocol, see `is_density_weighted`) are dispatched to
   (a `nx/4` cubic patch, modes `{t, rep, xy, z}`, all repetitions denoised
   together); pass a NamedTuple to override any `denoise_tmppca` keyword.
 """
-reconstruct_deuterium(f::AbstractString; old_headers=:auto, gyromagnetic_ratio=:auto, density_weighted=:auto, kw...) =
-    reconstruct_deuterium(read_scan_info(f; old_headers, gyromagnetic_ratio=(gyromagnetic_ratio === :auto ? nothing : gyromagnetic_ratio));
+reconstruct_deuterium(f::AbstractString; old_headers=:auto, gyromagnetic_ratio=:auto, density_weighted=:auto, strict=false, kw...) =
+    reconstruct_deuterium(read_scan_info(f; old_headers, strict, gyromagnetic_ratio=(gyromagnetic_ratio === :auto ? nothing : gyromagnetic_ratio));
                           gyromagnetic_ratio, density_weighted, kw...)
 function reconstruct_deuterium(scan_info::MeasurementInfo;
         gyromagnetic_ratio = :auto,
