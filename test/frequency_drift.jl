@@ -143,7 +143,7 @@ end
         legacy = MRSI.get_frequency_drift_with_positions(info; frequency_drift_estimator=:channel_peaks, frequency_drift_reference=:absolute)
 
         # the defaults: summed power, relative to the first navigators
-        @test MRSI.FREQUENCY_DRIFT_DEFAULTS == (; correction=:per_TI, estimator=:summed_power, reference=:first_navigators)
+        @test MRSI.FREQUENCY_DRIFT_DEFAULTS == (; correction=:first_TI, estimator=:summed_power, reference=:first_navigators)
         @test maximum(abs, absolute.drift .+ f_water) < 3     # the lipid pulls all values by the same 1.9 Hz
         @test default.drift ≈ MRSI.drift_relative_to_first(absolute.drift)
         @test default.drift[1] == 0
@@ -160,7 +160,7 @@ end
         @test all(later.drift[6:8] .> 100)
     end
     @test_throws ArgumentError MRSI.check_frequency_drift_options(; correction=:per_ti, estimator=:summed_power, reference=:absolute)
-    @test_throws ArgumentError MRSI.check_frequency_drift_options(; correction=:per_TI, estimator=:centroid, reference=:absolute)
+    @test_throws ArgumentError MRSI.check_frequency_drift_options(; correction=:first_TI, estimator=:centroid, reference=:absolute)
     @test_throws ArgumentError MRSI.check_frequency_drift_options(; correction=nothing, estimator=:summed_power, reference=:relative)
     @test_nowarn MRSI.check_frequency_drift_options(; correction=nothing, estimator=:channel_peaks, reference=:absolute)
     for correction in MRSI.FREQUENCY_DRIFT_CORRECTIONS
@@ -170,8 +170,37 @@ end
     info = MRSI.read_scan_info("$(@__DIR__)/data/test.dat")
     @test_throws ArgumentError MRSI.handle_prescans(info; frequency_drift_estimator=:peak)
     # the mode used stays among the options, which is where the provenance reads it
-    @test MRSI.handle_prescans(info)[:frequency_drift_correction] == :per_TI
+    @test MRSI.handle_prescans(info)[:frequency_drift_correction] == :first_TI
     @test MRSI.handle_prescans(info; frequency_drift_correction=:per_circle)[:frequency_drift_correction] == :per_circle
+end
+
+@testitem "frequency drift: the first TI of an average gives the drift of all its TIs" begin
+    head(position) = (; data_position=(position, 10))
+    drifts = MRSI.FrequencyDrift([100, 200, 300, 400], [1.0, 2.0, 3.0, 4.0])
+    drift(mode, h, all, ave) = MRSI.frequency_drift_for_average(mode, drifts, h, all, ave)
+
+    # two TIs, one average: a navigator before each TI (positions 100 and 200)
+    two_TI = [[[head(150)]], [[head(250)]]]
+    @test drift(:per_TI, two_TI[1][1][1], two_TI, 1) == 1
+    @test drift(:per_TI, two_TI[2][1][1], two_TI, 1) == 2
+    @test drift(:first_TI, two_TI[1][1][1], two_TI, 1) == 1
+    @test drift(:first_TI, two_TI[2][1][1], two_TI, 1) == 1
+    @test drift(:per_circle_mean, two_TI[2][1][1], two_TI, 1) == 1.5
+    @test drift(:per_circle, two_TI[2][1][1], two_TI, 1) == 1
+
+    # two averages of two TIs: each average has its own first TI, unlike :per_circle
+    averaged = [[[head(150)], [head(350)]], [[head(250)], [head(450)]]]
+    @test [drift(:first_TI, averaged[ti][ave][1], averaged, ave) for ti in 1:2, ave in 1:2] == [1.0 3.0; 1.0 3.0]
+    @test [drift(:per_TI, averaged[ti][ave][1], averaged, ave) for ti in 1:2, ave in 1:2] == [1.0 3.0; 2.0 4.0]
+    @test [drift(:per_circle, averaged[ti][ave][1], averaged, ave) for ti in 1:2, ave in 1:2] == fill(1.0, 2, 2)
+    @test [drift(:per_circle_mean, averaged[ti][ave][1], averaged, ave) for ti in 1:2, ave in 1:2] == fill(2.5, 2, 2)
+
+    # one TI: the first TI is the TI itself, with or without averages
+    one_TI = [[[head(150)], [head(350)]]]
+    @test [drift(:first_TI, one_TI[1][ave][1], one_TI, ave) for ave in 1:2] == [drift(:per_TI, one_TI[1][ave][1], one_TI, ave) for ave in 1:2] == [1.0, 3.0]
+
+    @test_throws ErrorException drift(:per_tI, two_TI[1][1][1], two_TI, 1)
+    @test MRSI.FREQUENCY_DRIFT_DEFAULTS.correction == :first_TI
 end
 
 @testitem "frequency drift: scalp lipid leaking into the search window (3T)" setup = [DriftNavigators] begin

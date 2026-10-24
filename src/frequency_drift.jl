@@ -2,8 +2,8 @@
 const NAVIGATOR_DWELLTIME_NS = 90_000
 
 # Options of the frequency drift correction. The first of each list is the default.
-const FREQUENCY_DRIFT_DEFAULTS = (; correction=:per_TI, estimator=:summed_power, reference=:first_navigators)
-const FREQUENCY_DRIFT_CORRECTIONS = (:per_TI, :per_circle_mean, :per_circle)
+const FREQUENCY_DRIFT_DEFAULTS = (; correction=:first_TI, estimator=:summed_power, reference=:first_navigators)
+const FREQUENCY_DRIFT_CORRECTIONS = (:first_TI, :per_TI, :per_circle_mean, :per_circle)
 const FREQUENCY_DRIFT_ESTIMATORS = (:summed_power, :channel_peaks)
 const FREQUENCY_DRIFT_REFERENCES = (:first_navigators, :absolute)
 
