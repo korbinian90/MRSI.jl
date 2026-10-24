@@ -114,6 +114,24 @@ at all (alFree[5], the console's uncombined-images request, and whether a patref
 Several channels without any of these are an error, as ICE reconstructs no MRSI for them. Pass
 `coil_reference=:refscan` or `:prescan` to insist on one, or `coil_weights` derived from another scan.
 
+## Frequency drift correction
+
+With a PHASCOR navigator, and a protocol that asks for it in `reconstruct_like_ICE`, the frequency of each
+excitation is measured on its navigator and removed from the data. Three keywords choose how:
+
+| keyword | default | alternatives |
+|---|---|---|
+| `frequency_drift_estimator` | `:summed_power`: the peak of the spectral power summed over the channels, searched from -1.7 ppm up, refined by a power centroid over +-150 Hz | `:channel_peaks`: the peak of each channel, 20 % trimmed mean over the channels |
+| `frequency_drift_reference` | `:first_navigators`: relative to the mean of the first 5 navigators (the mean of those that exist until then, so a value never depends on a later navigator) | `:absolute` |
+| `frequency_drift_correction` | `:per_TI`: every TI uses the drift of its own navigator | `:per_circle_mean`, `:per_circle`, `nothing` (off) |
+
+The behaviour before these defaults is `frequency_drift_estimator=:channel_peaks, frequency_drift_reference=:absolute`.
+
+The absolute navigator frequency depends on the estimator and on what else lies in the search window (at 3T scalp
+lipid does, 3.4 ppm below water), the change since the start does not, hence the relative reference. If lipid is
+stronger than the water at the lower edge of the search window, the strongest line is that edge and the
+reconstruction warns; the correction then has no valid value for those navigators.
+
 ## Threads
 
 Reconstruction and `denoise_tmppca` both spread their inner loop over

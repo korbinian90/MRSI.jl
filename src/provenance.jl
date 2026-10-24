@@ -342,8 +342,13 @@ function ice_steps(o)
         push!(skipped, Skipped("Frequency drift correction",
             o.has_phascor ? "frequency_drift_correction=nothing" : "no PHASCOR prescan"))
     else
+        estimator = o.frequency_drift_estimator === :summed_power ?
+                    "the peak of the channel-summed power spectrum, refined by a power centroid" :
+                    "the per-channel spectral peaks, trimmed mean over the channels"
+        reference = o.frequency_drift_reference === :first_navigators ?
+                    "relative to the mean of the first $DRIFT_REFERENCE_NAVIGATORS navigators" : "as absolute frequency"
         push!(steps, Step("Frequency and phase correction",
-            "Frequency drift correction, mode $(o.frequency_drift_correction), fitted on the PHASCOR navigator.",
+            "Frequency drift correction, mode $(o.frequency_drift_correction), fitted on the PHASCOR navigator: $estimator, $reference.",
             ["keywords"]))
     end
 
