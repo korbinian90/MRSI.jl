@@ -9,9 +9,8 @@ const FREQUENCY_DRIFT_REFERENCES = (:first_navigators, :absolute)
 
 # Navigators whose mean is the zero of `:first_navigators`
 const DRIFT_REFERENCE_NAVIGATORS = 5
-# `:summed_power` refines the peak by a power centroid of this half width, repeated this often
+# `:summed_power` refines the peak by the power centroid within this distance of it
 const DRIFT_CENTROID_HALFWIDTH_HZ = 150
-const DRIFT_CENTROID_ITERATIONS = 4
 # The first bin of the search window at this fraction of the peak: the peak is a line cut by the window, not water
 const WINDOW_EDGE_PEAK_FRACTION = 0.9
 
@@ -28,7 +27,7 @@ Drift in Hz of every PHASCOR navigator, with the file position of each.
 
 `frequency_drift_estimator`:
 - `:summed_power`: the peak of the spectral power summed over the channels, searched from
-  -1.7 ppm upwards, refined by a power centroid over +-150 Hz (4 iterations). Channels
+  -1.7 ppm upwards, refined by the power centroid within +-150 Hz of that peak. Channels
   weigh in by their signal, so those without water cannot move the result. If the first bin of the
   search window is nearly as strong as its peak (90 %), the peak is lipid below the window: that is reported with a warning.
 - `:channel_peaks`: the spectral peak of each channel, 20 % trimmed mean over the channels.
@@ -120,7 +119,7 @@ spec_summed_power_freq(data; kwargs...) = summed_power_peak(data; kwargs...).dri
 # The drift of `spec_summed_power_freq`, and whether the first bin of the search window is as strong as its peak.
 # Then the edge of the window cuts a stronger line below it (lipid) and the peak is not water.
 function summed_power_peak(data::AbstractVecOrMat; larmor_frequency, dwelltime=NAVIGATOR_DWELLTIME_NS, len=16384, max_drift_ppm=1.7,
-        centroid_halfwidth_Hz=DRIFT_CENTROID_HALFWIDTH_HZ, centroid_iterations=DRIFT_CENTROID_ITERATIONS)
+        centroid_halfwidth_Hz=DRIFT_CENTROID_HALFWIDTH_HZ)
     dt = dwelltime / 1e9
     n = size(data, 1)
     filled = zeros(ComplexF64, len)
@@ -135,15 +134,10 @@ function summed_power_peak(data::AbstractVecOrMat; larmor_frequency, dwelltime=N
     any(>(0), window) || error("The navigator holds no signal in the search window")
 
     peak = argmax(window)
-    k = float(peak - 1)
     halfwidth = round(Int, centroid_halfwidth_Hz * dt * len)
-    for _ in 1:centroid_iterations
-        lo = max(0, round(Int, k) - halfwidth)
-        hi = min(length(window) - 1, round(Int, k) + halfwidth)
-        total = sum(@view window[(lo + 1):(hi + 1)])
-        total > 0 || break
-        k = sum(j -> j * window[j + 1], lo:hi) / total
-    end
+    lo = max(0, peak - 1 - halfwidth)
+    hi = min(length(window) - 1, peak - 1 + halfwidth)
+    k = sum(j -> j * window[j + 1], lo:hi) / sum(@view window[(lo + 1):(hi + 1)])
     freq = (first(search_range) - 1 + k - (len ÷ 2)) / dt / len
     return (; drift=-freq, at_window_start=window[1] >= WINDOW_EDGE_PEAK_FRACTION * window[peak])
 end

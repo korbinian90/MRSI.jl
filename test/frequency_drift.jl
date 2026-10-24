@@ -251,6 +251,27 @@ end
     @test summed(navigator(larmor_3T; strong=26, f_water=-40.0), larmor_3T) - summed(navigator(larmor_3T; strong=26, f_water=-10.0), larmor_3T) ≈ 30 atol = 0.5
 end
 
+@testitem "frequency drift: the centroid takes the power within +-150 Hz of the strongest bin" setup = [DriftNavigators] begin
+    # A line at 0 Hz in channel 1 and one at +220 Hz with 98 % of its power in channel 2: the strongest bin is at 0 Hz and
+    # the line at 220 Hz reaches into the +-150 Hz around it only with its flank. A centroid whose bounds follow its own
+    # result would creep towards that line (to a drift of -40 Hz instead of -16 Hz). Expected from the summed power
+    # spectrum by direct summation over the bins.
+    len = 16384
+    x = ComplexF64[ones(50) 0.99 .* cis.(2pi * 220 .* (0:49) .* dt)]
+    df = 1 / (len * dt)
+    bins = round(Int, -400 / df):round(Int, 600 / df)
+    power = [sum(c -> abs2(sum(n -> x[n + 1, c] * cis(-2pi * k * n / len), 0:49)), 1:2) for k in bins]
+    peak = bins[argmax(power)]
+    @test abs(peak) <= 1     # the flank of the weak line tips the strongest bin to +1
+    inside = abs.(bins .- peak) .<= round(Int, 150 / df)
+    centroid = sum(bins[inside] .* power[inside]) / sum(power[inside]) * df     # Hz
+    @test centroid ≈ 16.3 atol = 0.2
+    @test MRSI.spec_summed_power_freq(x; larmor_frequency=larmor_7T) ≈ -centroid atol = 1e-6
+    # the same with the channels swapped, and with the weak line at -220 Hz
+    @test MRSI.spec_summed_power_freq(x[:, [2, 1]]; larmor_frequency=larmor_7T) ≈ -centroid atol = 1e-6
+    @test MRSI.spec_summed_power_freq(conj.(x); larmor_frequency=larmor_7T) ≈ centroid atol = 1e-6
+end
+
 @testitem "frequency drift: lipid is far outside the search window at 7T" setup = [DriftNavigators] begin
     # -3.4 ppm is -1010 Hz from water, 505 Hz beyond the window edge: even a lipid peak ten times the water changes the
     # value by less than 1 Hz
