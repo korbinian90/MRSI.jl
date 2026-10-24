@@ -225,8 +225,8 @@ end
     end
     @test 1 < maximum(abs, jumps) < 6
 
-    # Lipid stronger than the water at its edge: the strongest bin of the window is its first bin, a stronger line below
-    # the window and not water. That is flagged; the drift is some 270 Hz off (the centroid around the window edge).
+    # Lipid as strong as the water at the window edge: the peak is a line below the window and not water. That is
+    # flagged; the drift is some 270 Hz off (the centroid around the window edge).
     for lipid in (0.3, 2.0)
         peak = MRSI.summed_power_peak(navigator(larmor_3T; strong=26, f_water=100.0, lipid); larmor_frequency=larmor_3T, len=32768)
         @test !peak.at_window_start

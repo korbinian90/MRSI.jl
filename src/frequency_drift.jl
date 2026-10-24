@@ -12,6 +12,8 @@ const DRIFT_REFERENCE_NAVIGATORS = 5
 # `:summed_power` refines the peak by a power centroid of this half width, repeated this often
 const DRIFT_CENTROID_HALFWIDTH_HZ = 150
 const DRIFT_CENTROID_ITERATIONS = 4
+# The first bin of the search window at this fraction of the peak: the peak is a line cut by the window, not water
+const WINDOW_EDGE_PEAK_FRACTION = 0.9
 
 struct FrequencyDrift
     positions::Vector{Int}
@@ -27,8 +29,8 @@ Drift in Hz of every PHASCOR navigator, with the file position of each.
 `frequency_drift_estimator`:
 - `:summed_power`: the peak of the spectral power summed over the channels, searched from
   -1.7 ppm upwards, refined by a power centroid over +-150 Hz (4 iterations). Channels
-  weigh in by their signal, so those without water cannot move the result. A strongest
-  line at the lower edge of the search window is lipid below it: that is reported with a warning.
+  weigh in by their signal, so those without water cannot move the result. If the first bin of the
+  search window is nearly as strong as its peak (90 %), the peak is lipid below the window: that is reported with a warning.
 - `:channel_peaks`: the spectral peak of each channel, 20 % trimmed mean over the channels.
 
 `frequency_drift_reference`:
@@ -60,8 +62,8 @@ function freq_fit_Hz(scan_info::MeasurementInfo; freq_drift_precision=2*16384, f
     peaks = summed_power_peak.(data; larmor_frequency, len=freq_drift_precision)
     n_edge = count(p -> p.at_window_start, peaks)
     n_edge > 0 && @warn "Frequency drift: $n_edge of $(length(peaks)) navigators have their strongest line at the lower edge " *
-        "of the search window: a stronger line below it (lipid), not water. Their drift is not the water frequency, " *
-        "and the correction with it is wrong."
+        "of the search window, where the spectrum is as strong as at its peak: a line below the window (lipid), not water. " *
+        "Their drift is not the water frequency, and the correction with it is wrong."
     return [p.drift for p in peaks]
 end
 
@@ -115,8 +117,8 @@ over the channels, in double precision, refined by a power centroid.
 """
 spec_summed_power_freq(data; kwargs...) = summed_power_peak(data; kwargs...).drift
 
-# The drift of `spec_summed_power_freq`, and whether the strongest line is the first bin of the search window.
-# That is the edge of the window cutting a stronger line below it (lipid), not a water peak.
+# The drift of `spec_summed_power_freq`, and whether the first bin of the search window is as strong as its peak.
+# Then the edge of the window cuts a stronger line below it (lipid) and the peak is not water.
 function summed_power_peak(data::AbstractVecOrMat; larmor_frequency, dwelltime=NAVIGATOR_DWELLTIME_NS, len=16384, max_drift_ppm=1.7,
         centroid_halfwidth_Hz=DRIFT_CENTROID_HALFWIDTH_HZ, centroid_iterations=DRIFT_CENTROID_ITERATIONS)
     dt = dwelltime / 1e9
@@ -143,7 +145,7 @@ function summed_power_peak(data::AbstractVecOrMat; larmor_frequency, dwelltime=N
         k = sum(j -> j * window[j + 1], lo:hi) / total
     end
     freq = (first(search_range) - 1 + k - (len ÷ 2)) / dt / len
-    return (; drift=-freq, at_window_start=peak == 1)
+    return (; drift=-freq, at_window_start=window[1] >= WINDOW_EDGE_PEAK_FRACTION * window[peak])
 end
 
 function spec_max_freq(data::AbstractArray{T,2}; kwargs...) where {T}
