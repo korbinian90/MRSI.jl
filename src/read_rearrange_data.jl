@@ -44,21 +44,18 @@ read_one_TI(io, headers, info) = sum(read_all_adcs.(io, headers, Ref(info))) ./ 
 """
 Drift in Hz that the ADCs of average `ave` of one TI are corrected by. `head` is the first
 head of that average, `allHeads` is [TI][average][adc]. The `mode` picks the navigator value:
-- `:first_TI`: that of the first TI of the same average, for every TI of it
+- `:per_circle`: that of the first TI of the same average, for every TI of it, so the TIs of one acquisition share a frequency
 - `:per_TI`: that of the TI itself
 - `:per_circle_mean`: the mean over all TIs and averages of the circle
-- `:per_circle`: that of the first TI of the first average, for the whole circle
-With a single TI, `:first_TI` and `:per_TI` are the same.
+With a single TI, `:per_circle` and `:per_TI` are the same.
 """
 function frequency_drift_for_average(mode, drifts, head, allHeads, ave)
-    if mode == :first_TI
+    if mode == :per_circle
         get_frequency_drift_for_adc(drifts, allHeads[1][ave][1])
     elseif mode == :per_TI
         get_frequency_drift_for_adc(drifts, head)
     elseif mode == :per_circle_mean
         mean([get_frequency_drift_for_adc(drifts, allHeads[ti][a][1]) for ti in eachindex(allHeads) for a in eachindex(allHeads[ti])])
-    elseif mode == :per_circle
-        get_frequency_drift_for_adc(drifts, allHeads[1][1][1])
     else
         error("Unknown frequency drift mode: $mode")
     end

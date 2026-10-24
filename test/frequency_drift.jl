@@ -183,7 +183,7 @@ end
         legacy = MRSI.get_frequency_drift_with_positions(info; frequency_drift_estimator=:channel_peaks, frequency_drift_reference=:absolute)
 
         # the defaults: summed power, relative to the first navigators
-        @test MRSI.FREQUENCY_DRIFT_DEFAULTS == (; correction=:first_TI, estimator=:summed_power, reference=:first_navigators)
+        @test MRSI.FREQUENCY_DRIFT_DEFAULTS == (; correction=:per_circle, estimator=:summed_power, reference=:first_navigators)
         @test maximum(abs, absolute.drift .+ f_water) < 3     # the lipid pulls all values by the same 1.9 Hz
         @test default.drift ≈ MRSI.drift_relative_to_first(absolute.drift)
         @test default.drift[1] == 0
@@ -205,7 +205,8 @@ end
         @test all(later.drift[6:8] .> 100)
     end
     @test_throws ArgumentError MRSI.check_frequency_drift_options(; correction=:per_ti, estimator=:summed_power, reference=:absolute)
-    @test_throws ArgumentError MRSI.check_frequency_drift_options(; correction=:first_TI, estimator=:centroid, reference=:absolute)
+    @test_throws ArgumentError MRSI.check_frequency_drift_options(; correction=:per_circle, estimator=:centroid, reference=:absolute)
+    @test_throws ArgumentError MRSI.check_frequency_drift_options(; correction=:first_TI, estimator=:summed_power, reference=:absolute)
     @test_throws ArgumentError MRSI.check_frequency_drift_options(; correction=nothing, estimator=:summed_power, reference=:relative)
     @test_nowarn MRSI.check_frequency_drift_options(; correction=nothing, estimator=:channel_peaks, reference=:absolute)
     for correction in MRSI.FREQUENCY_DRIFT_CORRECTIONS
@@ -215,11 +216,11 @@ end
     info = MRSI.read_scan_info("$(@__DIR__)/data/test.dat")
     @test_throws ArgumentError MRSI.handle_prescans(info; frequency_drift_estimator=:peak)
     # the mode used stays among the options, which is where the provenance reads it
-    @test MRSI.handle_prescans(info)[:frequency_drift_correction] == :first_TI
-    @test MRSI.handle_prescans(info; frequency_drift_correction=:per_circle)[:frequency_drift_correction] == :per_circle
+    @test MRSI.handle_prescans(info)[:frequency_drift_correction] == :per_circle
+    @test MRSI.handle_prescans(info; frequency_drift_correction=:per_TI)[:frequency_drift_correction] == :per_TI
 end
 
-@testitem "frequency drift: the first TI of an average gives the drift of all its TIs" begin
+@testitem "frequency drift: per_circle gives the drift of the first TI of an average to all its TIs" begin
     head(position) = (; data_position=(position, 10))
     drifts = MRSI.FrequencyDrift([100, 200, 300, 400], [1.0, 2.0, 3.0, 4.0])
     drift(mode, h, all, ave) = MRSI.frequency_drift_for_average(mode, drifts, h, all, ave)
@@ -228,37 +229,38 @@ end
     two_TI = [[[head(150)]], [[head(250)]]]
     @test drift(:per_TI, two_TI[1][1][1], two_TI, 1) == 1
     @test drift(:per_TI, two_TI[2][1][1], two_TI, 1) == 2
-    @test drift(:first_TI, two_TI[1][1][1], two_TI, 1) == 1
-    @test drift(:first_TI, two_TI[2][1][1], two_TI, 1) == 1
-    @test drift(:per_circle_mean, two_TI[2][1][1], two_TI, 1) == 1.5
+    @test drift(:per_circle, two_TI[1][1][1], two_TI, 1) == 1
     @test drift(:per_circle, two_TI[2][1][1], two_TI, 1) == 1
+    @test drift(:per_circle_mean, two_TI[2][1][1], two_TI, 1) == 1.5
 
-    # two averages of two TIs: each average has its own first TI, unlike :per_circle
+    # two averages of two TIs: each average has its own first TI
     averaged = [[[head(150)], [head(350)]], [[head(250)], [head(450)]]]
-    @test [drift(:first_TI, averaged[ti][ave][1], averaged, ave) for ti in 1:2, ave in 1:2] == [1.0 3.0; 1.0 3.0]
+    @test [drift(:per_circle, averaged[ti][ave][1], averaged, ave) for ti in 1:2, ave in 1:2] == [1.0 3.0; 1.0 3.0]
     @test [drift(:per_TI, averaged[ti][ave][1], averaged, ave) for ti in 1:2, ave in 1:2] == [1.0 3.0; 2.0 4.0]
-    @test [drift(:per_circle, averaged[ti][ave][1], averaged, ave) for ti in 1:2, ave in 1:2] == fill(1.0, 2, 2)
     @test [drift(:per_circle_mean, averaged[ti][ave][1], averaged, ave) for ti in 1:2, ave in 1:2] == fill(2.5, 2, 2)
 
     # one TI: the first TI is the TI itself, with or without averages
     one_TI = [[[head(150)], [head(350)]]]
-    @test [drift(:first_TI, one_TI[1][ave][1], one_TI, ave) for ave in 1:2] == [drift(:per_TI, one_TI[1][ave][1], one_TI, ave) for ave in 1:2] == [1.0, 3.0]
+    @test [drift(:per_circle, one_TI[1][ave][1], one_TI, ave) for ave in 1:2] == [drift(:per_TI, one_TI[1][ave][1], one_TI, ave) for ave in 1:2] == [1.0, 3.0]
 
     @test_throws ErrorException drift(:per_tI, two_TI[1][1][1], two_TI, 1)
-    @test MRSI.FREQUENCY_DRIFT_DEFAULTS.correction == :first_TI
+    @test_throws ErrorException drift(:first_TI, two_TI[1][1][1], two_TI, 1)
+    @test MRSI.FREQUENCY_DRIFT_DEFAULTS.correction == :per_circle
 end
 
 @testitem "frequency drift: corrected samples of the TIs, averages and repetitions" setup = [DriftCorrectionInputs] begin
     # Samples (4 per entry; repetition 1 TI 1, repetition 1 TI 2, repetition 2 TI 1, repetition 2 TI 2) that origin/main
-    # produces from these inputs for its three modes, and for :first_TI its :per_TI with the navigator of the first TI
-    # of the same average. The first ADC has no navigator before it (drift 0); :per_circle takes that one for repetition 1.
+    # produces from these inputs for :per_TI and :per_circle_mean. For :per_circle, the first TI of the same average for
+    # every TI of it, they are origin/main's :per_TI with each TI-2 navigator replaced by that of the first TI of the same
+    # average (origin/main's own :per_circle takes the first TI of the first average for the whole circle, which for
+    # several averages is what this replaces). The first ADC has no navigator before it (drift 0).
     expected = Dict(
         :per_TI => [
             [0.1973103+0.1460274im, -0.2217495-0.1285537im, -0.01013333+0.3769166im, -0.07957313+0.1512005im],
             [0.1761568-0.1134652im, 0.4242503-0.1579368im, 0.2600998+0.02302511im, -0.2241746-0.1792194im],
             [-0.08672371+0.2647929im, -0.2962581+0.2725504im, 0.1832138+0.1438712im, 0.03023592+0.1727692im],
             [0.09340656-0.3254713im, 0.1250088-0.3284993im, 0.02510161-0.3746812im, 0.3835787-0.09693728im]],
-        :first_TI => [
+        :per_circle => [
             [0.1973103+0.1460274im, -0.2217495-0.1285537im, -0.01013333+0.3769166im, -0.07957313+0.1512005im],
             [0.1761568-0.1134652im, 0.4173803+0.1752883im, -0.006647872+0.2610323im, 0.2809852-0.05849081im],
             [-0.08672371+0.2647929im, -0.2962581+0.2725504im, 0.1832138+0.1438712im, 0.03023592+0.1727692im],
@@ -268,11 +270,6 @@ end
             [0.1761568-0.1134652im, 0.3696572+0.01226747im, 0.2432021+0.08891813im, -0.01670468-0.08497987im],
             [-0.08672371+0.2647929im, 0.008266211-0.01580752im, 0.1751891-0.2704645im, 0.2478654-0.228139im],
             [0.09340656-0.3254713im, -0.03702014-0.3234875im, -0.3188999-0.2585266im, -0.1933795+0.2959518im]],
-        :per_circle => [
-            [0.1973103+0.1460274im, -0.3381418-0.04265879im, 0.1503624+0.3551271im, -0.2623357+0.1494511im],
-            [0.1761568-0.1134652im, 0.3652048+0.05850106im, 0.2134484+0.1466065im, 0.01575156-0.08516169im],
-            [-0.08672371+0.2647929im, 0.01516175-0.009398341im, 0.3214079+0.02322209im, 0.2202408+0.2549091im],
-            [0.09340656-0.3254713im, 0.1328037-0.297284im, 0.0729174-0.4040002im, -0.2897316-0.2025802im]],
     )
     mktempdir() do dir
         path, drift, circles = drift_correction_inputs(dir)

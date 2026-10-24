@@ -123,7 +123,7 @@ excitation is measured on its navigator and removed from the data. Three keyword
 |---|---|---|
 | `frequency_drift_estimator` | `:summed_power`: the peak of the spectral power summed over the channels, searched from -1.7 ppm up, refined by the power centroid within +-150 Hz of the peak | `:channel_peaks`: the peak of each channel, 20 % trimmed mean over the channels |
 | `frequency_drift_reference` | `:first_navigators`: relative to the mean of the first 5 navigators (the mean of those that exist until then, so a value never depends on a later navigator) | `:absolute` |
-| `frequency_drift_correction` | `:first_TI`: every TI of an average uses the drift of its first TI | `:per_TI`, `:per_circle_mean`, `:per_circle`, `nothing` (off) |
+| `frequency_drift_correction` | `:per_circle`: every TI of an average uses the drift of its first TI | `:per_TI` (the drift of each TI's own navigator), `:per_circle_mean`, `nothing` (off) |
 
 The behaviour before these defaults is `frequency_drift_estimator=:channel_peaks, frequency_drift_reference=:absolute,
 frequency_drift_correction=:per_TI`.
