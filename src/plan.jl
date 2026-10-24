@@ -239,6 +239,8 @@ Base.@kwdef struct ReconstructionPlan
     n_compressed_coils::Int
     do_noise_decorrelation::Bool
     frequency_drift_correction::Any
+    frequency_drift_estimator::Union{Nothing,Symbol}   # nothing without a drift correction
+    frequency_drift_reference::Union{Nothing,Symbol}
     lipid_decon::Any
     combine::Bool
     combine_method::Symbol
@@ -283,6 +285,11 @@ function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoi
     coil_source = coil_weight_source(scan_info, combine, external_weights, coil_reference, n_data_channels)
     coil_source === :unavailable && throw(no_coil_reference_error(scan_info, n_data_channels))
     has_phascor = haskey(scan_info, :PHASCOR)
+    # needs both a navigator to fit and a protocol that asked for the correction
+    drift_correction = has_phascor ?
+                       opt(:frequency_drift_correction,
+                           ice_default(:protocol_do_freq_drift_correction, FREQUENCY_DRIFT_DEFAULTS.correction, nothing)) :
+                       nothing
     fill_factor = opt(:frequency_offset_correction_fill_factor,
         RECON_DEFAULTS.frequency_offset_correction_fill_factor)
 
@@ -322,11 +329,11 @@ function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoi
         n_compressed_coils=deuterium ? scan[:n_channels] : scan_info[:n_compressed_coils],
         do_noise_decorrelation=!deuterium && applies_noise_decorrelation(opt(:do_noise_decorrelation, :auto),
                                                                          haskey(scan_info, :NOISADJSCAN)),
-        # needs both a navigator to fit and a protocol that asked for the correction
-        frequency_drift_correction=has_phascor ?
-                                   opt(:frequency_drift_correction,
-                                       ice_default(:protocol_do_freq_drift_correction, :per_TI, nothing)) :
-                                   nothing,
+        frequency_drift_correction=drift_correction,
+        frequency_drift_estimator=isnothing(drift_correction) ? nothing :
+                                  opt(:frequency_drift_estimator, FREQUENCY_DRIFT_DEFAULTS.estimator),
+        frequency_drift_reference=isnothing(drift_correction) ? nothing :
+                                  opt(:frequency_drift_reference, FREQUENCY_DRIFT_DEFAULTS.reference),
         lipid_decon=deuterium ? nothing : opt(:lipid_decon, nothing),
         combine, combine_method=opt(:combine_method, :musical),
         coil_reference, coil_source,
@@ -350,6 +357,9 @@ function validate(plan::ReconstructionPlan)
     isnothing(plan.lipid_decon) || plan.lipid_decon in (:L1, :L2) ||
         throw(ArgumentError("lipid_decon must be nothing, :L1 or :L2, got $(repr(plan.lipid_decon))"))
     check_B0_reference(plan.do_B0_correction, plan.has_patrefscan)
+    isnothing(plan.frequency_drift_correction) ||
+        check_frequency_drift_options(; correction=plan.frequency_drift_correction,
+            estimator=plan.frequency_drift_estimator, reference=plan.frequency_drift_reference)
     return plan
 end
 

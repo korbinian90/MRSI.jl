@@ -41,33 +41,42 @@ end
 # headers [average][adc]
 read_one_TI(io, headers, info) = sum(read_all_adcs.(io, headers, Ref(info))) ./ length(headers)
 
+"""
+Drift in Hz that the ADCs of average `ave` of one TI are corrected by. `head` is the first
+head of that average, `allHeads` is [TI][average][adc]. The `mode` picks the navigator value:
+- `:per_circle`: that of the first TI of the same average, for every TI of it, so the TIs of one acquisition share a frequency
+- `:per_TI`: that of the TI itself
+- `:per_circle_mean`: the mean over all TIs and averages of the circle
+With a single TI, `:per_circle` and `:per_TI` are the same.
+"""
+function frequency_drift_for_average(mode, drifts, head, allHeads, ave)
+    if mode == :per_circle
+        get_frequency_drift_for_adc(drifts, allHeads[1][ave][1])
+    elseif mode == :per_TI
+        get_frequency_drift_for_adc(drifts, head)
+    elseif mode == :per_circle_mean
+        mean([get_frequency_drift_for_adc(drifts, allHeads[ti][a][1]) for ti in eachindex(allHeads) for a in eachindex(allHeads[ti])])
+    else
+        error("Unknown frequency drift mode: $mode")
+    end
+end
+
 # headers [average][adc]
 function read_one_TI_with_frequency_drift_correction(io, headers, info, frequency_drift, allHeads)
     (mode, drifts) = frequency_drift
 
-    get_frequency_drift(head) = 
-    if mode == :per_TI
-        get_frequency_drift_for_adc(drifts, head)
-    elseif mode == :per_circle_mean
-        mean([get_frequency_drift_for_adc(drifts, allHeads[ti][ave][1]) for ti in eachindex(allHeads) for ave in eachindex(allHeads[ti])])
-    elseif mode == :per_circle
-        get_frequency_drift_for_adc(drifts, allHeads[1][1][1])
-    else
-        error("Unknown frequency drift mode: $mode")
-    end
-
     # heads [adc]
-    function read_adcs_for_one_average(io, heads)
+    function read_adcs_for_one_average(io, heads, ave)
         data = read_all_adcs(io, heads, info)
 
         head = first(heads)
-        freq_drift = -get_frequency_drift(head) # zb 300Hz
+        freq_drift = -frequency_drift_for_average(mode, drifts, head, allHeads, ave) # zb 300Hz
         frequency_drift_correction!(data, freq_drift, head, info)
 
         return data
     end
 
-    data = sum(read_adcs_for_one_average.(io, headers)) ./ length(headers) # average over all averages
+    data = sum(read_adcs_for_one_average.(io, headers, eachindex(headers))) ./ length(headers) # average over all averages
 
     return data
 end

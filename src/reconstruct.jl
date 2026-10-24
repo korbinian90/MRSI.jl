@@ -58,9 +58,13 @@ function override_larmor_frequency!(scan_info::MeasurementInfo, larmor_frequency
     return scan_info
 end
 
-function handle_prescans(scan_info::MeasurementInfo; frequency_drift_correction=:per_TI, n_compressed_coils=:from_dat, do_noise_decorrelation=:auto, old_headers=false, kw...)
+function handle_prescans(scan_info::MeasurementInfo; frequency_drift_correction=FREQUENCY_DRIFT_DEFAULTS.correction, n_compressed_coils=:from_dat, do_noise_decorrelation=:auto, old_headers=false, kw...)
     kw = Dict{Symbol,Any}(kw...) # required to modify kw
-    
+    kw[:frequency_drift_correction] = frequency_drift_correction # stays in kw, where the provenance reads the options used
+    check_frequency_drift_options(; correction=frequency_drift_correction,
+        estimator=get(kw, :frequency_drift_estimator, FREQUENCY_DRIFT_DEFAULTS.estimator),
+        reference=get(kw, :frequency_drift_reference, FREQUENCY_DRIFT_DEFAULTS.reference))
+
     if haskey(scan_info, :PHASCOR) && !isnothing(frequency_drift_correction)
         @info "Using frequency drift correction: $frequency_drift_correction"
         kw[:frequency_drift] = (frequency_drift_correction, get_frequency_drift_with_positions(scan_info; kw...))
