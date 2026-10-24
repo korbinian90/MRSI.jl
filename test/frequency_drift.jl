@@ -69,6 +69,46 @@ end
     end
 end
 
+@testsnippet DriftCorrectionInputs begin
+    using MRSI, Logging
+
+    hsh(i, c, k) = mod(sin(12.9898i + 78.233c + 37.719k) * 43758.5453, 1)
+
+    # Two repetitions (one circle each) of 2 TIs x 2 averages, one ADC per TI and average, in a file with a navigator
+    # block before every ADC but the very first (nothing to correct that one with). One channel, 4 samples after 4
+    # leading ones. The ADC dwell is stretched so that these few samples carry a visible phase.
+    adc_order = [(1, 1, 1), (1, 2, 1), (1, 1, 2), (1, 2, 2), (2, 1, 1), (2, 2, 1), (2, 1, 2), (2, 2, 2)]   # (repetition, TI, average)
+    navigator_drift = [-30.0, 20.0, -10.0, 45.0, 15.0, -25.0, 60.0]   # Hz, the navigator before ADC 2 to 8
+    info = Dict{Symbol,Any}(:oversampling_factor => 1, :dwelltime => 16_000_000, :n_channels => 1)
+
+    # file path, the drift with the file position of each navigator, and the headers circles[repetition][TI][average][ADC]
+    function drift_correction_inputs(dir)
+        path = joinpath(dir, "adcs.bin")
+        positions = Int[]
+        circles = [[[Any[] for _ in 1:2] for _ in 1:2] for _ in 1:2]
+        open(path, "w") do io
+            for (a, (rep, ti, ave)) in enumerate(adc_order)
+                if a > 1
+                    push!(positions, position(io))
+                    write(io, zeros(ComplexF32, 8, 1))
+                end
+                start = position(io)
+                write(io, ComplexF32[complex(hsh(a, n, 1) - 0.5, hsh(a, n, 2) - 0.5) for n in 1:8, _ in 1:1])
+                ice_param = [0, 0, 0, 0, 0, 8, 0, 0, 2]   # 8 points on the circle, 2 TIs
+                push!(circles[rep][ti][ave], MRSI.ScanHeaderVD(nothing, "ONLINE", nothing, ice_param, (start, 8)))
+            end
+        end
+        return path, MRSI.FrequencyDrift(positions, navigator_drift), circles
+    end
+
+    # the samples of both TIs of one circle, averaged over its averages, as the reconstruction reads them
+    function corrected(path, drift, circle, mode)
+        open(path) do io
+            [vec(MRSI.read_one_TI_with_frequency_drift_correction(io, circle[ti], info, (mode, drift), circle)) for ti in 1:2]
+        end
+    end
+end
+
 @testitem "frequency drift: summed power finds the line of a navigator" setup = [DriftNavigators] begin
     fid = cis.(2pi * 40 .* (0:49) .* dt)
     @test MRSI.spec_summed_power_freq(fid; larmor_frequency=297.2e6) ≈ -40 atol = 0.5
@@ -150,8 +190,13 @@ end
         @test default.positions == absolute.positions == legacy.positions
         @test length(unique(default.positions)) == length(f_water)
         @test default.drift ≈ MRSI.drift_relative_to_first(-f_water) atol = 0.5
-        # the earlier estimator, as it was
-        @test legacy.drift == [MRSI.spec_max_freq(A; larmor_frequency=larmor_3T, len=2 * 16384) for A in navigators]
+        # the earlier estimator, as origin/main computes it for these navigators (single precision FFT: a flipped bin
+        # of one channel moves it by 0.017 Hz)
+        main_series = [-42.0252, -43.9750, -43.0213, -44.9922, -46.0095, -51.9858, -62.0100, -71.9918]
+        @test maximum(abs, legacy.drift .- main_series) < 0.1
+        # and relative to the first navigators, written out
+        relative = MRSI.get_frequency_drift_with_positions(info; frequency_drift_estimator=:channel_peaks)
+        @test maximum(abs, relative.drift .- [x - sum(main_series[1:min(i, 5)]) / min(i, 5) for (i, x) in enumerate(main_series)]) < 0.1
 
         # causal: the first values do not change when later navigators do
         changed = [navigators[1:5]; [navigator(larmor_3T; strong=26, f_water=-80.0, lipid=0.5) for _ in 6:8]]
@@ -201,6 +246,45 @@ end
 
     @test_throws ErrorException drift(:per_tI, two_TI[1][1][1], two_TI, 1)
     @test MRSI.FREQUENCY_DRIFT_DEFAULTS.correction == :first_TI
+end
+
+@testitem "frequency drift: corrected samples of the TIs, averages and repetitions" setup = [DriftCorrectionInputs] begin
+    # Samples (4 per entry; repetition 1 TI 1, repetition 1 TI 2, repetition 2 TI 1, repetition 2 TI 2) that origin/main
+    # produces from these inputs for its three modes, and for :first_TI its :per_TI with the navigator of the first TI
+    # of the same average. The first ADC has no navigator before it (drift 0); :per_circle takes that one for repetition 1.
+    expected = Dict(
+        :per_TI => [
+            [0.1973103+0.1460274im, -0.2217495-0.1285537im, -0.01013333+0.3769166im, -0.07957313+0.1512005im],
+            [0.1761568-0.1134652im, 0.4242503-0.1579368im, 0.2600998+0.02302511im, -0.2241746-0.1792194im],
+            [-0.08672371+0.2647929im, -0.2962581+0.2725504im, 0.1832138+0.1438712im, 0.03023592+0.1727692im],
+            [0.09340656-0.3254713im, 0.1250088-0.3284993im, 0.02510161-0.3746812im, 0.3835787-0.09693728im]],
+        :first_TI => [
+            [0.1973103+0.1460274im, -0.2217495-0.1285537im, -0.01013333+0.3769166im, -0.07957313+0.1512005im],
+            [0.1761568-0.1134652im, 0.4173803+0.1752883im, -0.006647872+0.2610323im, 0.2809852-0.05849081im],
+            [-0.08672371+0.2647929im, -0.2962581+0.2725504im, 0.1832138+0.1438712im, 0.03023592+0.1727692im],
+            [0.09340656-0.3254713im, -0.1047848-0.06176933im, 0.2816186+0.1041068im, -0.01549935-0.1566334im]],
+        :per_circle_mean => [
+            [0.1973103+0.1460274im, -0.340822+5.799532e-05im, 0.233955+0.3065766im, -0.1888969+0.2355283im],
+            [0.1761568-0.1134652im, 0.3696572+0.01226747im, 0.2432021+0.08891813im, -0.01670468-0.08497987im],
+            [-0.08672371+0.2647929im, 0.008266211-0.01580752im, 0.1751891-0.2704645im, 0.2478654-0.228139im],
+            [0.09340656-0.3254713im, -0.03702014-0.3234875im, -0.3188999-0.2585266im, -0.1933795+0.2959518im]],
+        :per_circle => [
+            [0.1973103+0.1460274im, -0.3381418-0.04265879im, 0.1503624+0.3551271im, -0.2623357+0.1494511im],
+            [0.1761568-0.1134652im, 0.3652048+0.05850106im, 0.2134484+0.1466065im, 0.01575156-0.08516169im],
+            [-0.08672371+0.2647929im, 0.01516175-0.009398341im, 0.3214079+0.02322209im, 0.2202408+0.2549091im],
+            [0.09340656-0.3254713im, 0.1328037-0.297284im, 0.0729174-0.4040002im, -0.2897316-0.2025802im]],
+    )
+    mktempdir() do dir
+        path, drift, circles = drift_correction_inputs(dir)
+        with_logger(NullLogger()) do   # the first ADC has no navigator: that warns
+            for (mode, golden) in expected
+                got = [corrected(path, drift, circles[rep], mode)[ti] for rep in 1:2 for ti in 1:2]
+                for (g, e) in zip(got, golden)
+                    @test g ≈ e rtol = 1e-5
+                end
+            end
+        end
+    end
 end
 
 @testitem "frequency drift: scalp lipid leaking into the search window (3T)" setup = [DriftNavigators] begin
