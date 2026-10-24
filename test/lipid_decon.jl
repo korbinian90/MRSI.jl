@@ -107,3 +107,70 @@ end
         @test !mask[1, 1, 1]
     end
 end
+
+@testitem "L2 beta divides the lipid component by 1 + beta * 1e-15 * norm^2" begin
+    n = 64
+    lipid = zeros(ComplexF32, 1, n)
+    lipid[1, 11:20] = 1f7 .* cis.(Float32.(1:10)) # norm^2 = 1e15
+    metabolite = zeros(ComplexF32, n)
+    metabolite[41:50] .= 5f6
+
+    for beta in (0.5f0, 1f0, 3f0)
+        voxels = zeros(ComplexF32, 2, 1, n)
+        voxels[1, 1, :] = 2 .* lipid[1, :] .+ metabolite
+        voxels[2, 1, :] = voxels[1, 1, :]
+        out = MRSI.lipid_decontamination_L2(copy(voxels), lipid, reshape([true, false], 2, 1), beta)
+
+        @test out[1, 1, :] ≈ 2 .* lipid[1, :] ./ (1 + beta) .+ metabolite rtol = 1e-4
+        @test out[2, 1, :] == voxels[2, 1, :] # outside the mask
+    end
+end
+
+@testitem "L2 removes lipid leaking into the brain and keeps the metabolite lines" setup = [SyntheticLipid] begin
+    for geometry in (seven_tesla, three_tesla, merge(seven_tesla, (; n_fid=839)))
+        csi, brain_mask, info = synthetic_lipid_csi(; geometry..., leak=0.5, t2star=0.02)
+        clean, _, _ = synthetic_lipid_csi(; geometry..., leak=0.0, t2star=0.02)
+        brain = brain_mask[:, :, 1]
+        peak(x, ppm) = abs.(MRSI.fftshift(MRSI.fft(x, 4), 4)[:, :, 1, MRSI.ppm_to_vecsize_point(info, ppm), :])[brain, :]
+        suppress(x; kw...) = MRSI.lipid_suppression!(copy(x), brain_mask, info; type=:L2, kw...)
+
+        out = suppress(csi; L2_beta=0.2f0)
+        @test size(out) == size(csi)
+        @test all(peak(out, 1.3) .< 0.5 .* peak(csi, 1.3)) # the lipid line
+        @test all(isapprox.(peak(out, 2.0), peak(clean, 2.0); rtol=0.05)) # NAA
+        @test all(isapprox.(peak(out, 3.0), peak(clean, 3.0); rtol=0.05)) # Cr
+        @test out[:, :, 1, :, :][.!brain, :, :] ≈ csi[:, :, 1, :, :][.!brain, :, :] # outside the brain mask
+
+        @test suppress(csi; L2_beta=0) ≈ csi
+        @test suppress(7 .* csi; L2_beta=0.2f0) ≈ 7 .* out # the input scale is normalised away
+    end
+end
+
+@testitem "L2 lipid suppression uses beta 0.2 unless told otherwise" setup = [SyntheticLipid] begin
+    csi, brain_mask, info = synthetic_lipid_csi()
+    suppress(; kw...) = MRSI.lipid_suppression!(copy(csi), brain_mask, info; type=:L2, kw...)
+
+    @test suppress() == suppress(L2_beta=0.2f0)
+    @test suppress(L2_beta=0.2f0) != suppress(L2_beta=0.02f0)
+end
+
+@testitem "reconstruct with lipid_decon=:L2" begin
+    using LinearAlgebra
+    file = "$(@__DIR__)/data/test.dat"
+    plain = reconstruct(file)
+    image = reconstruct(file; lipid_decon=:L2)
+    @test size(image) == size(plain) == (16, 16, 1, 144)
+    @test all(isfinite, image)
+    @test norm(image - plain) > 0.1 * norm(plain)
+    @test reconstruct(file; lipid_decon=:L2, L2_beta=0) ≈ plain
+end
+
+@testitem "reconstruct_like_ICE with lipid_decon=:L2" begin
+    using LinearAlgebra
+    file = "$(@__DIR__)/data/test.dat"
+    plain = reconstruct_like_ICE(file)[:ONLINE][1]
+    image = reconstruct_like_ICE(file; lipid_decon=:L2, L2_beta=0.2f0)[:ONLINE][1]
+    @test size(image) == size(plain)
+    @test all(isfinite, image)
+    @test norm(image - plain) > 0.1 * norm(plain)
+end
