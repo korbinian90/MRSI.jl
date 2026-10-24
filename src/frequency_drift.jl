@@ -26,10 +26,9 @@ Drift in Hz of every PHASCOR navigator, with the file position of each.
 
 `frequency_drift_estimator`:
 - `:summed_power`: the peak of the spectral power summed over the channels, searched from
-  -1.7 ppm upwards, refined by a power centroid over +-150 Hz (4 iterations; cut
-  symmetrically where the window ends). Channels weigh in by their signal, so those without
-  water cannot move the result. A strongest line at the lower edge of the search window is
-  lipid below it: that is reported with a warning.
+  -1.7 ppm upwards, refined by a power centroid over +-150 Hz (4 iterations). Channels
+  weigh in by their signal, so those without water cannot move the result. A strongest
+  line at the lower edge of the search window is lipid below it: that is reported with a warning.
 - `:channel_peaks`: the spectral peak of each channel, 20 % trimmed mean over the channels.
 
 `frequency_drift_reference`:
@@ -61,7 +60,7 @@ function freq_fit_Hz(scan_info::MeasurementInfo; freq_drift_precision=2*16384, f
     peaks = summed_power_peak.(data; larmor_frequency, len=freq_drift_precision)
     n_edge = count(p -> p.at_window_start, peaks)
     n_edge > 0 && @warn "Frequency drift: $n_edge of $(length(peaks)) navigators have their strongest line at the lower edge " *
-        "of the search window: a stronger line below it (lipid), not water. Their drift is the window edge, not a frequency, " *
+        "of the search window: a stronger line below it (lipid), not water. Their drift is not the water frequency, " *
         "and the correction with it is wrong."
     return [p.drift for p in peaks]
 end
@@ -137,10 +136,8 @@ function summed_power_peak(data::AbstractVecOrMat; larmor_frequency, dwelltime=N
     k = float(peak - 1)
     halfwidth = round(Int, centroid_halfwidth_Hz * dt * len)
     for _ in 1:centroid_iterations
-        # Near an end of the search window the other side is cut by as much: a one-sided cut pulls the centroid away from the edge.
-        reach = min(halfwidth, round(Int, k), length(window) - 1 - round(Int, k))
-        lo = round(Int, k) - reach
-        hi = round(Int, k) + reach
+        lo = max(0, round(Int, k) - halfwidth)
+        hi = min(length(window) - 1, round(Int, k) + halfwidth)
         total = sum(@view window[(lo + 1):(hi + 1)])
         total > 0 || break
         k = sum(j -> j * window[j + 1], lo:hi) / total

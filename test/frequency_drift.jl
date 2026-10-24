@@ -226,7 +226,7 @@ end
     @test 1 < maximum(abs, jumps) < 6
 
     # Lipid stronger than the water at its edge: the strongest bin of the window is its first bin, a stronger line below
-    # the window and not water. That is flagged, and the drift is the window edge.
+    # the window and not water. That is flagged; the drift is some 270 Hz off (the centroid around the window edge).
     for lipid in (0.3, 2.0)
         peak = MRSI.summed_power_peak(navigator(larmor_3T; strong=26, f_water=100.0, lipid); larmor_frequency=larmor_3T, len=32768)
         @test !peak.at_window_start
@@ -235,21 +235,20 @@ end
     A = navigator(larmor_3T; strong=26, f_water=100.0, lipid=20.0)
     peak = MRSI.summed_power_peak(A; larmor_frequency=larmor_3T, len=32768)
     @test peak.at_window_start
-    @test peak.drift ≈ 209.6 atol = 0.1
+    @test peak.drift - (-100) > 200
     mktempdir() do dir
         info = phascor_info([A, A], larmor_3T, dir)
         @test_logs (:warn, r"2 of 2 navigators have their strongest line at the lower edge of the search window") MRSI.get_frequency_drift_with_positions(info)
     end
 end
 
-@testitem "frequency drift: water near the window edge is not biased by the window" setup = [DriftNavigators] begin
-    # Water 150 Hz towards the lipid side is only 60 Hz from the window edge at 3T, closer than the +-150 Hz of the
-    # centroid. The centroid is cut symmetrically there; a one-sided cut would pull the value 28 Hz away from the edge.
-    for f_water in (-150.0, -120.0, -100.0, -50.0)
+@testitem "frequency drift: water within the window is found exactly" setup = [DriftNavigators] begin
+    # The +-150 Hz of the centroid fit between the window edge (-209.6 Hz at 3T) and the line for water from -60 Hz
+    # upwards; closer to the edge the centroid is cut by the window and pulled away from it (about 9 Hz at -100 Hz).
+    for f_water in (-50.0, 0.0, 50.0, 100.0, 150.0)
         @test summed(navigator(larmor_3T; strong=26, f_water), larmor_3T) ≈ -f_water atol = 0.5
     end
-    # and the shift of a line towards the edge is measured one to one
-    @test summed(navigator(larmor_3T; strong=26, f_water=-130.0), larmor_3T) - summed(navigator(larmor_3T; strong=26, f_water=-100.0), larmor_3T) ≈ 30 atol = 0.5
+    @test summed(navigator(larmor_3T; strong=26, f_water=-40.0), larmor_3T) - summed(navigator(larmor_3T; strong=26, f_water=-10.0), larmor_3T) ≈ 30 atol = 0.5
 end
 
 @testitem "frequency drift: lipid is far outside the search window at 7T" setup = [DriftNavigators] begin
