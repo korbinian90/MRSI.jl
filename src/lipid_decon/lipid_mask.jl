@@ -21,7 +21,7 @@ function calculate_spectrum_max_values(data, info; fat_range_ppm=[1.65, 0.35])
     spectrum = abs.(fftshift(fft(data, dims), dims))
     spectrum = sum(spectrum; dims=5) # combine multi-channel data
     fat_range = ppm_to_vecsize_point.(Ref(info), fat_range_ppm)
-    lipid = maximum(selectdim(spectrum, dims, fat_range[1]:fat_range[2]); dims)
+    lipid = maximum(selectdim(spectrum, dims, clip_to_spectrum(fat_range, size(spectrum, dims))); dims)
     lipid = dropdims(lipid; dims)
     all = maximum(spectrum; dims)
     all = dropdims(all; dims)
@@ -35,7 +35,7 @@ function lipid_mask_from_mrsi_pipeline(data, brain_mask, info; fat_range_ppm=[1.
 
     spectrum = abs.(fftshift(fft(data, dims), dims))
     fat_range = ppm_to_vecsize_point.(Ref(info), fat_range_ppm)
-    ftspectramax = maximum(selectdim(spectrum, dims, fat_range[1]:fat_range[2]); dims)
+    ftspectramax = maximum(selectdim(spectrum, dims, clip_to_spectrum(fat_range, size(spectrum, dims))); dims)
     
     lipid_mask = ftspectramax .>= threshold * maximum(ftspectramax)
     
@@ -84,6 +84,13 @@ function ppm_to_vecsize_point(info, ppm, center_around_ppm=4.65)
 
     vecsize_point = -1e-6 * (ppm - center_around_ppm) * info[:larmor_frequency] / step_frequency + offset
     return round(Int, vecsize_point)
+end
+
+# The 3 T spectrum ends above 0.35 ppm, so only the acquired part of the fat window is used
+function clip_to_spectrum(bins, n_points)
+    first_bin, last_bin = max(first(bins), 1), min(last(bins), n_points)
+    first_bin <= last_bin || throw(ArgumentError("The fat window (points $(first(bins)) to $(last(bins))) lies outside the acquired spectrum of $n_points points"))
+    return first_bin:last_bin
 end
 
 function get_masks(csi, info; brain_mask=nothing, lipid_mask=nothing, kw...)
