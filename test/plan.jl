@@ -88,6 +88,12 @@ end
     @test dw.do_hamming_filter == false
     @test dw.z_apodization == false
     @test dw.matlab_z_apodization == false
+
+    # a chosen k-space window does not switch the filters back on
+    dw_hann = reconstruction_plan(:deuterium, dw_info; do_hamming_filter=true, do_hamming_filter_z=:ice, kspace_window=:hann)
+    @test dw_hann.kspace_window == :hann
+    @test dw_hann.do_hamming_filter == false && dw_hann.z_apodization == false
+    @test isempty(filter(s -> s.method == "Apodization", first(MRSI.deuterium_steps(dw_hann))))
 end
 
 @testitem "plan: refuses combinations that would fail deeper in" setup = [PlanData] begin

@@ -234,6 +234,7 @@ Base.@kwdef struct ReconstructionPlan
     effective_area::Bool
     do_hamming_filter::Bool
     do_hamming_filter_z::Any
+    kspace_window::Any           # the window both filters apply: :hamming or :hann
     z_apodization::Bool          # resolved: mode and geometry both allow it
     matlab_z_apodization::Bool   # resolved: the post-transform variant
     n_compressed_coils::Int
@@ -257,7 +258,7 @@ end
 # `reconstruct_repetition`. Kept here because the plan is now the one place that
 # has to know them; covered by a test that reconstructs with and without them.
 const RECON_DEFAULTS = (; ice=false, do_fov_shift=true, fov_shift_rotation=:siemens, do_freq_cor=true, do_dens_comp=true,
-    do_hamming_filter=true, do_hamming_filter_z=true, effective_area=true,
+    do_hamming_filter=true, do_hamming_filter_z=true, kspace_window=:hamming, effective_area=true,
     conj_in_beginning=true, frequency_offset_correction_fill_factor=2, unalias_lipids=true)
 
 function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoise=false, kw...)
@@ -323,6 +324,7 @@ function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoi
         effective_area=!density_weighted && opt(:effective_area, RECON_DEFAULTS.effective_area),
         do_hamming_filter=!density_weighted && opt(:do_hamming_filter, RECON_DEFAULTS.do_hamming_filter),
         do_hamming_filter_z=density_weighted ? false : mode_z,
+        kspace_window=opt(:kspace_window, RECON_DEFAULTS.kspace_window),
         z_apodization=!density_weighted && applies_z_apodization(mode_z, n_part),
         matlab_z_apodization=!density_weighted && applies_matlab_z_apodization(mode_z, n_part),
 
@@ -354,6 +356,7 @@ function validate(plan::ReconstructionPlan)
     check_fov_shift_rotation(plan.fov_shift_rotation)
     plan.do_hamming_filter_z in (true, false, :ice, :matlab) ||
         throw(ArgumentError("do_hamming_filter_z must be true, false, :ice or :matlab, got $(repr(plan.do_hamming_filter_z))"))
+    check_kspace_window(plan.kspace_window)
     isnothing(plan.lipid_decon) || plan.lipid_decon in (:L1, :L2) ||
         throw(ArgumentError("lipid_decon must be nothing, :L1 or :L2, got $(repr(plan.lipid_decon))"))
     check_B0_reference(plan.do_B0_correction, plan.has_patrefscan)

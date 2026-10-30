@@ -1,7 +1,7 @@
 density_compensation!(data, info; kw...) = data .*= density_compensation_factor(info; kw...)
 
 """The scalar `density_compensation!` multiplies a circle's samples with."""
-function density_compensation_factor(info; do_hamming_filter=true, do_hamming_filter_z=true, ice=false, effective_area=true)
+function density_compensation_factor(info; do_hamming_filter=true, do_hamming_filter_z=true, kspace_window=:hamming, ice=false, effective_area=true)
     dcf = number_of_points_correction(info; ice)
 
     # A density-weighted acquisition varies the radial sample density on purpose,
@@ -12,11 +12,11 @@ function density_compensation_factor(info; do_hamming_filter=true, do_hamming_fi
     end
 
     if do_hamming_filter
-        dcf *= hamming_filter(radius_normalized(info))
+        dcf *= kspace_window_filter(kspace_window, radius_normalized(info))
     end
 
     if applies_z_apodization(do_hamming_filter_z, info[:n_part])
-        dcf *= hamming_filter_kernel_z(info[:n_part])[info[:part]]
+        dcf *= kspace_window_kernel_z(kspace_window, info[:n_part])[info[:part]]
     end
 
     return dcf

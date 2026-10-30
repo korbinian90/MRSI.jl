@@ -105,14 +105,14 @@ to combine at FID point `PRESCAN_REFERENCE_POINT`. `kw` are the MRSI's reconstru
 The prescan is reconstructed without filters on its own grid and brought onto the MRSI grid
 over the same field of view as ICE does, whether the grids differ or not: along z the central
 partitions the MRSI grid holds, in plane a Fourier interpolation onto the MRSI's pixels. Both
-are weighted with the MRSI's Hamming windows where the MRSI data get them (along z its own
+are weighted with the MRSI's windows (`kspace_window`) where the MRSI data get them (along z its own
 window by partition, in plane separable, approximating the circles' radial window), and the
 amplitude is scaled to the MRSI grid's: by the ratio of the two density compensations over the
 MRSI's k-space disc (`inplane_gain`), with the settings in `kw`. Only the kept partitions are
 reconstructed, straight onto the MRSI grid. An error where `prescan_reference_problem` finds one.
 """
 function prescan_coil_reference(scan_info::MeasurementInfo; datatype=ComplexF32, mmap=:auto, do_dens_comp=true,
-                                do_hamming_filter=true, do_hamming_filter_z=true, kw...)
+                                do_hamming_filter=true, do_hamming_filter_z=true, kspace_window=:hamming, kw...)
     prescan, mrsi = scan_info[:PATREFANDIMASCAN], scan_info[:ONLINE]
     n_in, p_in = prescan[:n_frequency], prescan[:n_part]
     n_out, p_out = mrsi[:n_frequency], mrsi[:n_part]
@@ -121,7 +121,7 @@ function prescan_coil_reference(scan_info::MeasurementInfo; datatype=ComplexF32,
     # acquired before the first navigator, so there is no drift to correct
     kw = (; kw..., datatype, do_dens_comp, frequency_drift=nothing)
 
-    window_xy(s, n) = do_dens_comp && do_hamming_filter ? hamming_filter(s / n) : 1.0
+    window_xy(s, n) = do_dens_comp && do_hamming_filter ? kspace_window_filter(kspace_window, s / n) : 1.0
     resample = resample_matrix(n_in, n_out, position_in_plane, window_xy)
     # the amplitude of the MRSI grid: the two density compensations compared over the MRSI's k-space disc
     k = sort(circle_radius.(circles_by_index(mrsi)))
@@ -130,7 +130,7 @@ function prescan_coil_reference(scan_info::MeasurementInfo; datatype=ComplexF32,
 
     # the MRSI's own z window, by partition
     z_window = do_dens_comp && applies_z_apodization(do_hamming_filter_z, p_out)
-    crop = partition_crop(p_in, p_out, z_window ? vec(hamming_filter_kernel_z(p_out)) : ones(p_out))
+    crop = partition_crop(p_in, p_out, z_window ? vec(kspace_window_kernel_z(kspace_window, p_out)) : ones(p_out))
     circles = filter(c -> haskey(crop, c[:part]), sort_into_circles(prescan))
     isempty(circles) && throw(ArgumentError("the prescan holds no circle in the $p_out central partitions of the MRSI grid"))
 
