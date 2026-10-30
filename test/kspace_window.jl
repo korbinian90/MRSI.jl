@@ -94,6 +94,23 @@ end
     end
 end
 
+@testitem "kspace window: the prescan coil reference is weighted with the chosen window" setup = [PlanData] begin
+    online = read_scan_info(datfile)[:ONLINE]
+    n = online[:n_frequency]
+    window_matrix(window) = MRSI.resample_matrix(n, n, MRSI.position_in_plane, (s, m) -> MRSI.kspace_window_filter(window, s / m))
+    on_grid = MRSI.MeasurementInfo(Dict(:ONLINE => online, :PATREFANDIMASCAN => online))
+    native = reconstruct(online; ice=true, do_hamming_filter=false, do_hamming_filter_z=false)
+
+    for window in (:hamming, :hann)
+        reference = MRSI.prescan_coil_reference(on_grid; ice=true, kspace_window=window)
+        for t in (1, 2, 50)
+            @test reference[:, :, 1, t, 1] ≈ window_matrix(window) * native[:, :, 1, t, 1] * transpose(window_matrix(window)) rtol = 1e-4
+        end
+    end
+    @test MRSI.prescan_coil_reference(on_grid; ice=true, kspace_window=:hamming) == MRSI.prescan_coil_reference(on_grid; ice=true)
+    @test MRSI.prescan_coil_reference(on_grid; ice=true, kspace_window=:hann) != MRSI.prescan_coil_reference(on_grid; ice=true)
+end
+
 @testsnippet PSFProfile begin
     # Real part of the point spread function of the 32 x 32 real trajectory along x, at 0.1 voxel spacing from sub-voxel source shifts, d >= 0, relative to its peak.
     function psf_profile(window)
