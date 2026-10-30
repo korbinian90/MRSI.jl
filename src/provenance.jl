@@ -225,6 +225,9 @@ end
 
 onoff(x) = x ? "on" : "off"
 
+# A window chosen by option names the option; the default keeps its plain name.
+window_label(window) = window === :hamming ? "Hamming" : "Hann (kspace_window=:hann)"
+
 """
     kspace_steps(o)
 
@@ -282,7 +285,7 @@ function kspace_steps(o)
         z_in_kspace = o.z_apodization   # resolved in the plan, so it cannot disagree
         if o.do_hamming_filter || z_in_kspace
             push!(steps, Step("Apodization",
-                "Hamming filter in plane $(onoff(o.do_hamming_filter)), along z " *
+                "$(window_label(o.kspace_window)) filter in plane $(onoff(o.do_hamming_filter)), along z " *
                 (z_in_kspace ? "on, per-partition scalar in k-space" :
                  o.grid[3] > 1 ? "off" : "not applicable, single partition") * ".",
                 ["keywords"]))
@@ -354,7 +357,8 @@ function ice_steps(o)
 
     if o.matlab_z_apodization
         push!(steps, Step("Apodization",
-            "Hamming filter along z applied after the transform and before coil combination, matching MRSI_Reconstruction.m.",
+            "$(window_label(o.kspace_window)) filter along z applied after the transform and before coil combination" *
+            (o.kspace_window === :hamming ? ", matching MRSI_Reconstruction.m." : "."),
             ["keywords"]))
     end
 
