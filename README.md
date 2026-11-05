@@ -114,6 +114,26 @@ at all (alFree[5], the console's uncombined-images request, and whether a patref
 Several channels without any of these are an error, as ICE reconstructs no MRSI for them. Pass
 `coil_reference=:refscan` or `:prescan` to insist on one, or `coil_weights` derived from another scan.
 
+## k-space window
+
+A sequence states the k-space window in one ICE program slot, `alICEProgramPara[KSPACE_WINDOW_SLOT]`
+(counted from 0; the constant is in `src/scaninfo.jl`), and ICE reads it by the same rule:
+
+| value | window |
+|---|---|
+| 0 or unset | from the card's Density selection (`alFree[4]` byte 0): none when density weighted, Hamming when equidistant |
+| 1 | off, with any circle count |
+| 2 | Hamming |
+| 3 | Hann |
+
+Any other value is an error. With a stated window the circle count `alFree[0]` alone decides the layout:
+equidistant at half the grid, density weighted otherwise; the Density selection is not read. Hamming and Hann
+are meant for equidistant sampling: with another circle count `read_scan_info` warns and the scan is
+reconstructed density weighted with the window in plane, or raises with `strict=true` (a release build of ICE
+refuses it). Every entry point takes the stated window unless `kspace_window` (`:hamming`, `:hann`, `:none`) is
+given; `reconstruct_like_MATLAB_full` keeps Hamming, as Part1 does. The plan and the provenance record name where
+the window came from.
+
 ## Frequency drift correction
 
 With a PHASCOR navigator, and a protocol that asks for it in `reconstruct_like_ICE`, the frequency of each
