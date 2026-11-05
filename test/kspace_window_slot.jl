@@ -16,11 +16,12 @@ using TestItemRunner
         return MRSI.ScanInfo(general, Dict{Symbol,Any}(:n_frequency => 16, :n_part => 1))
     end
 
-    # test.dat with its protocol values changed
-    function changed(; kw...)
+    # test.dat with its protocol values changed, and the partitions of its ONLINE scan for a plan
+    function changed(; n_part=nothing, kw...)
         info = read_scan_info(datfile)
         general = merge(info[:ONLINE].general, Dict{Symbol,Any}(kw...))
-        return MRSI.MeasurementInfo(Dict(t => MRSI.ScanInfo(general, s.individual) for (t, s) in info.scanInfos))
+        individual(t, s) = t === :ONLINE && !isnothing(n_part) ? merge(s.individual, Dict{Symbol,Any}(:n_part => n_part)) : s.individual
+        return MRSI.MeasurementInfo(Dict(t => MRSI.ScanInfo(general, individual(t, s)) for (t, s) in info.scanInfos))
     end
 
     # A copy of test.dat whose alICEProgramPara slots (slot => digit) are set by replacing their single-digit zeros,
@@ -204,4 +205,53 @@ end
         @test weighted(stated(window)) == weighted(card; do_hamming_filter=true, kspace_window=window) != unwindowed
     end
     @test weighted(stated(:hamming)) != weighted(stated(:hann))
+end
+
+@testitem "kspace window slot: the plan resolves the window and names where it came from" setup = [KSpaceWindowSlot] begin
+    field = MRSI.KSPACE_WINDOW_FIELD
+    card = reconstruction_plan(:ice, read_scan_info(datfile))
+    @test (card.kspace_window, card.kspace_window_source, card.do_hamming_filter) == (:hamming, "alFree[4] byte 0", true)
+    for pipeline in (:ice, :deuterium)
+        for (window, filtered) in ((:none, false), (:hamming, true), (:hann, true))
+            p = reconstruction_plan(pipeline, changed(; n_part=5, protocol_kspace_window=window))
+            @test (p.kspace_window, p.kspace_window_source) == (window, field)
+            @test p.do_hamming_filter == p.z_apodization == filtered
+        end
+        p = reconstruction_plan(pipeline, changed(; protocol_kspace_window=:hann); kspace_window=:hamming)
+        @test (p.kspace_window, p.kspace_window_source) == (:hamming, "kspace_window option")
+        p = reconstruction_plan(pipeline, changed(; n_part=5); kspace_window=:none)
+        @test (p.kspace_window, p.do_hamming_filter, p.z_apodization) == (:none, false, false)
+
+        # density weighted: only a stated Hamming or Hann applies, and in plane only
+        p = reconstruction_plan(pipeline, changed(; n_part=5, wipMemBlock_alFree_1=9, density_selection=0))
+        @test p.density_weighted && !p.do_hamming_filter && !p.z_apodization
+        for (window, filtered) in ((:none, false), (:hamming, true), (:hann, true))
+            p = reconstruction_plan(pipeline, changed(; n_part=5, wipMemBlock_alFree_1=9, protocol_kspace_window=window))
+            @test p.density_weighted && p.do_hamming_filter == filtered && !p.z_apodization
+        end
+    end
+end
+
+@testitem "kspace window slot: the provenance names the field the window came from" setup = [KSpaceWindowSlot] begin
+    record(f, info; kw...) = mktemp() do path, io
+        close(io)
+        f(info; provenance=path, kw...)
+        read(path, String)
+    end
+    field = MRSI.KSPACE_WINDOW_FIELD
+
+    card = record(reconstruct_like_ICE, read_scan_info(datfile))
+    @test occursin("\"Hamming filter in plane on", card) && !occursin(field, card)
+    hann = record(reconstruct_like_ICE, changed(; protocol_kspace_window=:hann))
+    @test occursin("\"Hann ($field) filter in plane on", hann)
+    @test occursin("\"Hann (kspace_window=:hann) filter in plane on", record(reconstruct_like_ICE, read_scan_info(datfile); kspace_window=:hann))
+    off = record(reconstruct_like_ICE, changed(; protocol_kspace_window=:none))
+    @test !occursin("filter in plane", off)
+    @test occursin("\"Reason\": \"k-space window off ($field = 1)\"", off)
+    @test occursin("k-space window off (kspace_window=:none)", record(reconstruct_like_ICE, read_scan_info(datfile); kspace_window=:none))
+
+    weighted = record(reconstruct_deuterium, changed(; wipMemBlock_alFree_1=9, protocol_kspace_window=:hann))
+    @test occursin("the protocol states a window, Hann ($field), applied on top of it in plane and not along z", weighted)
+    unwindowed = record(reconstruct_deuterium, changed(; wipMemBlock_alFree_1=9, density_selection=0))
+    @test occursin("neither effective-area density compensation nor a Hamming filter is applied, in plane or along z", unwindowed)
 end
