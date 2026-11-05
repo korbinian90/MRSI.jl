@@ -19,7 +19,7 @@ Set `do_noise_decorrelation=:auto` (default) to decorrelate when the measurement
 Set `gradient_delay_us=[12.42+10.27im, 12.38+10.75im, 10.14+8.99im]` (default, length-3) to apply gradient delay correction, or deactivate with `[0,0,0]`. Pass a complex vector of length `n_circles` to apply a per-ring delay.
 Set `do_hamming_filter=true` (default) to apply a Hamming filter in-plane.
 Set `do_hamming_filter_z` to `true`/`:ice` (default, per-partition scalar in k-space), `:matlab` (post-FT, pre-coil-combine), or `false` to disable.
-Set `kspace_window=:hamming` (default) or `:hann` to choose the window of both filters; the Hann window is zero at the edge of k-space in plane and half a partition beyond the outer partitions along z.
+Set `kspace_window=:hamming` (default), `:hann` or `:none` to choose the window of both filters; the Hann window is zero at the edge of k-space in plane and half a partition beyond the outer partitions along z, `:none` is no window.
 Set `do_fov_shift=true` (default) to apply FOV shift correction.
 Set `fov_shift_rotation=:siemens` (default) or `:matlab_legacy` (Part1 MATLAB parity); see `fov_shift!`.
 Set `do_freq_cor=true` (default) to apply frequency correction.

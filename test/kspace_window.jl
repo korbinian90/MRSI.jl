@@ -29,6 +29,20 @@ end
     @test vec(MRSI.hamming_filter_kernel_z(5))[[1, end]] ≈ [0.08, 0.08]
 end
 
+@testitem "kspace window: :none is 1 everywhere and leaves the data unfiltered, bit for bit" setup = [PlanData] begin
+    @test all(MRSI.kspace_window_filter(:none, r) === 1.0 for r in -0.6:0.1:0.6)
+    for n in (1, 2, 5, 21)
+        @test MRSI.kspace_window_kernel_z(:none, n) == ones(1, 1, n)
+    end
+    csi = randn(ComplexF32, 3, 3, 5, 4, 2)
+    @test MRSI.kspace_window_z!(copy(csi), :none) == csi
+    @test MRSI.kspace_window_z!(copy(csi[:, :, :, :, 1]), :none) == csi[:, :, :, :, 1]
+
+    unfiltered = reconstruct(datfile; do_hamming_filter=false, do_hamming_filter_z=false)
+    @test reconstruct(datfile; kspace_window=:none) == unfiltered
+    @test reconstruct(datfile; kspace_window=:none) != reconstruct(datfile)
+end
+
 @testitem "kspace window: the post-transform z filter follows the window" begin
     csi = randn(ComplexF32, 3, 3, 5, 4, 2)
     for window in (:hamming, :hann)
@@ -51,10 +65,10 @@ end
         @test_throws ArgumentError MRSI.kspace_window_filter(bad, 0.1)
         @test_throws ArgumentError MRSI.kspace_window_kernel_z(bad, 5)
     end
-    @test_throws r"kspace_window must be :hamming or :hann" reconstruction_plan(:ice, info; kspace_window=:blackman)
+    @test_throws r"kspace_window must be :hamming, :hann or :none" reconstruction_plan(:ice, info; kspace_window=:blackman)
 
     @test reconstruction_plan(:ice, info).kspace_window == :hamming
-    for window in (:hamming, :hann)
+    for window in (:hamming, :hann, :none)
         @test reconstruction_plan(:ice, info; kspace_window=window).kspace_window == window
     end
 end
@@ -89,8 +103,9 @@ end
         # the default and an explicit Hamming window give the same weights
         @test factor() === factor(kspace_window=:hamming)
         @test factor(do_hamming_filter_z=false) ≈ base * MRSI.hamming_filter(r)
-        # without a filter the window is irrelevant
+        # without a filter the window is irrelevant, and no window is no filter
         @test factor(do_hamming_filter=false, do_hamming_filter_z=false, kspace_window=:hann) === base
+        @test factor(kspace_window=:none) === base
     end
 end
 
