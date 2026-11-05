@@ -15,7 +15,8 @@
 #    the circles non-uniformly (31 radii instead of the nominal n_frequency/2,
 #    closest together where the intended filter is largest). Pass
 #    `effective_area=true, do_hamming_filter=true, z_weighting=:voronoi` to
-#    compensate the sampling instead and apodize explicitly.
+#    compensate the sampling instead and apodize explicitly. A Hamming or Hann
+#    window the protocol states is applied in plane, on top of the density.
 
 # ICE MDH IceProgramPara 9/10/11 -> julia 1-based ice_param 10/11/12.
 read_z_density_weighted(h::ScanHeaderVD) =
@@ -23,18 +24,39 @@ read_z_density_weighted(h::ScanHeaderVD) =
 
 # The protocol's Density selection decides, see `density_selection`. The circle count
 # alFree[0] has to agree: half the grid when equidistant, any other count when
-# weighted. The kz field does not decide it, equidistant sequences also leave
-# non-integer values in it.
+# weighted. A protocol that states its k-space window (`stated_kspace_window`) is
+# decided by the circle count alone. The kz field does not decide it, equidistant
+# sequences also leave non-integer values in it.
 function is_density_weighted(info::ScanInfo)
+    n_circles = something(info[:wipMemBlock_alFree_1], 0)
+    if !isnothing(protocol_kspace_window(info))
+        n_circles > 0 || error("The protocol states its k-space window in $KSPACE_WINDOW_FIELD, but no circle count alFree[0]")
+        return n_circles != info[:n_frequency] ÷ 2
+    end
     selection = info[:density_selection]
     selection in (0, 1) ||
         error("The density selection alFree[4] byte 0 is $selection, neither 0 (weighted) nor 1 (equidistant)")
     weighted = selection == 0
-    n_circles = something(info[:wipMemBlock_alFree_1], 0)
     weighted == (n_circles != info[:n_frequency] ÷ 2) ||
         error("The protocol is $(weighted ? "density weighted" : "equidistant"), but its circle count " *
               "alFree[0] = $n_circles is $(weighted ? "" : "not ")half the grid of $(info[:n_frequency])")
     return weighted
+end
+
+"""
+    check_stated_kspace_window(info; strict=false)
+
+A Hamming or Hann window the protocol states is meant for equidistant sampling. Where the circle count makes the
+scan density weighted, a warning, and the scan is reconstructed density weighted with the window in plane;
+`strict=true` raises instead.
+"""
+function check_stated_kspace_window(info::ScanInfo; strict=false)
+    window = protocol_kspace_window(info)
+    window in (:hamming, :hann) && is_density_weighted(info) || return nothing
+    message = "$KSPACE_WINDOW_FIELD states the $(window === :hann ? "Hann" : "Hamming") window of equidistant sampling, " *
+              "but the circle count alFree[0] = $(info[:wipMemBlock_alFree_1]) is not half the grid of $(info[:n_frequency])"
+    strict ? error(message) : @warn("$message: reconstructed density weighted, with the window in plane")
+    return nothing
 end
 
 # A density-weighted acquisition also samples more radii than the nominal
@@ -106,9 +128,10 @@ circle is FOV-shifted, density-compensated and DFT'd as usual), only the
 accumulation and the slice transform differ. Returns `(nx, ny, n_part, n_fid, n_channels)`.
 """
 function reconstruct_density_weighted(info::ScanInfo; datatype=ComplexF32, mmap=:auto, i_rep=1,
-        z_weighting=:none, effective_area=false, do_hamming_filter=false, do_hamming_filter_z=false, kw...)
+        z_weighting=:none, effective_area=false, do_hamming_filter=protocol_kspace_window(info) in (:hamming, :hann),
+        do_hamming_filter_z=false, kw...)
     check_fov_shift_rotation(get(kw, :fov_shift_rotation, :siemens))
-    check_kspace_window(get(kw, :kspace_window, :hamming))
+    check_kspace_window(get(kw, :kspace_window, default_kspace_window(info)))
     if do_hamming_filter_z !== false
         @warn "do_hamming_filter_z is not applicable to a density-weighted acquisition (the sampling density is the apodization); disabling it"
     end

@@ -322,6 +322,14 @@ end
     headers, info = old_build_scan(type=:PATREFSCAN, n_circles=2)
     info[:density_selection] = 20
     @test isempty(MRSI.fix_old_headers!(headers, info))
+
+    # with a stated k-space window the selection is not read, so nothing is replaced
+    headers, info = old_build_scan(n_circles=2)
+    info[:density_selection] = 20
+    info[:protocol_kspace_window] = :none
+    @test isempty(MRSI.fix_old_headers!(headers, info))
+    @test info[:density_selection] == 20
+    @test !MRSI.is_density_weighted(info)
 end
 
 @testitem "dwell rounds half up to the 10 us raster" begin

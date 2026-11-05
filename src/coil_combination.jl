@@ -112,7 +112,7 @@ MRSI's k-space disc (`inplane_gain`), with the settings in `kw`. Only the kept p
 reconstructed, straight onto the MRSI grid. An error where `prescan_reference_problem` finds one.
 """
 function prescan_coil_reference(scan_info::MeasurementInfo; datatype=ComplexF32, mmap=:auto, do_dens_comp=true,
-                                do_hamming_filter=true, do_hamming_filter_z=true, kspace_window=:hamming, kw...)
+                                do_hamming_filter=true, do_hamming_filter_z=true, kspace_window=default_kspace_window(scan_info), kw...)
     prescan, mrsi = scan_info[:PATREFANDIMASCAN], scan_info[:ONLINE]
     n_in, p_in = prescan[:n_frequency], prescan[:n_part]
     n_out, p_out = mrsi[:n_frequency], mrsi[:n_part]

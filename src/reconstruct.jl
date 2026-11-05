@@ -19,7 +19,7 @@ Set `do_noise_decorrelation=:auto` (default) to decorrelate when the measurement
 Set `gradient_delay_us=[12.42+10.27im, 12.38+10.75im, 10.14+8.99im]` (default, length-3) to apply gradient delay correction, or deactivate with `[0,0,0]`. Pass a complex vector of length `n_circles` to apply a per-ring delay.
 Set `do_hamming_filter=true` (default) to apply a Hamming filter in-plane.
 Set `do_hamming_filter_z` to `true`/`:ice` (default, per-partition scalar in k-space), `:matlab` (post-FT, pre-coil-combine), or `false` to disable.
-Set `kspace_window=:hamming` (default), `:hann` or `:none` to choose the window of both filters; the Hann window is zero at the edge of k-space in plane and half a partition beyond the outer partitions along z, `:none` is no window.
+Set `kspace_window=:hamming`, `:hann` or `:none` to choose the window of both filters; the default is the window the protocol states (`stated_kspace_window`), Hamming where it states none. The Hann window is zero at the edge of k-space in plane and half a partition beyond the outer partitions along z, `:none` is no window.
 Set `do_fov_shift=true` (default) to apply FOV shift correction.
 Set `fov_shift_rotation=:siemens` (default) or `:matlab_legacy` (Part1 MATLAB parity); see `fov_shift!`.
 Set `do_freq_cor=true` (default) to apply frequency correction.
@@ -80,7 +80,7 @@ function handle_prescans(scan_info::MeasurementInfo; frequency_drift_correction=
     return kw
 end
 
-function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=true, ref_point_for_combine=5, combine_method=:musical, coil_reference=:auto, coil_weights=nothing, zero_fill=false, brain_mask=nothing, do_B0_correction=false, do_hamming_filter_z=true, kspace_window=:hamming, kw...)
+function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=true, ref_point_for_combine=5, combine_method=:musical, coil_reference=:auto, coil_weights=nothing, zero_fill=false, brain_mask=nothing, do_B0_correction=false, do_hamming_filter_z=true, kspace_window=default_kspace_window(scan_info), kw...)
     # The PATREFSCAN is optional: a short water-reference acquisition can be
     # measured without one.
     has_refscan = haskey(scan_info, :PATREFSCAN)
@@ -201,7 +201,7 @@ const GRADIENT_DELAY_US = [12.42 + 10.27im, 12.38 + 10.75im, 10.14 + 8.99im]
 const NO_GRADIENT_DELAY_US = [0.0 + 0.0im, 0.0 + 0.0im, 0.0 + 0.0im]
 
 # Returns [n_freq, n_phase, n_points, n_channels]
-function reconstruct(c::Circle; datatype=ComplexF32, channel_mixing_matrix=I(c[:n_channels]), ice=false, do_fov_shift=true, do_freq_cor=true, do_dens_comp=true, do_hamming_filter=true, do_hamming_filter_z=true, kspace_window=:hamming, effective_area=true, conj_in_beginning=true, gradient_delay_us=GRADIENT_DELAY_US, frequency_offset_correction_fill_factor=2, unalias_lipids=true, frequency_drift=nothing, fov_shift_rotation::Symbol=:siemens, resample=nothing, kw...)
+function reconstruct(c::Circle; datatype=ComplexF32, channel_mixing_matrix=I(c[:n_channels]), ice=false, do_fov_shift=true, do_freq_cor=true, do_dens_comp=true, do_hamming_filter=true, do_hamming_filter_z=true, kspace_window=default_kspace_window(c.info), effective_area=true, conj_in_beginning=true, gradient_delay_us=GRADIENT_DELAY_US, frequency_offset_correction_fill_factor=2, unalias_lipids=true, frequency_drift=nothing, fov_shift_rotation::Symbol=:siemens, resample=nothing, kw...)
     kdata = read_data(c, channel_mixing_matrix, frequency_drift, datatype)
 
     if do_fov_shift
@@ -342,8 +342,8 @@ protocol, see `is_density_weighted`) are dispatched to
   auto-detected from the protocol (e.g. 6.536 for 2H DMI, or 42.577 for 1H phantom tests);
   pass an explicit number to override.
 - `density_weighted=:auto` (default) takes density-weighted partition sampling from
-  the protocol's Density selection (`alFree[4]` byte 0); pass `true` or `false` to
-  override.
+  the protocol's Density selection (`alFree[4]` byte 0), or from its circle count
+  where it states its k-space window; pass `true` or `false` to override.
 - `gradient_delay_us=:protocol` (default) applies the gradient delay calibration unless
   the protocol switches it off, as ICE does. `[0,0,0]` disables it; pass a complex
   vector to apply your own.
@@ -489,10 +489,11 @@ reconstruct_like_MATLAB_full(f::AbstractString; old_headers=:auto, kw...) =
     reconstruct_like_MATLAB_full(read_scan_info(f; old_headers, kw...); old_headers, kw...)
 
 """
-    reconstruct_like_MATLAB_full(file; ref_point_for_combine=4, do_hamming_filter_z=:matlab, combine_method=nothing, final_scale=1.0e5, fov_shift_rotation=:matlab_legacy, ...)
+    reconstruct_like_MATLAB_full(file; ref_point_for_combine=4, do_hamming_filter_z=:matlab, combine_method=nothing, final_scale=1.0e5, fov_shift_rotation=:matlab_legacy, kspace_window=:hamming, ...)
 
 Reconstruct using defaults that match the full Part1 `MRSI_Reconstruction.m`
-output (the pipeline that produces `CombinedCSI.mat`).
+output (the pipeline that produces `CombinedCSI.mat`), which windows with Hamming
+whatever the protocol states.
 
 Warning: For single-channel there is a scale difference, since AutoScale is not implemented.
 """
@@ -502,13 +503,14 @@ function reconstruct_like_MATLAB_full(scan_info::MeasurementInfo;
         combine_method = :matlab,
         final_scale = 1.0e5,
         fov_shift_rotation = :matlab_legacy,
+        kspace_window = :hamming,
         kw...)
     if combine_method === :matlab
         combine_method = scan_info[:ONLINE][:n_channels] == 1 ? :phase_only : :musical
     end
     kw = handle_prescans(scan_info; kw...)
     csi_list = [reconstruct_repetition(scan_info, i_rep;
-                    ref_point_for_combine, do_hamming_filter_z, combine_method, fov_shift_rotation, kw...)
+                    ref_point_for_combine, do_hamming_filter_z, combine_method, fov_shift_rotation, kspace_window, kw...)
                 for i_rep in 1:scan_info[:ONLINE][:n_rep]]
     if final_scale != 1
         csi_list = [csi .* eltype(csi)(final_scale) for csi in csi_list]

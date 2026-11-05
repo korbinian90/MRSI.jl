@@ -261,6 +261,9 @@ const RECON_DEFAULTS = (; ice=false, do_fov_shift=true, fov_shift_rotation=:siem
     do_hamming_filter=true, do_hamming_filter_z=true, kspace_window=:hamming, effective_area=true,
     conj_in_beginning=true, frequency_offset_correction_fill_factor=2, unalias_lipids=true)
 
+"""The `kspace_window` without that option: the one the protocol states, else Hamming."""
+default_kspace_window(scan_info) = something(protocol_kspace_window(scan_info), RECON_DEFAULTS.kspace_window)
+
 function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoise=false, kw...)
     scan = scan_info[:ONLINE]
     opt(key, default) = get(kw, key, default)
@@ -324,7 +327,7 @@ function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoi
         effective_area=!density_weighted && opt(:effective_area, RECON_DEFAULTS.effective_area),
         do_hamming_filter=!density_weighted && opt(:do_hamming_filter, RECON_DEFAULTS.do_hamming_filter),
         do_hamming_filter_z=density_weighted ? false : mode_z,
-        kspace_window=opt(:kspace_window, RECON_DEFAULTS.kspace_window),
+        kspace_window=opt(:kspace_window, default_kspace_window(scan_info)),
         z_apodization=!density_weighted && applies_z_apodization(mode_z, n_part),
         matlab_z_apodization=!density_weighted && applies_matlab_z_apodization(mode_z, n_part),
 
