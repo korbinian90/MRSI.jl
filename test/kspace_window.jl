@@ -116,7 +116,7 @@ end
     on_grid = MRSI.MeasurementInfo(Dict(:ONLINE => online, :PATREFANDIMASCAN => online))
     native = reconstruct(online; ice=true, do_hamming_filter=false, do_hamming_filter_z=false)
 
-    for window in (:hamming, :hann)
+    for window in (:none, :hamming, :hann)
         reference = MRSI.prescan_coil_reference(on_grid; ice=true, kspace_window=window)
         for t in (1, 2, 50)
             @test reference[:, :, 1, t, 1] ≈ window_matrix(window) * native[:, :, 1, t, 1] * transpose(window_matrix(window)) rtol = 1e-4
