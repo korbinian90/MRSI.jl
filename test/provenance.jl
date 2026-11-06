@@ -176,11 +176,11 @@ end
     @test only(default) == "Hamming filter in plane on, along z on, per-partition scalar in k-space."
 
     hann = apodization(reconstruction_plan(:ice, three_d; kspace_window=:hann))
-    @test only(hann) == "Hann (kspace_window=:hann) filter in plane on, along z on, per-partition scalar in k-space."
+    @test only(hann) == "Hann (kspace_window=:hann) filter in plane on, along z on (Hamming kernel), per-partition scalar in k-space."
 
     matlab = apodization(reconstruction_plan(:ice, three_d; kspace_window=:hann, do_hamming_filter_z=:matlab))
-    @test any(startswith("Hann (kspace_window=:hann) filter along z applied after the transform"), matlab)
-    @test !any(occursin("Hamming"), matlab)
+    @test any(startswith("Hann (kspace_window=:hann) filter along z (Hamming kernel) applied after the transform"), matlab)
+    @test !any(occursin("MRSI_Reconstruction.m"), matlab)
     matlab_hamming = apodization(reconstruction_plan(:ice, three_d; do_hamming_filter_z=:matlab))
     @test any(endswith("matching MRSI_Reconstruction.m."), matlab_hamming)
 

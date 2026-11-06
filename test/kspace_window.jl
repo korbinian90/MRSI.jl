@@ -15,18 +15,17 @@
     @test kspace_window_filter(:hann, 0.3) === hann_filter(0.3)
 end
 
-@testitem "kspace window: the Hann z kernel is symmetric and gives no partition weight 0" begin
-    for n in (2, 3, 4, 5, 8, 13, 16)
+@testitem "kspace window: Hann takes the Hamming kernel along z" begin
+    for n in (2, 3, 4, 5, 8, 13, 16, 21, 31, 35)
         kernel = MRSI.kspace_window_kernel_z(:hann, n)
         @test size(kernel) == (1, 1, n)
+        @test kernel == MRSI.kspace_window_kernel_z(:hamming, n) == MRSI.hamming_filter_kernel_z(n)
         k = vec(kernel)
-        @test k ≈ reverse(k)
-        @test all(>(0), k)
-        @test k ≈ [cos(π * (i - (n + 1) / 2) / n)^2 for i in 1:n]   # the zero is half a partition beyond the outer ones
+        @test k ≈ [0.54 + 0.46 * cos(2π * (-0.5 + (p - 1) / (n - 1))) for p in 1:n] rtol = 1e-14
+        @test k[[1, end]] ≈ [0.08, 0.08]
         isodd(n) && @test k[(n + 1) ÷ 2] == 1
-        @test MRSI.kspace_window_kernel_z(:hamming, n) == MRSI.hamming_filter_kernel_z(n)
     end
-    @test vec(MRSI.hamming_filter_kernel_z(5))[[1, end]] ≈ [0.08, 0.08]
+    @test vec(MRSI.kspace_window_kernel_z(:hann, 5)) ≈ [0.08, 0.54, 1, 0.54, 0.08]
 end
 
 @testitem "kspace window: :none is 1 everywhere and leaves the data unfiltered, bit for bit" setup = [PlanData] begin
@@ -52,7 +51,7 @@ end
         @test MRSI.kspace_window_z!(copy(csi[:, :, :, :, 1]), window) ≈ expected[:, :, :, :, 1]
     end
     @test MRSI.hamming_filter_z(csi) == MRSI.kspace_window_z!(copy(csi), :hamming)
-    @test MRSI.kspace_window_z!(copy(csi), :hann) != MRSI.hamming_filter_z(csi)
+    @test MRSI.kspace_window_z!(copy(csi), :hann) == MRSI.hamming_filter_z(csi)
     @test MRSI.kspace_window_z!(randn(ComplexF32, 3, 3, 1, 4, 1), :hann) isa Array   # a single partition has no z to filter
 end
 
@@ -86,26 +85,43 @@ end
 end
 
 @testitem "kspace window: the density compensation weights each circle with the chosen window" setup = [CRTLayouts] begin
-    n_part = 5
-    _, circles = crt_layout(NEW_POINTS; n_part)
-    @test length(circles) == n_part * length(NEW_POINTS)
-    radii = MRSI.radius_normalized.(circles)
-    @test maximum(radii) < 0.5   # the outer circle of this layout sits inside the zero of the Hann window
-    @test 0 < MRSI.hann_filter(maximum(radii)) < 0.01
+    # Hann in plane times the Hamming z kernel, written out independently of the library
+    hann(r) = 0.5 + 0.5 * cos(2π * r)
+    hamming_z(p, n) = n == 1 ? 1.0 : 0.54 + 0.46 * cos(2π * (-0.5 + (p - 1) / (n - 1)))
 
-    for ice in (false, true), c in circles
-        factor(; kw...) = MRSI.density_compensation_factor(c; ice, kw...)
-        base = factor(do_hamming_filter=false, do_hamming_filter_z=false)
-        r, z = MRSI.radius_normalized(c), MRSI.kspace_window_kernel_z(:hann, n_part)[c[:part]]
-        @test factor(do_hamming_filter_z=false, kspace_window=:hann) ≈ base * MRSI.hann_filter(r)
-        @test factor(do_hamming_filter=false, kspace_window=:hann) ≈ base * z
-        @test factor(kspace_window=:hann) ≈ base * MRSI.hann_filter(r) * z
-        # the default and an explicit Hamming window give the same weights
-        @test factor() === factor(kspace_window=:hamming)
-        @test factor(do_hamming_filter_z=false) ≈ base * MRSI.hamming_filter(r)
-        # without a filter the window is irrelevant, and no window is no filter
-        @test factor(do_hamming_filter=false, do_hamming_filter_z=false, kspace_window=:hann) === base
-        @test factor(kspace_window=:none) === base
+    for n_part in (1, 5, 31, 35)
+        _, circles = crt_layout(NEW_POINTS; n_part)
+        @test length(circles) == n_part * length(NEW_POINTS)
+        radii = MRSI.radius_normalized.(circles)
+        @test maximum(radii) < 0.5   # the outer circle of this layout sits inside the zero of the Hann window
+        @test 0 < MRSI.hann_filter(maximum(radii)) < 0.01
+
+        for ice in (false, true), c in circles
+            factor(; kw...) = MRSI.density_compensation_factor(c; ice, kw...)
+            base = factor(do_hamming_filter=false, do_hamming_filter_z=false)
+            r, z = MRSI.radius_normalized(c), hamming_z(c[:part], n_part)
+            @test factor(kspace_window=:hann) ≈ base * hann(r) * z rtol = 1e-13
+            @test factor(do_hamming_filter_z=false, kspace_window=:hann) ≈ base * hann(r) rtol = 1e-13
+            @test factor(do_hamming_filter=false, kspace_window=:hann) === factor(do_hamming_filter=false)
+            # the default and an explicit Hamming window give the same weights
+            @test factor() === factor(kspace_window=:hamming)
+            @test factor(do_hamming_filter_z=false) ≈ base * MRSI.hamming_filter(r)
+            # without a filter the window is irrelevant, and no window is no filter
+            @test factor(do_hamming_filter=false, do_hamming_filter_z=false, kspace_window=:hann) === base
+            @test factor(kspace_window=:none) === base
+        end
+    end
+    # a 5-partition slab: 0.08 on the outer partitions, the centre unweighted along z
+    _, circles = crt_layout(NEW_POINTS; n_part=5)
+    c = first(filter(c -> c[:circle] == 1, circles))
+    factor(; kw...) = MRSI.density_compensation_factor(c; ice=true, kw...)
+    @test factor(kspace_window=:hann) / factor(do_hamming_filter=false, do_hamming_filter_z=false) ≈ 0.08 * hann(MRSI.radius_normalized(c))
+
+    # density weighted, as reconstruct_density_weighted calls it: Hann in plane only
+    _, circles = crt_layout(NEW_POINTS; n_part=21)
+    for c in circles
+        factor(; kw...) = MRSI.density_compensation_factor(c; ice=true, effective_area=false, do_hamming_filter_z=false, kw...)
+        @test factor(kspace_window=:hann) ≈ hann(MRSI.radius_normalized(c)) / c[:n_points_on_circle] rtol = 1e-13
     end
 end
 
@@ -124,6 +140,13 @@ end
     end
     @test MRSI.prescan_coil_reference(on_grid; ice=true, kspace_window=:hamming) == MRSI.prescan_coil_reference(on_grid; ice=true)
     @test MRSI.prescan_coil_reference(on_grid; ice=true, kspace_window=:hann) != MRSI.prescan_coil_reference(on_grid; ice=true)
+
+    # along z the crop of a finer prescan weights partition kz = s with the Hamming kernel, for Hann too
+    for p_out in (5, 31, 35)
+        crop = MRSI.partition_crop(p_out + 4, p_out, vec(MRSI.kspace_window_kernel_z(:hann, p_out)))
+        s = -(p_out ÷ 2):(p_out ÷ 2)
+        @test [last(crop[p_out ÷ 2 + 3 + k]) for k in s] ≈ 0.54 .+ 0.46 .* cos.(2π .* s ./ (p_out - 1)) rtol = 1e-13
+    end
 end
 
 @testsnippet PSFProfile begin

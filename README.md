@@ -124,7 +124,7 @@ A sequence states the k-space window in one ICE program slot, `alICEProgramPara[
 | 0 or unset | from the card's Density selection (`alFree[4]` byte 0): none when density weighted, Hamming when equidistant |
 | 1 | off, with any circle count |
 | 2 | Hamming |
-| 3 | Hann |
+| 3 | Hann in plane, Hamming along z |
 
 Any other value is an error. With a stated window the circle count `alFree[0]` alone decides the layout:
 equidistant at half the grid, density weighted otherwise; the Density selection is not read. Hamming and Hann

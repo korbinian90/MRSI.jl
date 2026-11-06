@@ -232,6 +232,9 @@ function window_label(o)
     return o.kspace_window === :hann ? "$name (kspace_window=:hann)" : name
 end
 
+# Hann takes the Hamming kernel along z
+z_kernel_note(o) = o.kspace_window === :hann ? " (Hamming kernel)" : ""
+
 # the field or option that switched the window off
 window_off_reason(o) = "k-space window off (" *
     (o.kspace_window_source == KSPACE_WINDOW_FIELD ? "$KSPACE_WINDOW_FIELD = 1" : "kspace_window=:none") * ")"
@@ -297,7 +300,7 @@ function kspace_steps(o)
         if o.do_hamming_filter || z_in_kspace
             push!(steps, Step("Apodization",
                 "$(window_label(o)) filter in plane $(onoff(o.do_hamming_filter)), along z " *
-                (z_in_kspace ? "on, per-partition scalar in k-space" :
+                (z_in_kspace ? "on$(z_kernel_note(o)), per-partition scalar in k-space" :
                  o.grid[3] > 1 ? "off" : "not applicable, single partition") * ".",
                 ["keywords"]))
         end
@@ -368,7 +371,7 @@ function ice_steps(o)
 
     if o.matlab_z_apodization
         push!(steps, Step("Apodization",
-            "$(window_label(o)) filter along z applied after the transform and before coil combination" *
+            "$(window_label(o)) filter along z$(z_kernel_note(o)) applied after the transform and before coil combination" *
             (o.kspace_window === :hamming ? ", matching MRSI_Reconstruction.m." : "."),
             ["keywords"]))
     end

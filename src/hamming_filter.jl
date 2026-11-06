@@ -53,12 +53,12 @@ function hamming_filter_kernel_z(n_slices)
     return filter
 end
 
-"""The z kernel of `kspace_window`, shaped to multiply the partition dimension."""
+"""
+The z kernel of `kspace_window`, shaped to multiply the partition dimension. Hann takes the Hamming kernel, whose
+z sidelobes stay low on slabs of few partitions.
+"""
 function kspace_window_kernel_z(kspace_window, n_slices)
     check_kspace_window(kspace_window)
-    kspace_window === :hamming && return hamming_filter_kernel_z(n_slices)
     kspace_window === :none && return ones(1, 1, n_slices)
-    # the Hann zero lies half a partition beyond the outer partitions, so none gets weight 0
-    slice_radii = ((1:n_slices) .- (n_slices + 1) / 2) ./ n_slices
-    return reshape(hann_filter.(slice_radii), 1, 1, :)
+    return hamming_filter_kernel_z(n_slices)
 end
