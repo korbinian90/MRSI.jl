@@ -260,6 +260,9 @@ function reconstruct_like_ICE(scan_info::MeasurementInfo; ice=true, prescan=true
     if !haskey(kw, :frequency_drift_correction) && !scan_info[:protocol_do_freq_drift_correction]
         kw[:frequency_drift_correction] = nothing
     end
+    # as ICE: requested by the protocol, or by the caller, without a navigator to fit
+    !isnothing(get(kw, :frequency_drift_correction, :protocol)) && !haskey(scan_info, :PHASCOR) &&
+        @warn "Frequency drift correction requested, but no navigators arrived: no drift correction"
     if !haskey(kw, :do_freq_cor) && !scan_info[:protocol_do_freq_offset_correction]
         kw[:do_freq_cor] = false
     end

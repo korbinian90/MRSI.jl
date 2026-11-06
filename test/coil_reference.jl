@@ -175,6 +175,21 @@ end
     @test isnothing(MRSI.no_combination_cause(measurement(; general=(; coil_combine_setting=2, gyromagnetic_ratio=6.536))))
 end
 
+@testitem "a drift correction without navigators is warned about once" setup = [CoilReferenceData] begin
+    using Logging
+    kw =(; do_noise_decorrelation=false, n_compressed_coils=0)
+    text = "Frequency drift correction requested, but no navigators arrived: no drift correction"
+    requested = measurement(; scans=(:ONLINE, :PATREFSCAN), general=(; protocol_do_freq_drift_correction=true))
+    @test_logs (:warn, text) match_mode = :any MRSI.reconstruct_like_ICE(requested; kw...)
+    off = measurement(; scans=(:ONLINE, :PATREFSCAN), general=(; protocol_do_freq_drift_correction=false))
+    logger = Test.TestLogger()
+    Logging.with_logger(() -> MRSI.reconstruct_like_ICE(off; kw...), logger)
+    @test !any(r -> r.message == text, logger.logs)
+    logger = Test.TestLogger()
+    Logging.with_logger(() -> MRSI.reconstruct_like_ICE(requested; kw..., frequency_drift_correction=nothing), logger)
+    @test !any(r -> r.message == text, logger.logs)
+end
+
 @testitem "several channels the protocol keeps uncombined are warned about with the cause" setup = [CoilReferenceData] begin
     info = measurement(; scans=(:ONLINE, :PATREFSCAN), general=(; coil_combine_setting=2))
     @test_logs (:warn, "Coil combination off: alFree[5] = 2 asks for no combination. The 4 channels stay uncombined, " *
