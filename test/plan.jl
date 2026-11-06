@@ -90,6 +90,8 @@ end
     # reconstruct_density_weighted applies an in-plane window asked for, so the plan reports it
     @test dw.do_hamming_filter == true
     @test reconstruction_plan(:deuterium, dw_info; do_hamming_filter_z=:ice).do_hamming_filter == false
+    # the window is part of the per-circle step that do_dens_comp=false skips
+    @test reconstruction_plan(:deuterium, dw_info; do_hamming_filter=true, do_dens_comp=false).do_hamming_filter == false
 
     # a chosen k-space window does not switch the filters back on
     dw_hann = reconstruction_plan(:deuterium, dw_info; do_hamming_filter_z=:ice, kspace_window=:hann)

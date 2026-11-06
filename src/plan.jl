@@ -328,11 +328,13 @@ function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoi
 
         # density weighting is its own apodization, so the compensation and the
         # z filter are off on that path whatever the caller asked for; in plane a
-        # window the protocol states applies, unless do_hamming_filter says otherwise
+        # window applies as the protocol states or do_hamming_filter asks, within
+        # the per-circle step that do_dens_comp=false skips
         do_dens_comp=!density_weighted && opt(:do_dens_comp, RECON_DEFAULTS.do_dens_comp),
         effective_area=!density_weighted && opt(:effective_area, RECON_DEFAULTS.effective_area),
-        do_hamming_filter=windowed && opt(:do_hamming_filter,
-            density_weighted ? stated_window in (:hamming, :hann) : RECON_DEFAULTS.do_hamming_filter),
+        do_hamming_filter=windowed && (density_weighted ?
+            opt(:do_dens_comp, RECON_DEFAULTS.do_dens_comp) && opt(:do_hamming_filter, stated_window in (:hamming, :hann)) :
+            opt(:do_hamming_filter, RECON_DEFAULTS.do_hamming_filter)),
         do_hamming_filter_z=density_weighted ? false : mode_z,
         kspace_window,
         kspace_window_source=haskey(kw, :kspace_window) ? "kspace_window option" :

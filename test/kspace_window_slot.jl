@@ -205,6 +205,8 @@ end
         @test weighted(stated(window)) == weighted(card; do_hamming_filter=true, kspace_window=window) != unwindowed
     end
     @test weighted(stated(:hamming)) != weighted(stated(:hann))
+    # the window is part of the per-circle step that do_dens_comp=false skips
+    @test weighted(card; do_hamming_filter=true, do_dens_comp=false) == weighted(card; do_dens_comp=false)
 end
 
 @testitem "kspace window slot: the plan resolves the window and names where it came from" setup = [KSpaceWindowSlot] begin
