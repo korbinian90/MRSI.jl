@@ -2,21 +2,28 @@
 const NOISE_DWELLTIME_NS = 10_000
 
 """
-    noise_spectrum(scan_info; n_points=scan_info[:vec_size])
+    noise_spectrum(scan_info; n_points=<the protocol vector size>)
 
 Mean spectrum of the raw noise readouts (NOISADJSCAN), before noise decorrelation and coil
-compression, or `nothing` (with a log line) when there is none. Each readout of every channel is
-cut into consecutive segments of `n_points` samples (the remainder is dropped; a shorter readout is
-zero-padded to `n_points`). The result is sqrt of the mean of the centred `abs2(fft(segment))` over
-segments, readouts and channels: `n_points` values in raw ADC units, on the axis of
-`noise_spectrum_frequencies`.
+compression, or `nothing` (with a log line) when there is none or it cannot be read. Each readout
+of every channel is cut into consecutive segments of `n_points` samples (the remainder is dropped;
+a shorter readout is zero-padded to `n_points`). The result is sqrt of the mean of the centred
+`abs2(fft(segment))` over segments, readouts and channels: `n_points` values in raw ADC units, on
+the axis of `noise_spectrum_frequencies`.
 """
-function noise_spectrum(scan_info; n_points=scan_info[:vec_size])
+function noise_spectrum(scan_info; n_points=nothing)
     if !haskey(scan_info, :NOISADJSCAN)
         @info "No NOISADJSCAN in this measurement: no noise spectrum"
         return nothing
     end
-    return noise_spectrum(read_direct(scan_info[:NOISADJSCAN]), n_points)
+    noise = scan_info[:NOISADJSCAN]
+    readouts = try
+        read_direct(noise)
+    catch err
+        @warn "The NOISADJSCAN cannot be read ($(sprint(showerror, err))): no noise spectrum"
+        return nothing
+    end
+    return noise_spectrum(readouts, something(n_points, noise[:vec_size]))
 end
 
 # readouts: one [samples, channels] matrix per noise ADC

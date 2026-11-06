@@ -59,3 +59,15 @@ end
     @test isnothing(@test_logs (:warn, r"no noise spectrum") MRSI.noise_spectrum([readout(16, 1, 1)], 0))
     @test isnothing(@test_logs (:warn, r"holds no samples") MRSI.noise_spectrum(Matrix{ComplexF32}[], 8))
 end
+
+@testitem "noise spectrum: a measurement of noise readouts only, and one cut short" begin
+    file = "$(@__DIR__)/data/test.dat"
+    info = MRSI.read_scan_info(file)
+    noise_only = MRSI.MeasurementInfo(Dict(:NOISADJSCAN => info[:NOISADJSCAN]))
+    @test MRSI.noise_spectrum(noise_only) == MRSI.noise_spectrum(info)
+    # the file ends inside the first noise readout
+    short = joinpath(mktempdir(), "short.dat")
+    write(short, read(file, first(info[:NOISADJSCAN][:headers]).data_position[1] + 100))
+    noise_only[:filename] = short
+    @test isnothing(@test_logs (:warn, r"cannot be read.*no noise spectrum") MRSI.noise_spectrum(noise_only))
+end
