@@ -225,6 +225,20 @@ end
 
 onoff(x) = x ? "on" : "off"
 
+# A window the protocol states names its field, Hann chosen by option the option; the card's Hamming keeps its plain name.
+function window_label(o)
+    name = o.kspace_window === :hann ? "Hann" : "Hamming"
+    o.kspace_window_source == KSPACE_WINDOW_FIELD && return "$name ($KSPACE_WINDOW_FIELD)"
+    return o.kspace_window === :hann ? "$name (kspace_window=:hann)" : name
+end
+
+# Hann takes the Hamming kernel along z
+z_kernel_note(o) = o.kspace_window === :hann ? " (Hamming kernel)" : ""
+
+# the field or option that switched the window off
+window_off_reason(o) = "k-space window off (" *
+    (o.kspace_window_source == KSPACE_WINDOW_FIELD ? "$KSPACE_WINDOW_FIELD = 1" : "kspace_window=:none") * ")"
+
 """
     kspace_steps(o)
 
@@ -268,8 +282,11 @@ function kspace_steps(o)
         push!(skipped, Skipped("Frequency and phase correction", "do_freq_cor=false"))
     end
 
+    o.kspace_window === :none && push!(skipped, Skipped("Apodization", window_off_reason(o)))
     if o.density_weighted
         push!(steps, Step("Density weighting",
+            o.do_hamming_filter ?
+            "Density-weighted acquisition: the non-uniform sample density is the intended k-space apodization, so no effective-area density compensation is applied; the protocol states a window, $(window_label(o)), applied on top of it in plane and not along z." :
             "Density-weighted acquisition: the non-uniform sample density is the intended k-space apodization, so neither effective-area density compensation nor a Hamming filter is applied, in plane or along z.",
             ["crt"]))
     elseif o.do_dens_comp
@@ -282,8 +299,8 @@ function kspace_steps(o)
         z_in_kspace = o.z_apodization   # resolved in the plan, so it cannot disagree
         if o.do_hamming_filter || z_in_kspace
             push!(steps, Step("Apodization",
-                "Hamming filter in plane $(onoff(o.do_hamming_filter)), along z " *
-                (z_in_kspace ? "on, per-partition scalar in k-space" :
+                "$(window_label(o)) filter in plane $(onoff(o.do_hamming_filter)), along z " *
+                (z_in_kspace ? "on$(z_kernel_note(o)), per-partition scalar in k-space" :
                  o.grid[3] > 1 ? "off" : "not applicable, single partition") * ".",
                 ["keywords"]))
         end
@@ -354,7 +371,8 @@ function ice_steps(o)
 
     if o.matlab_z_apodization
         push!(steps, Step("Apodization",
-            "Hamming filter along z applied after the transform and before coil combination, matching MRSI_Reconstruction.m.",
+            "$(window_label(o)) filter along z$(z_kernel_note(o)) applied after the transform and before coil combination" *
+            (o.kspace_window === :hamming ? ", matching MRSI_Reconstruction.m." : "."),
             ["keywords"]))
     end
 

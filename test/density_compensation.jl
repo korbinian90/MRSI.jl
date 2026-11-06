@@ -11,24 +11,24 @@
     const OLD_POINTS = fill(240, 16)
     const NEW_POINTS = [90, 90, 90, 90, 90, 90, 90, 96, 120, 120, 144, 160, 160, 180, 240, 240]
 
-    # One 2D scan with the given points per circle and the radii and interleaves above, without measurement data.
-    function crt_layout(points)
+    # One scan with the given points per circle and the radii and interleaves above in each of n_part partitions, without measurement data.
+    function crt_layout(points; n_part=1)
         headers = MRSI.ScanHeaderVD[]
-        for (i, n) in enumerate(points), ti in 1:TIS[i]
+        for p in 1:n_part, (i, n) in enumerate(points), ti in 1:TIS[i]
             dims = zeros(Int, 16)
-            dims[Int(MRSI.LIN)], dims[Int(MRSI.IDB)], dims[Int(MRSI.SEG)] = i, ti, 1
+            dims[Int(MRSI.LIN)], dims[Int(MRSI.IDB)], dims[Int(MRSI.SEG)] = i, ti, p - n_part ÷ 2
             dims[Int(MRSI.REP)] = dims[Int(MRSI.SET)] = dims[Int(MRSI.IDA)] = 1
             ice = zeros(Int16, 24)
             ice[1:4] = RADIUS_PARAMS[i, :]
             ice[6] = n ÷ 2
             push!(headers, MRSI.ScanHeaderVD(0, :ONLINE, dims, ice, (0, 0)))
         end
-        general = Dict{Symbol,Any}(:oversampling_factor => 2.0, :fov_readout => 220.0, :n_frequency => 32, :n_part => 1, :dwelltime => 360_000.0)
+        general = Dict{Symbol,Any}(:oversampling_factor => 2.0, :fov_readout => 220.0, :n_frequency => 32, :n_part => n_part, :dwelltime => 360_000.0)
         info = MRSI.ScanInfo(general, Dict{Symbol,Any}(:headers => headers, :n_fid => 144))
         info[:radii] = MRSI.read_radii(info)
         info[:max_n_points_on_circle] = MRSI.get_max_points_on_circle(info)
         circles = Logging.with_logger(Logging.NullLogger()) do
-            sort(MRSI.sort_into_circles(info); by=c -> c[:circle])
+            sort(MRSI.sort_into_circles(info); by=c -> (c[:part], c[:circle]))
         end
         return info, circles
     end
@@ -41,13 +41,13 @@
     disc(radius, c) = k -> (x = 2π * radius * abs(k); π * radius^2 * (x < 1e-9 ? 1 : 2besselj1(x) / x) * shift(c, k))
 
     # The chain from density_compensation! on, with the measured data replaced by the signal; `drop` removes one weight term.
-    function crt_image(info, circles, signal; ice=false, hamming=false, delays=MRSI.NO_GRADIENT_DELAY_US, drop=:none)
+    function crt_image(info, circles, signal; ice=false, hamming=false, window=:hamming, delays=MRSI.NO_GRADIENT_DELAY_US, drop=:none)
         n = info[:n_frequency]
         csi = zeros(ComplexF64, n, n, 1, 1, 1)
         MRSI.accumulate_into_grid!(csi, [c[:part] for c in circles], circles; desc="") do c
             kdata = reshape(ComplexF64.(signal.(MRSI.construct_circle_coordinates(c, delays))), :, 1, 1)
             kdata .= conj.(kdata)
-            MRSI.density_compensation!(kdata, c; do_hamming_filter=hamming, do_hamming_filter_z=false, ice, effective_area=(drop != :area))
+            MRSI.density_compensation!(kdata, c; do_hamming_filter=hamming, do_hamming_filter_z=false, kspace_window=window, ice, effective_area=(drop != :area))
             drop == :points && (kdata .*= ice ? c[:n_points_on_circle] : c[:n_points_on_circle] / c[:max_n_points_on_circle])
             MRSI.fourier_transform(kdata, c, delays)
         end

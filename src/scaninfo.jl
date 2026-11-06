@@ -103,6 +103,7 @@ function read_scan_info(filename; old_headers=:auto, gyromagnetic_ratio=nothing,
             individual_scan_info[:n_fid] > 0 || error("$type: no FID points after the header fixes")
             individual_scan_info[:radii] = read_radii(scanInfo)
         end
+        type == :ONLINE && check_stated_kspace_window(scanInfo; strict)
         # after the radii: an incomplete circle still tells its radius
         type == :ONLINE && append!(individual_scan_info[:old_headers_applied],
                                    apply_incomplete_repetition!(scanInfo; strict))
@@ -144,6 +145,33 @@ density_selection(twix) = something(wip_mem_block_free(twix, 5), 0) & 0xff
 # omits zero entries, so an absent alFree[5] is 0; `coil_combine_mode` resolves it.
 coil_combine_setting(twix) = something(wip_mem_block_free(twix, 6), 0)
 
+# The k-space window a sequence states in alICEProgramPara, counted from 0 as ICE reads it: 1 off, 2 Hamming, 3 Hann.
+# Where it is 0 or absent the card's Density selection decides, see `is_density_weighted`: no window when density
+# weighted, Hamming when equidistant. ICE reads it by the same rule.
+const KSPACE_WINDOW_SLOT = 23
+const KSPACE_WINDOW_FIELD = "alICEProgramPara[$KSPACE_WINDOW_SLOT]"
+const STATED_KSPACE_WINDOWS = (:none, :hamming, :hann)   # slot values 1, 2, 3
+
+"""
+    stated_kspace_window(twix)
+
+The k-space window the protocol states in `alICEProgramPara[KSPACE_WINDOW_SLOT]`: `:none`, `:hamming` or `:hann`,
+or `nothing` where it states none. Any other value is an error.
+"""
+function stated_kspace_window(twix)
+    para = get(get(twix, "Meas", Dict()), "alICEProgramPara", [])
+    # beyond the array, or omitted from the protocol text (the parser pads with placeholders), the slot is unset
+    i = KSPACE_WINDOW_SLOT + 1
+    value = i <= length(para) && para[i] isa Real ? para[i] : 0
+    value == 0 && return nothing
+    value in eachindex(STATED_KSPACE_WINDOWS) ||
+        error("$KSPACE_WINDOW_FIELD = $value is not a k-space window (0 not set, 1 off, 2 Hamming, 3 Hann)")
+    return STATED_KSPACE_WINDOWS[value]
+end
+
+# The stated window of a scan, nothing for one whose info was built without it
+protocol_kspace_window(info) = haskey(info, :protocol_kspace_window) ? info[:protocol_kspace_window] : nothing
+
 # MEAS.ucUncombImages, the console's request for uncombined channel images: set in either copy of the protocol
 function uncombined_images(twix)
     nonzero(value) = value isa Real ? value != 0 : value isa AbstractVector && any(x -> x isa Real && x != 0, value)
@@ -169,6 +197,7 @@ function create_general_dict_from_twix(twix)
         :wipMemBlock_alFree_59 => wip_mem_block_free(twix, 59),
         :density_selection => density_selection(twix),
         :coil_combine_setting => coil_combine_setting(twix),
+        :protocol_kspace_window => stated_kspace_window(twix),
         :uncombined_images => uncombined_images(twix),
         :protocol_n_fid_patref => twix["Meas"]["alICEProgramPara"][8], # a patref is expected when it is not 0
         :vec_size => twix["MeasYaps"]["sSpecPara"]["lVectorSize"],
@@ -495,6 +524,7 @@ end
 # an equidistant protocol sets alFree[0] to half the grid.
 function fix_density_selection!(headers, info)
     (isempty(headers) || first(headers).type != :ONLINE) && return nothing
+    isnothing(protocol_kspace_window(info)) || return nothing   # the selection is not read
     selection = info[:density_selection]
     selection in (0, 1) && return nothing
     n_circles = info[:wipMemBlock_alFree_1]
