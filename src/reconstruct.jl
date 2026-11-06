@@ -272,6 +272,7 @@ function reconstruct_like_ICE(scan_info::MeasurementInfo; ice=true, prescan=true
     # The channels are combined as the protocol asks (alFree[5], ucUncombImages, a patref in alICEProgramPara[7]).
     if !haskey(kw, :combine)
         kw[:combine] = default_combine(scan_info; kw...)
+        warn_no_combination(scan_info, kw[:combine], data_channels(scan_info; kw...))
     end
     # fail before the navigator fit and the coil compression when several channels have no coil reference
     resolved_coil_weight_source(scan_info, kw[:combine], get(kw, :coil_weights, nothing), get(kw, :coil_reference, :auto),
