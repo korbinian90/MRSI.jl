@@ -133,6 +133,15 @@ lipid does, 3.4 ppm below water), the change since the start does not, hence the
 stronger than the water at the lower edge of the search window, the strongest line is that edge and the
 reconstruction warns; the correction then has no valid value for those navigators.
 
+## Noise spectrum
+
+`MRSI.noise_spectrum(read_scan_info(dat_file))` is the mean spectrum of the raw noise readouts (NOISADJSCAN), at
+the protocol vector size; `MRSI.noise_spectrum_frequencies(n)` gives its axis in Hz from the carrier. Each readout
+of every channel is cut into consecutive segments of that length (rectangular window, no overlap, the remainder
+dropped), and the spectrum is the square root of the mean `abs2` of their centred FFTs, in raw ADC units. The noise
+ADC dwell (`MRSI.NOISE_DWELLTIME_NS`, 10 us) is a constant of the sequence. A measurement without noise readouts
+gives `nothing`.
+
 ## Threads
 
 Reconstruction and `denoise_tmppca` both spread their inner loop over
