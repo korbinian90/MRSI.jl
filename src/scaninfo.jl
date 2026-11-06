@@ -114,16 +114,22 @@ function read_scan_info(filename; old_headers=:auto, gyromagnetic_ratio=nothing,
         measurement_info[type] = scanInfo
     end
 
-    # only compress if strictly between 0 and n_channels;
-    # otherwise no compression (keep all channels).
-    n_req = general_scan_info[:n_compressed_coils]
-    n_ch  = general_scan_info[:n_channels]
-    missing_scans = filter(s -> !haskey(measurement_info, s), [:PHASCOR, :PATREFANDIMASCAN])
-    if 0 < n_req < n_ch && !isempty(missing_scans)
-        @warn "Coil compression to $n_req channels requested, but the measurement has no $(join(missing_scans, " or ")): keeping all $n_ch channels"
-    end
-    general_scan_info[:n_compressed_coils] = 0 < n_req < n_ch && isempty(missing_scans) ? n_req : n_ch
+    general_scan_info[:n_compressed_coils] = compressed_coil_count(general_scan_info[:n_compressed_coils],
+                                                                   general_scan_info[:n_channels], keys(measurement_info))
     return MeasurementInfo(measurement_info)
+end
+
+"""
+    compressed_coil_count(n_requested, n_channels, scans)
+
+The channels to compress to: `n_requested` where it lies strictly between 0 and `n_channels` and `scans` include the
+PATREFANDIMASCAN to compress from, as in ICE; all channels otherwise. The PHASCOR navigators are read uncompressed.
+"""
+function compressed_coil_count(n_requested, n_channels, scans)
+    0 < n_requested < n_channels || return n_channels
+    :PATREFANDIMASCAN in scans && return n_requested
+    @warn "Coil compression to $n_requested channels requested, but the measurement has no PATREFANDIMASCAN: keeping all $n_channels channels"
+    return n_channels
 end
 
 # `alFree[index]` in julia's 1-based indexing, or nothing when the protocol leaves it
