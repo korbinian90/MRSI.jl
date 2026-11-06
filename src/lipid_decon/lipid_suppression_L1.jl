@@ -35,13 +35,13 @@ function lipid_suppression_L1(x0::AbstractArray{Complex{T}}, lipid_basis, brain_
             t *= beta
         end
 
-        if line_iter > 2
+        if line_iter == maximum_line_iterations
+            @warn "L1 lipid suppression: no step within the line-search limit decreases the objective, stopping at the current estimate" iteration maximum_line_iterations
+            return x
+        elseif line_iter > 2
             t0 *= beta
         elseif line_iter < 1
             t0 /= beta
-        elseif line_iter == maximum_line_iterations
-            @warn "L1 lipid suppression hit the line-search limit and returned nothing" maximum_line_iterations
-            return
         end
 
         @debug "L1 line search" iteration f1 consis lip

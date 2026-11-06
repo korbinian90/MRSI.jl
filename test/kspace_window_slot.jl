@@ -205,6 +205,8 @@ end
         @test weighted(stated(window)) == weighted(card; do_hamming_filter=true, kspace_window=window) != unwindowed
     end
     @test weighted(stated(:hamming)) != weighted(stated(:hann))
+    # the window is part of the per-circle step that do_dens_comp=false skips
+    @test weighted(card; do_hamming_filter=true, do_dens_comp=false) == weighted(card; do_dens_comp=false)
 end
 
 @testitem "kspace window slot: the plan resolves the window and names where it came from" setup = [KSpaceWindowSlot] begin
@@ -254,4 +256,6 @@ end
     @test occursin("the protocol states a window, Hann ($field), applied on top of it in plane and not along z", weighted)
     unwindowed = record(reconstruct_deuterium, changed(; wipMemBlock_alFree_1=9, density_selection=0))
     @test occursin("neither effective-area density compensation nor a Hamming filter is applied, in plane or along z", unwindowed)
+    asked = record(reconstruct_deuterium, changed(; wipMemBlock_alFree_1=9, density_selection=0); do_hamming_filter=true)
+    @test occursin("do_hamming_filter=true applies a Hamming window on top of it in plane and not along z", asked)
 end

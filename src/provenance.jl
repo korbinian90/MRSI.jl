@@ -284,9 +284,11 @@ function kspace_steps(o)
 
     o.kspace_window === :none && push!(skipped, Skipped("Apodization", window_off_reason(o)))
     if o.density_weighted
+        window = o.stated_kspace_window in (:hamming, :hann) ? "the protocol states a window, $(window_label(o)), applied" :
+                 "do_hamming_filter=true applies a $(window_label(o)) window"
         push!(steps, Step("Density weighting",
             o.do_hamming_filter ?
-            "Density-weighted acquisition: the non-uniform sample density is the intended k-space apodization, so no effective-area density compensation is applied; the protocol states a window, $(window_label(o)), applied on top of it in plane and not along z." :
+            "Density-weighted acquisition: the non-uniform sample density is the intended k-space apodization, so no effective-area density compensation is applied; $window on top of it in plane and not along z." :
             "Density-weighted acquisition: the non-uniform sample density is the intended k-space apodization, so neither effective-area density compensation nor a Hamming filter is applied, in plane or along z.",
             ["crt"]))
     elseif o.do_dens_comp

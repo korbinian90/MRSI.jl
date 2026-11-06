@@ -226,3 +226,14 @@ end
     # several channels without a reference fail before the coil compression is calculated (which needs a prescan)
     @test_throws r"3 channels have no coil reference" MRSI.reconstruct_like_ICE(online_only; n_compressed_coils=3)
 end
+
+@testitem "coil compression needs the prescan, not the navigators, as in ICE" begin
+    # a protocol with the drift correction off has no PHASCOR
+    @test MRSI.compressed_coil_count(10, 32, (:NOISADJSCAN, :ONLINE, :PATREFANDIMASCAN)) == 10
+    @test MRSI.compressed_coil_count(10, 32, (:NOISADJSCAN, :ONLINE, :PATREFSCAN, :PATREFANDIMASCAN, :PHASCOR)) == 10
+    @test (@test_logs (:warn, r"no PATREFANDIMASCAN: keeping all 32") MRSI.compressed_coil_count(10, 32, (:ONLINE, :PHASCOR))) == 32
+    # no compression asked for, or not to fewer channels
+    for n in (0, 32, 40)
+        @test (@test_logs MRSI.compressed_coil_count(n, 32, (:ONLINE, :PATREFANDIMASCAN))) == 32
+    end
+end

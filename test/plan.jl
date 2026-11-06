@@ -68,7 +68,7 @@ end
     @test plain.do_hamming_filter == true
 
     # the same measurement with a density-weighted protocol is density weighted, and
-    # there the sampling is the apodization, so the options must not be honoured
+    # there the sampling is the apodization, so the compensation and z options must not be honoured
     scan = info[:ONLINE]
     heads = deepcopy(scan[:headers])
     for h in heads
@@ -85,12 +85,16 @@ end
     @test dw.density_weighted
     @test dw.do_dens_comp == false
     @test dw.effective_area == false
-    @test dw.do_hamming_filter == false
     @test dw.z_apodization == false
     @test dw.matlab_z_apodization == false
+    # reconstruct_density_weighted applies an in-plane window asked for, so the plan reports it
+    @test dw.do_hamming_filter == true
+    @test reconstruction_plan(:deuterium, dw_info; do_hamming_filter_z=:ice).do_hamming_filter == false
+    # the window is part of the per-circle step that do_dens_comp=false skips
+    @test reconstruction_plan(:deuterium, dw_info; do_hamming_filter=true, do_dens_comp=false).do_hamming_filter == false
 
     # a chosen k-space window does not switch the filters back on
-    dw_hann = reconstruction_plan(:deuterium, dw_info; do_hamming_filter=true, do_hamming_filter_z=:ice, kspace_window=:hann)
+    dw_hann = reconstruction_plan(:deuterium, dw_info; do_hamming_filter_z=:ice, kspace_window=:hann)
     @test dw_hann.kspace_window == :hann
     @test dw_hann.do_hamming_filter == false && dw_hann.z_apodization == false
     @test isempty(filter(s -> s.method == "Apodization", first(MRSI.deuterium_steps(dw_hann))))
