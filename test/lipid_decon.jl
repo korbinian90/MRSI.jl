@@ -45,6 +45,21 @@ end
     @test suppress(maximum_iterations=3) == suppress(maximum_iterations=3, channel_mixing_matrix=nothing)
 end
 
+@testitem "L1 lipid suppression stops at the current estimate when the line search finds no step" setup = [SyntheticLipid] begin
+    csi, brain_mask, info = synthetic_lipid_csi()
+    x0 = csi[:, :, 1, :, 1]
+    FT_mask = MRSI.elliptical_mask(size(x0)[1:2], [1, 1], size(x0, 1) / 2 + 1)
+    solve(; kw...) = MRSI.lipid_suppression_L1(x0, randn(ComplexF32, 3, size(x0, 3)), brain_mask[:, :, 1], FT_mask,
+                                               MRSI.FT(x0, FT_mask); kw...)
+
+    # no step meets a decrease condition this strict, so the estimate stays where it is
+    for maximum_line_iterations in (2, 3, 10)
+        x = @test_logs (:warn, r"line-search limit") match_mode=:any solve(; maximum_line_iterations, alpha=1f12)
+        @test x == x0
+    end
+    @test solve() != x0
+end
+
 @testitem "reconstruct with lipid_decon=:L1" begin
     file = "$(@__DIR__)/data/test.dat"
     image = reconstruct(file; lipid_decon=:L1)
