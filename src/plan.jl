@@ -236,6 +236,7 @@ Base.@kwdef struct ReconstructionPlan
     do_hamming_filter_z::Any
     kspace_window::Any           # the window both filters apply: :hamming, :hann or :none
     kspace_window_source::String # the option, the protocol field or the card entry it came from
+    stated_kspace_window::Union{Nothing,Symbol}   # the window the protocol states, see `stated_kspace_window`
     z_apodization::Bool          # resolved: mode and geometry both allow it
     matlab_z_apodization::Bool   # resolved: the post-transform variant
     n_compressed_coils::Int
@@ -326,16 +327,17 @@ function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoi
         lipids_alias=lipids_alias(scan, fill_factor),
 
         # density weighting is its own apodization, so the compensation and the
-        # filters are off on that path whatever the caller asked for; only a
-        # window the protocol states applies there, in plane
+        # z filter are off on that path whatever the caller asked for; in plane a
+        # window the protocol states applies, unless do_hamming_filter says otherwise
         do_dens_comp=!density_weighted && opt(:do_dens_comp, RECON_DEFAULTS.do_dens_comp),
         effective_area=!density_weighted && opt(:effective_area, RECON_DEFAULTS.effective_area),
-        do_hamming_filter=windowed && (density_weighted ? stated_window in (:hamming, :hann) :
-                                       opt(:do_hamming_filter, RECON_DEFAULTS.do_hamming_filter)),
+        do_hamming_filter=windowed && opt(:do_hamming_filter,
+            density_weighted ? stated_window in (:hamming, :hann) : RECON_DEFAULTS.do_hamming_filter),
         do_hamming_filter_z=density_weighted ? false : mode_z,
         kspace_window,
         kspace_window_source=haskey(kw, :kspace_window) ? "kspace_window option" :
                              isnothing(stated_window) ? "alFree[4] byte 0" : KSPACE_WINDOW_FIELD,
+        stated_kspace_window=stated_window,
         z_apodization=!density_weighted && windowed && applies_z_apodization(mode_z, n_part),
         matlab_z_apodization=!density_weighted && windowed && applies_matlab_z_apodization(mode_z, n_part),
 
