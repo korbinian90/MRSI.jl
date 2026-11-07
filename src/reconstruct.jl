@@ -260,6 +260,9 @@ function reconstruct_like_ICE(scan_info::MeasurementInfo; ice=true, prescan=true
     if !haskey(kw, :frequency_drift_correction) && !scan_info[:protocol_do_freq_drift_correction]
         kw[:frequency_drift_correction] = nothing
     end
+    # as ICE: requested by the protocol, or by the caller, without a navigator to fit
+    !isnothing(get(kw, :frequency_drift_correction, :protocol)) && !haskey(scan_info, :PHASCOR) &&
+        @warn "Frequency drift correction requested, but no navigators arrived: no drift correction"
     if !haskey(kw, :do_freq_cor) && !scan_info[:protocol_do_freq_offset_correction]
         kw[:do_freq_cor] = false
     end
@@ -272,6 +275,7 @@ function reconstruct_like_ICE(scan_info::MeasurementInfo; ice=true, prescan=true
     # The channels are combined as the protocol asks (alFree[5], ucUncombImages, a patref in alICEProgramPara[7]).
     if !haskey(kw, :combine)
         kw[:combine] = default_combine(scan_info; kw...)
+        warn_no_combination(scan_info, kw[:combine], data_channels(scan_info; kw...))
     end
     # fail before the navigator fit and the coil compression when several channels have no coil reference
     resolved_coil_weight_source(scan_info, kw[:combine], get(kw, :coil_weights, nothing), get(kw, :coil_reference, :auto),

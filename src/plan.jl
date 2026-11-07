@@ -141,6 +141,28 @@ function protocol_combines_channels(scan_info::MeasurementInfo)
 end
 
 """
+    no_combination_cause(scan_info)
+
+Why the protocol asks for the channels to stay uncombined, as ICE logs it: uncombined images are requested,
+or alFree[5] = 2 for 1H (another nucleus is never combined). `nothing` otherwise.
+"""
+function no_combination_cause(scan_info::MeasurementInfo)
+    setting(key, default) = haskey(scan_info, key) ? scan_info[key] : default
+    setting(:uncombined_images, false) && return "uncombined images are requested (MEAS.ucUncombImages)"
+    proton = abs(gyromagnetic_ratio(scan_info[:ONLINE]) - GYRO_MAGNETIC_RATIO_OVER_TWO_PI) < 0.05
+    proton && setting(:coil_combine_setting, 0) == 2 && return "alFree[5] = 2 asks for no combination"
+    return nothing
+end
+
+# Several channels the protocol keeps uncombined get no maps from FIRE
+function warn_no_combination(scan_info::MeasurementInfo, combine, n_channels)
+    cause = no_combination_cause(scan_info)
+    !combine && !isnothing(cause) && n_channels > 1 &&
+        @warn "Coil combination off: $cause. The $n_channels channels stay uncombined, and FIRE maps coil-combined data only"
+    return nothing
+end
+
+"""
     default_combine(scan_info; coil_weights=nothing, coil_reference=:auto, ...)
 
 The `combine` of `reconstruct_like_ICE` when the caller gives none: what the protocol asks, except that

@@ -158,6 +158,8 @@ end
     # uncombined images and mode 2 keep the channel axis, and combine=true wins over the protocol
     for general in ((; uncombined_images=true), (; coil_combine_setting=2))
         info = measurement(; scans=patref, general)
+        @test MRSI.no_combination_cause(info) == (haskey(general, :uncombined_images) ?
+            "uncombined images are requested (MEAS.ucUncombImages)" : "alFree[5] = 2 asks for no combination")
         @test size(combined(info)) == (16, 16, 1, 144, 1)
         @test combined(info) == combined(info; combine=false)
         @test combined(info; combine=true) == reference
@@ -169,6 +171,32 @@ end
     passed_on = combined(measurement(; general=(; protocol_n_fid_patref=0)))
     @test size(passed_on) == (16, 16, 1, 144, 1)
     @test passed_on == combined(measurement(); combine=false)
+    @test isnothing(MRSI.no_combination_cause(measurement(; scans=patref)))
+    @test isnothing(MRSI.no_combination_cause(measurement(; general=(; coil_combine_setting=2, gyromagnetic_ratio=6.536))))
+end
+
+@testitem "a drift correction without navigators is warned about once" setup = [CoilReferenceData] begin
+    using Logging
+    kw =(; do_noise_decorrelation=false, n_compressed_coils=0)
+    text = "Frequency drift correction requested, but no navigators arrived: no drift correction"
+    requested = measurement(; scans=(:ONLINE, :PATREFSCAN), general=(; protocol_do_freq_drift_correction=true))
+    @test_logs (:warn, text) match_mode = :any MRSI.reconstruct_like_ICE(requested; kw...)
+    off = measurement(; scans=(:ONLINE, :PATREFSCAN), general=(; protocol_do_freq_drift_correction=false))
+    logger = Test.TestLogger()
+    Logging.with_logger(() -> MRSI.reconstruct_like_ICE(off; kw...), logger)
+    @test !any(r -> r.message == text, logger.logs)
+    logger = Test.TestLogger()
+    Logging.with_logger(() -> MRSI.reconstruct_like_ICE(requested; kw..., frequency_drift_correction=nothing), logger)
+    @test !any(r -> r.message == text, logger.logs)
+end
+
+@testitem "several channels the protocol keeps uncombined are warned about with the cause" setup = [CoilReferenceData] begin
+    info = measurement(; scans=(:ONLINE, :PATREFSCAN), general=(; coil_combine_setting=2))
+    @test_logs (:warn, "Coil combination off: alFree[5] = 2 asks for no combination. The 4 channels stay uncombined, " *
+                       "and FIRE maps coil-combined data only") MRSI.warn_no_combination(info, false, 4)
+    @test_logs MRSI.warn_no_combination(info, false, 1)
+    @test_logs MRSI.warn_no_combination(info, true, 4)
+    @test_logs MRSI.warn_no_combination(measurement(; scans=(:ONLINE, :PATREFSCAN)), false, 4)
 end
 
 @testitem "explicit weights or a named reference are a request to combine, in the plan and in the reconstruction" setup = [CoilReferenceData] begin
