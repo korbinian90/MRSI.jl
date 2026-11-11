@@ -41,3 +41,19 @@ using TestItemRunner
     @test reconstruction_gain(info; ice=true) ≈ info[:fov_slice] / k_max^2
     @test reconstruction_gain(info) ≈ info[:max_n_points_on_circle] * reconstruction_gain(info; ice=true)
 end
+
+@testitem "reconstruction_gain takes the z window of kspace_window" begin
+    using MRSI
+    import MRSI: ScanInfo, kspace_window_kernel_z
+    info = MRSI.read_scan_info("$(@__DIR__)/data/test.dat")[:ONLINE]
+    # an even slab, where the window at kz = 0 is below 1
+    slab = ScanInfo(deepcopy(info.general), deepcopy(info.individual))
+    slab[:n_part] = 4
+    unwindowed = reconstruction_gain(slab; do_hamming_filter_z=false)
+    for z in (true, :ice, :matlab)
+        @test reconstruction_gain(slab; do_hamming_filter_z=z) ≈ unwindowed * kspace_window_kernel_z(:hamming, 4)[3]
+        @test reconstruction_gain(slab; do_hamming_filter_z=z, kspace_window=:hann) == reconstruction_gain(slab; do_hamming_filter_z=z)
+        @test reconstruction_gain(slab; do_hamming_filter_z=z, kspace_window=:none) == unwindowed
+    end
+    @test kspace_window_kernel_z(:hamming, 4)[3] < 1
+end
