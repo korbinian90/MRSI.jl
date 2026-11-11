@@ -32,14 +32,19 @@ using TestItemRunner
     low = coarser(info, 12)
     for ice in (true, false)
         simulated = centre_value(info; ice) / centre_value(low; ice)
-        @test simulated ≈ reconstruction_gain(info; ice) / reconstruction_gain(low; ice) rtol = 0.02
+        @test simulated ≈ reconstruction_gain(info; ice) / reconstruction_gain(low; ice) rtol = 0.005
         # the absolute value only up to the quadrature factor the two share
         @test centre_value(info; ice) / reconstruction_gain(info; ice) ≈ 1 atol = 0.2
     end
-    # without the per-point weighting of ice=false the gain is 1 / k_max^2 times the slice
+    # with ice=true the density compensation and so the gain take the nominal radii
+    k = sort(MRSI.circle_radius.(MRSI.circles_by_index(low)))
+    k_edge = k[end] + (k[end] - k[end-1]) / 2
+    @test reconstruction_gain(info; ice=true) / reconstruction_gain(low; ice=true) ≈
+          MRSI.inplane_gain(info, k_edge; ice=true) / MRSI.inplane_gain(low, k_edge; ice=true)
+    k_nominal = (2MRSI.max_n_circles(info) - 1) / 2 / info[:fov_readout]
+    @test reconstruction_gain(info; ice=true) ≈ info[:fov_slice] / k_nominal^2
     k_max = maximum(info[:radii]) * info[:n_frequency] / info[:fov_readout]
-    @test reconstruction_gain(info; ice=true) ≈ info[:fov_slice] / k_max^2
-    @test reconstruction_gain(info) ≈ info[:max_n_points_on_circle] * reconstruction_gain(info; ice=true)
+    @test reconstruction_gain(info) ≈ info[:max_n_points_on_circle] * info[:fov_slice] / k_max^2
 end
 
 @testitem "reconstruction_gain takes the z window of kspace_window" begin
