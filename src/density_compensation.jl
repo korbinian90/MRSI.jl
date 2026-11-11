@@ -90,24 +90,12 @@ end
 """
     reconstruction_gain(info::ScanInfo; ice=false, do_hamming_filter_z=true, kspace_window=default_kspace_window(info))
 
-The factor `reconstruct` scales a spin density by, before coil combination. The
-keywords are those of `reconstruct` (`reconstruct_like_ICE` uses `ice=true`), with the
-same defaults, so `kspace_window` is the window the protocol states.
-
-The density compensation gives each circle the k-space area it stands for, divided by
-the area inside the outermost circle, so the in-plane gain is `1 / k_max^2`, with `k_max`
-the outermost radius in 1/mm, the nominal one with `ice=true`. The partition FFT is
-unnormalised, which adds the partition FOV (the slab thickness for a single partition)
-and the z window at kz = 0, none for `kspace_window=:none`. With `ice=false` every circle
-is also weighted by the largest number of points on a circle.
-
-The image of a real object carries a further factor from how the inner circles sample its
-transform, which grows with the object (about +5 to +20 % for one filling half to most of
-the FOV). Scans with the same in-plane FOV share those circles and that factor, so the
-ratio of their gains is what their images differ by, and it is the only use: the raw data
-also carry the receive gain. Two scans combined with the same coil weights keep that
-ratio, which per-scan reference normalisation would otherwise divide out. Not for
-density-weighted acquisitions.
+The factor `reconstruct` scales a spin density by before coil combination, with the keywords
+and defaults of `reconstruct` (`reconstruct_like_ICE` uses `ice=true`). In plane `1 / k_max^2`,
+`k_max` the outermost radius in 1/mm (the nominal one with `ice=true`), times the largest number
+of points on a circle with `ice=false`; along z the partition FOV and the z window at kz = 0.
+Only the ratio of two scans with the same in-plane FOV is meaningful, since the raw data also
+carry the receive gain. Not for density-weighted acquisitions.
 """
 function reconstruction_gain(info::ScanInfo; ice=false, do_hamming_filter_z=true, kspace_window=default_kspace_window(info))
     # the outermost radius `get_radii` normalises to: nominal, (2n - 1) / 2 cycles per FOV, with ice=true

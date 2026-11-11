@@ -1,20 +1,12 @@
 """
     resize_grid(data, matrix_size)
 
-`data` (x, y, z, ...) resampled onto a `matrix_size = (nx, ny, nz)` grid covering the
-same FOV, by zero-filling or cutting k-space along each spatial dimension. Brings the
-coil weights or the CSI of a scan with the same FOV but another matrix onto this grid.
-Trailing dimensions (FID points, channels) are carried along.
-
-The grids are the ones `reconstruct` produces: in-plane the voxel centres lie symmetric
-about the FOV centre (half a voxel off it at an even size), along the partitions the FOV
-centre is voxel `n ÷ 2 + 1`, where `fft_slice_dim` puts it. Both hold at odd and even
-sizes, so an object keeps its position. At an even size the Nyquist term is split evenly
-between +n/2 and -n/2 when zero-filling and kept whole when cutting, so a real, centred
-object stays real and centred, and resizing up and back down returns the input.
-
-Image values are interpolated, not rescaled: a uniform image keeps its value, so the sum
-over voxels grows with the voxel count (k-space energy is not preserved).
+`data` (x, y, z, ...) on a `matrix_size = (nx, ny, nz)` grid of the same FOV, by zero-filling
+or cutting k-space along each spatial dimension; trailing dimensions are carried along. For
+coil weights or a CSI of a scan with the same FOV but another matrix.
+The grids are those `reconstruct` produces (in plane centred, along z the FOV centre on
+partition `n ÷ 2 + 1`), so an object keeps its position. Image values are interpolated, not
+rescaled: a uniform image keeps its value.
 """
 function resize_grid(data::AbstractArray, matrix_size)
     length(matrix_size) == 3 || throw(ArgumentError("matrix_size must be (nx, ny, nz), got $matrix_size"))
