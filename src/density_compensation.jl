@@ -86,3 +86,23 @@ function number_of_points_correction(info; ice=false)
         points_on_circle_ratio(info)
     end
 end
+
+"""
+    reconstruction_gain(info::ScanInfo; ice=false, do_hamming_filter_z=true, kspace_window=default_kspace_window(info))
+
+The factor `reconstruct` scales a spin density by before coil combination, with the keywords
+and defaults of `reconstruct` (`reconstruct_like_ICE` uses `ice=true`). In plane `1 / k_max^2`,
+`k_max` the outermost radius in 1/mm (the nominal one with `ice=true`), times the largest number
+of points on a circle with `ice=false`; along z the partition FOV and the z window at kz = 0.
+Only the ratio of two scans with the same in-plane FOV is meaningful, since the raw data also
+carry the receive gain. Not for density-weighted acquisitions.
+"""
+function reconstruction_gain(info::ScanInfo; ice=false, do_hamming_filter_z=true, kspace_window=default_kspace_window(info))
+    # the outermost radius `get_radii` normalises to: nominal, (2n - 1) / 2 cycles per FOV, with ice=true
+    k_max = (ice ? (2max_n_circles(info) - 1) / 2 : maximum(info[:radii]) * info[:n_frequency]) / info[:fov_readout]
+    points = ice ? 1 : info[:max_n_points_on_circle]
+    n_part = info[:n_part]
+    z_window = applies_z_apodization(do_hamming_filter_z, n_part) || applies_matlab_z_apodization(do_hamming_filter_z, n_part)
+    window_at_kz0 = z_window ? kspace_window_kernel_z(kspace_window, n_part)[n_part ÷ 2 + 1] : 1.0
+    return info[:fov_slice] * window_at_kz0 * points / k_max^2
+end
