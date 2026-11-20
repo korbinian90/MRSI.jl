@@ -1,5 +1,6 @@
 using TestItemRunner
 @testitem "read_data" begin
+    using MRSITwix
     file = "$(@__DIR__)/data/test.dat"
     info = read_scan_info(file)[:ONLINE]
 
@@ -44,6 +45,7 @@ end
 end
 
 @testitem "circles per partition: any layout reconstructs, gaps with a warning" setup = [ReadoutCopy] begin
+    using MRSITwix
     using Test: TestLogger
     using Logging
     base = read_scan_info("$(@__DIR__)/data/test.dat")[:ONLINE]   # 2D, circles 1 to 8

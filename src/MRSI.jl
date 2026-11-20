@@ -37,18 +37,10 @@ include("mrd/stream.jl")
 include("mrd/header.jl")
 include("mrd/read_write.jl")
 
-# raw file adapter
-include("twix/headers.jl")
-include("twix/read_headers.jl")
-include("twix/read_twix_protocol.jl")
-include("twix/scaninfo.jl")
-include("twix/entry_points.jl")
-
 export reconstruct, reconstruct_uncombined, reconstruct_like_ICE, reconstruct_deuterium, reconstruct_like_MATLAB_full,
     reconstruct_density_weighted, denoise_tmppca,
     write_provenance, reconstruction_plan,
-    read_scan_info, read_mrd, reconstruction_gain,
-    read_twix_protocol,
+    read_mrd, reconstruction_gain,
     coil_combine, coil_combine_weights, apply_coil_weights_and_combine, resize_grid, channel_mixing_matrix,
     combine_prescan, combine_patrefscan,
     build_patient_affine,

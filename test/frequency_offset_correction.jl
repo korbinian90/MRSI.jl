@@ -35,17 +35,19 @@ end
 end
 
 @testitem "the Larmor frequency override reaches the reconstruction" begin
+    using MRSITwix
     file = "$(@__DIR__)/data/test.dat"
     native = reconstruct(file)
-    scan_info = MRSI.read_scan_info(file)
+    scan_info = MRSITwix.read_scan_info(file)
     header_larmor = scan_info[:larmor_frequency]
     @test_logs (:warn, r"Larmor frequency overridden") match_mode = :any reconstruct(file; larmor_frequency=header_larmor)
     @test reconstruct(file; larmor_frequency=header_larmor) == native
 end
 
 @testitem "provenance records the override and whether lipids aliased" begin
+    using MRSITwix
     file = "$(@__DIR__)/data/test.dat"
-    header_larmor = MRSI.read_scan_info(file)[:larmor_frequency]
+    header_larmor = MRSITwix.read_scan_info(file)[:larmor_frequency]
 
     path = tempname() * ".json"
     reconstruct_like_ICE(file; provenance=path)

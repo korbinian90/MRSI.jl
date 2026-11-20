@@ -37,27 +37,29 @@ end
 end
 
 @testitem "density weighted: the Density selection of the raw protocol" begin
+    using MRSITwix
     using MRSI
     # byte 1 of alFree[4] is another selection
-    selection(value) = MRSI.density_selection(Dict("MeasYaps" => Dict("sWipMemBlock" => Dict("alFree" => [Dict(), Dict(), Dict(), Dict(), value]))))
+    selection(value) = MRSITwix.density_selection(Dict("MeasYaps" => Dict("sWipMemBlock" => Dict("alFree" => [Dict(), Dict(), Dict(), Dict(), value]))))
     @test selection(65792) == 0
     @test selection(769) == 1
     @test selection(20) == 20
     # the protocol text omits zero entries, so an absent one is weighted
     @test selection(Dict()) == 0
-    @test MRSI.density_selection(Dict("MeasYaps" => Dict())) == 0
+    @test MRSITwix.density_selection(Dict("MeasYaps" => Dict())) == 0
 
     # ASCCONV omits unset entries; the parser's padding must not read as a circle count
     prot = Dict()
-    MRSI.parse_ascconv!(prot, "sWipMemBlock.alFree[1] = 252\n")
+    MRSITwix.parse_ascconv!(prot, "sWipMemBlock.alFree[1] = 252\n")
     twix = Dict("MeasYaps" => prot)
-    @test isnothing(MRSI.wip_mem_block_free(twix, 1))
-    @test MRSI.wip_mem_block_free(twix, 2) == 252
-    @test isnothing(MRSI.wip_mem_block_free(twix, 59))
-    @test isnothing(MRSI.wip_mem_block_free(Dict("MeasYaps" => Dict()), 1))
+    @test isnothing(MRSITwix.wip_mem_block_free(twix, 1))
+    @test MRSITwix.wip_mem_block_free(twix, 2) == 252
+    @test isnothing(MRSITwix.wip_mem_block_free(twix, 59))
+    @test isnothing(MRSITwix.wip_mem_block_free(Dict("MeasYaps" => Dict()), 1))
 end
 
 @testitem "density weighted: values in the kz field alone are not density weighting" setup = [ReadoutCopy] begin
+    using MRSITwix
     using MRSI
     # equidistant multi-average scans were reconstructed as density weighted because
     # of what their sequence left in the kz field
@@ -149,8 +151,9 @@ end
 end
 
 @testitem "density weighted: rejects an unknown fov_shift_rotation" begin
+    using MRSITwix
     file = "$(@__DIR__)/data/test.dat"
-    info = MRSI.read_scan_info(file)[:ONLINE]
+    info = MRSITwix.read_scan_info(file)[:ONLINE]
     # test.dat is not density weighted, but the check runs first
     @test_throws ArgumentError MRSI.reconstruct_density_weighted(info; fov_shift_rotation=:bogus)
 end

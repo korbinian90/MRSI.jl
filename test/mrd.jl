@@ -1,6 +1,7 @@
 using TestItemRunner
 
 @testsnippet MRDStream begin
+    using MRSITwix
     using MRSI
     file = "$(@__DIR__)/data/test.dat"
     # the measurement information without its source: the file name and the sample handles
@@ -31,8 +32,9 @@ end
 end
 
 @testitem "MRD stream: a raw file reconstructs identically from its MRD stream" setup = [MRDStream] begin
-    raw = MRSI.read_scan_info(file)
-    mrd = MRSI.convert_to_mrd(file, joinpath(mktempdir(), "test.mrd"))
+    using MRSITwix
+    raw = MRSITwix.read_scan_info(file)
+    mrd = MRSITwix.convert_to_mrd(file, joinpath(mktempdir(), "test.mrd"))
     stream = MRSI.read_mrd(mrd)
     @test contents(stream) == contents(raw)
     @test all(h -> h.data isa MRSI.StreamData, stream[:ONLINE][:headers])
@@ -43,12 +45,13 @@ end
     @test reconstruct(stream) == reconstruct(raw)
     # from an IO the samples are read into memory
     memory = open(MRSI.read_mrd, mrd)
-    @test isnothing(memory[:filename]) && contents(memory) == contents(MRSI.read_scan_info(file))
+    @test isnothing(memory[:filename]) && contents(memory) == contents(MRSITwix.read_scan_info(file))
     @test memory[:ONLINE][:headers][1].data == samples(raw, :ONLINE)[1]
 end
 
 @testitem "MRD stream: the header parameters, optional and required" setup = [MRDStream] begin
-    parameters, _ = MRSI.read_measurement(file)
+    using MRSITwix
+    parameters, _ = MRSITwix.read_measurement(file)
     parameters[:protocol_n_circles] = nothing
     parameters[:sequence_file_name] = "a <name> & 'quotes'"
     parameters[:corrections] = Dict(:ONLINE => ["one: with a colon", "two"], :PATREFANDIMASCAN => ["three"])
@@ -67,7 +70,8 @@ end
 end
 
 @testitem "MRD stream: other messages are skipped, the end of the measurement is the flag" setup = [MRDStream] begin
-    parameters, readouts = MRSI.read_measurement(file)
+    using MRSITwix
+    parameters, readouts = MRSITwix.read_measurement(file)
     readouts = readouts[1:3]
     source = open(file)
     io = IOBuffer()

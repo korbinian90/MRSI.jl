@@ -29,6 +29,7 @@ end
 end
 
 @testitem "kspace window: :none is 1 everywhere and leaves the data unfiltered, bit for bit" setup = [PlanData] begin
+    using MRSITwix
     @test all(MRSI.kspace_window_filter(:none, r) === 1.0 for r in -0.6:0.1:0.6)
     for n in (1, 2, 5, 21)
         @test MRSI.kspace_window_kernel_z(:none, n) == ones(1, 1, n)
@@ -56,6 +57,7 @@ end
 end
 
 @testitem "kspace window: an unknown window is rejected" setup = [PlanData] begin
+    using MRSITwix
     info = read_scan_info(datfile)
     for bad in (:blackman, :Hann, "hann", nothing)
         @test_throws ArgumentError reconstruction_plan(:ice, info; kspace_window=bad)
@@ -73,6 +75,7 @@ end
 end
 
 @testitem "kspace window: Hamming is the default, bit for bit" setup = [PlanData] begin
+    using MRSITwix
     @test reconstruct(datfile) == reconstruct(datfile; kspace_window=:hamming)
     @test reconstruct_like_ICE(datfile)[:ONLINE] == reconstruct_like_ICE(datfile; kspace_window=:hamming)[:ONLINE]
 
@@ -126,6 +129,7 @@ end
 end
 
 @testitem "kspace window: the prescan coil reference is weighted with the chosen window" setup = [PlanData] begin
+    using MRSITwix
     online = read_scan_info(datfile)[:ONLINE]
     n = online[:n_frequency]
     window_matrix(window) = MRSI.resample_matrix(n, n, MRSI.position_in_plane, (s, m) -> MRSI.kspace_window_filter(window, s / m))

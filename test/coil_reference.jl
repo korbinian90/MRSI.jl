@@ -1,6 +1,7 @@
 using TestItemRunner
 
 @testsnippet CoilReferenceData begin
+    using MRSITwix
     using MRSI
     datfile = "$(@__DIR__)/data/test.dat"
 
@@ -21,6 +22,7 @@ using TestItemRunner
 end
 
 @testitem "the protocol's combination settings are read from the header" setup = [CoilReferenceData] begin
+    using MRSITwix
     info = read_scan_info(datfile)
     @test info[:coil_combine_setting] == 0              # absent alFree[5] is 0, auto
     @test info[:uncombined_images] === false
@@ -28,29 +30,30 @@ end
 end
 
 @testitem "the combination settings of the raw protocol" begin
+    using MRSITwix
     using MRSI
     twix(; free=Any[], meas=Dict(), yaps=Dict(), name="csi_fid_ViennaCrt") =
         Dict("MeasYaps" => merge(Dict("sWipMemBlock" => Dict("alFree" => free), "tSequenceFileName" => name), yaps),
              "Meas" => meas)
     alfree5(value) = Any[Dict(), Dict(), Dict(), Dict(), Dict(), value]
-    @test MRSI.coil_combine_setting(twix()) == 0
-    @test MRSI.coil_combine_setting(twix(; free=alfree5(2))) == 2
-    @test MRSI.coil_combine_setting(twix(; free=alfree5(0x80000001))) == 0x80000001
+    @test MRSITwix.coil_combine_setting(twix()) == 0
+    @test MRSITwix.coil_combine_setting(twix(; free=alfree5(2))) == 2
+    @test MRSITwix.coil_combine_setting(twix(; free=alfree5(0x80000001))) == 0x80000001
 
     # 1H scans acquired with DMI sequences wrote other values into alFree[5] and mean no combination
     backslash = Char(92)
     for name in ("fn_bs_dw_crt_v2", "%CustomerSeq%$(backslash)fn_bs_dw_crt_v2", "fn_csi_DMI_b", "C:/seq/fn_csi_DMI_b")
-        @test MRSI.coil_combine_setting(twix(; free=alfree5(0x80000001), name)) == 2
-        @test MRSI.coil_combine_setting(twix(; free=alfree5(3), name)) == 2
-        @test MRSI.coil_combine_setting(twix(; free=alfree5(1), name)) == 1
+        @test MRSITwix.coil_combine_setting(twix(; free=alfree5(0x80000001), name)) == 2
+        @test MRSITwix.coil_combine_setting(twix(; free=alfree5(3), name)) == 2
+        @test MRSITwix.coil_combine_setting(twix(; free=alfree5(1), name)) == 1
     end
-    @test MRSI.coil_combine_setting(twix(; free=alfree5(-1), name="fn_csi_but_not_the_family")) == -1
+    @test MRSITwix.coil_combine_setting(twix(; free=alfree5(-1), name="fn_csi_but_not_the_family")) == -1
 
     # an empty ucUncombImages is the default, a set one is read from either copy of the protocol
-    @test !MRSI.uncombined_images(twix(; meas=Dict("ucUncombImages" => Int64[])))
-    @test MRSI.uncombined_images(twix(; meas=Dict("ucUncombImages" => Int64[1])))
-    @test MRSI.uncombined_images(twix(; yaps=Dict("ucUncombImages" => 1)))
-    @test !MRSI.uncombined_images(twix(; yaps=Dict("ucUncombImages" => 0)))
+    @test !MRSITwix.uncombined_images(twix(; meas=Dict("ucUncombImages" => Int64[])))
+    @test MRSITwix.uncombined_images(twix(; meas=Dict("ucUncombImages" => Int64[1])))
+    @test MRSITwix.uncombined_images(twix(; yaps=Dict("ucUncombImages" => 1)))
+    @test !MRSITwix.uncombined_images(twix(; yaps=Dict("ucUncombImages" => 0)))
 end
 
 @testitem "coil_combine_mode: the four modes" begin
@@ -103,6 +106,7 @@ end
 end
 
 @testitem "the prescan is the coil reference on the MRSI grid, or for several channels resampled from a finer one" setup = [CoilReferenceData] begin
+    using MRSITwix
     online = read_scan_info(datfile)[:ONLINE]
     n = online[:n_frequency]
     problem(prescan, mrsi=online; n_channels=1) = MRSI.prescan_choice_problem(

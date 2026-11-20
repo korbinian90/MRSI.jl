@@ -156,6 +156,7 @@ end
 end
 
 @testitem "frequency drift: options of the navigator fit on a measurement" setup = [DriftNavigators] begin
+    using MRSITwix
     f_water = [40.0, 42.0, 41.0, 43.0, 44.0, 50.0, 60.0, 70.0]
     navigators = [navigator(larmor_3T; strong=26, f_water=f, lipid=0.5, seed=1) for f in f_water]
     let
@@ -195,7 +196,7 @@ end
         @test_nowarn MRSI.check_frequency_drift_options(; correction, estimator=:summed_power, reference=:first_navigators)
     end
     # refused before the data are touched
-    info = MRSI.read_scan_info("$(@__DIR__)/data/test.dat")
+    info = MRSITwix.read_scan_info("$(@__DIR__)/data/test.dat")
     @test_throws ArgumentError MRSI.handle_prescans(info; frequency_drift_estimator=:peak)
     # the mode used stays among the options, which is where the provenance reads it
     @test MRSI.handle_prescans(info)[:frequency_drift_correction] == :per_circle

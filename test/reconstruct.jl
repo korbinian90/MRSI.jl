@@ -1,13 +1,15 @@
 using TestItemRunner
 @testitem "reconstruct" begin
+    using MRSITwix
     file = "$(@__DIR__)/data/test.dat"
     image = reconstruct(file)
     @test size(image) == (16, 16, 1, 144)
 end
 
 @testitem "reconstruct_like_ICE hands the prescan over without the Hamming windows" begin
+    using MRSITwix
     file = "$(@__DIR__)/data/test.dat"
-    info = MRSI.read_scan_info(file)
+    info = MRSITwix.read_scan_info(file)
     # test.dat has no prescan of its own, so its water reference stands in for one
     with_prescan = MRSI.MeasurementInfo(Dict(:ONLINE => info[:ONLINE], :PATREFSCAN => info[:PATREFSCAN], :PATREFANDIMASCAN => info[:PATREFSCAN]))
     kw = (; do_noise_decorrelation=false, n_compressed_coils=0)
@@ -25,8 +27,9 @@ end
 end
 
 @testitem "reconstruct_like_ICE combines with the prescan, which stays unfiltered towards FIRE" begin
+    using MRSITwix
     file = "$(@__DIR__)/data/test.dat"
-    info = MRSI.read_scan_info(file)
+    info = MRSITwix.read_scan_info(file)
     # a measurement without a PATREFSCAN, whose prescan is the scan itself
     without_patref = MRSI.MeasurementInfo(Dict(:ONLINE => info[:ONLINE], :PATREFANDIMASCAN => info[:ONLINE]))
     kw = (; do_noise_decorrelation=false, n_compressed_coils=0)
@@ -55,8 +58,9 @@ end
 end
 
 @testitem "reconstruct without a PATREFSCAN passes a single channel on and refuses several" begin
+    using MRSITwix
     file = "$(@__DIR__)/data/test.dat"
-    scan_info = MRSI.read_scan_info(file)
+    scan_info = MRSITwix.read_scan_info(file)
     online_only = MRSI.MeasurementInfo(Dict(:ONLINE => scan_info[:ONLINE]))
 
     # one channel needs no coil reference: its data come back unchanged, not weighted by themselves
@@ -107,8 +111,9 @@ end
 end
 
 @testitem "reconstruct with externally supplied coil-combine weights" begin
+    using MRSITwix
     file = "$(@__DIR__)/data/test.dat"
-    scan_info = MRSI.read_scan_info(file)
+    scan_info = MRSITwix.read_scan_info(file)
     online_only = MRSI.MeasurementInfo(Dict(:ONLINE => scan_info[:ONLINE]))
 
     uncombined = MRSI.reconstruct_repetition(online_only, 1; combine=false)
@@ -127,16 +132,18 @@ end
 end
 
 @testitem "reconstruct_uncombined passes a failure on" begin
+    using MRSITwix
     file = "$(@__DIR__)/data/test.dat"
-    scan_info = MRSI.read_scan_info(file)
+    scan_info = MRSITwix.read_scan_info(file)
 
     # an integer array cannot hold the complex samples
     @test_throws Exception MRSI.reconstruct_uncombined(scan_info; scans=[:PATREFSCAN], datatype=Int)
 end
 
 @testitem "lipid_decon without a PATREFSCAN needs a brain_mask" begin
+    using MRSITwix
     file = "$(@__DIR__)/data/test.dat"
-    scan_info = MRSI.read_scan_info(file)
+    scan_info = MRSITwix.read_scan_info(file)
     online_only = MRSI.MeasurementInfo(Dict(:ONLINE => scan_info[:ONLINE]))
 
     @test_throws ArgumentError MRSI.reconstruct_repetition(online_only, 1; lipid_decon=:L2)
@@ -164,13 +171,14 @@ end
 end
 
 @testitem "reconstruct_deuterium preserves detected gyromagnetic ratio by default" begin
+    using MRSITwix
     # a 1H phantom through this path came out as a blurred blob: forcing the 2H ratio
     # shrinks every k-space radius by a factor of 6.5
     file = "$(@__DIR__)/data/test.dat"
-    reference = MRSI.read_scan_info(file)[:ONLINE]
+    reference = MRSITwix.read_scan_info(file)[:ONLINE]
     @test MRSI.gyromagnetic_ratio(reference) == MRSI.GYRO_MAGNETIC_RATIO_OVER_TWO_PI
 
-    info = MRSI.read_scan_info(file)
+    info = MRSITwix.read_scan_info(file)
     csi = MRSI.reconstruct_deuterium(info)[:ONLINE][1]
     @test MRSI.gyromagnetic_ratio(info[:ONLINE]) == MRSI.GYRO_MAGNETIC_RATIO_OVER_TWO_PI
     @test info[:ONLINE][:radii] == reference[:radii]
@@ -184,14 +192,15 @@ end
 end
 
 @testitem "reconstruct_deuterium density_weighted overrides the detection" begin
+    using MRSITwix
     file = "$(@__DIR__)/data/test.dat"
-    @test !MRSI.is_density_weighted(MRSI.read_scan_info(file)[:ONLINE])
+    @test !MRSI.is_density_weighted(MRSITwix.read_scan_info(file)[:ONLINE])
 
     auto = MRSI.reconstruct_deuterium(file)[:ONLINE][1]
     @test MRSI.reconstruct_deuterium(file; density_weighted=false)[:ONLINE][1] == auto
 
     # the density-weighted path skips the density compensation and the Hamming filter
-    forced = MRSI.reconstruct_deuterium(MRSI.read_scan_info(file); density_weighted=true)[:ONLINE][1]
+    forced = MRSI.reconstruct_deuterium(MRSITwix.read_scan_info(file); density_weighted=true)[:ONLINE][1]
     @test size(forced) == size(auto)
     @test forced != auto
 
@@ -203,8 +212,9 @@ end
 end
 
 @testitem "fov_shift_rotation defaults to :siemens and is passed on" begin
+    using MRSITwix
     file = "$(@__DIR__)/data/test.dat"
-    scan_info = MRSI.read_scan_info(file)
+    scan_info = MRSITwix.read_scan_info(file)
     online_only = MRSI.MeasurementInfo(Dict(:ONLINE => scan_info[:ONLINE]))
     scan_info[:slice_normal] = [0.10411584125907071, 0.9891004919611717, 0.10411584125907071]  # oblique
     scan_info[:in_plane_rotation] = 0.3
@@ -218,8 +228,9 @@ end
 end
 
 @testitem "unknown fov_shift_rotation throws an ArgumentError up front" begin
+    using MRSITwix
     file = "$(@__DIR__)/data/test.dat"
-    scan_info = MRSI.read_scan_info(file)
+    scan_info = MRSITwix.read_scan_info(file)
     online_only = MRSI.MeasurementInfo(Dict(:ONLINE => scan_info[:ONLINE]))
 
     # not a TaskFailedException from inside the threaded loop
@@ -228,7 +239,8 @@ end
 end
 
 @testitem "reconstruct_like_MATLAB_full defaults to fov_shift_rotation=:matlab_legacy" begin
-    scan_info = MRSI.read_scan_info("$(@__DIR__)/data/test.dat")
+    using MRSITwix
+    scan_info = MRSITwix.read_scan_info("$(@__DIR__)/data/test.dat")
     scan_info[:slice_normal] = [0.10411584125907071, 0.9891004919611717, 0.10411584125907071]
     scan_info[:in_plane_rotation] = 0.3
 

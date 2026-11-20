@@ -96,6 +96,7 @@ end
 end
 
 @testitem "the resampled transform is the transform onto the circle's grid, then the resample" begin
+    using MRSITwix
     using MRSI
     info = read_scan_info("$(@__DIR__)/data/test.dat")[:ONLINE]
     circle = MRSI.sort_into_circles(info)[end]
@@ -113,6 +114,7 @@ end
 end
 
 @testitem "the prescan coil reference, on the MRSI grid and resampled onto it" setup = [ReadoutCopy] begin
+    using MRSITwix
     using MRSI, LinearAlgebra
     file = "$(@__DIR__)/data/test.dat"
     online = read_scan_info(file)[:ONLINE]
@@ -209,6 +211,7 @@ end
 end
 
 @testitem "weights taken from a file reproduce the reconstruction's own combination" begin
+    using MRSITwix
     using MRSI
     file = "$(@__DIR__)/data/test.dat"
 
@@ -233,6 +236,7 @@ end
 end
 
 @testitem "channel_mixing_matrix is the mixing the reconstruction applies" begin
+    using MRSITwix
     using MRSI
     file = "$(@__DIR__)/data/test.dat"
     mixing = channel_mixing_matrix(file)

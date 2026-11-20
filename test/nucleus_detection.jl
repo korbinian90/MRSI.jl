@@ -11,6 +11,7 @@ end
 end
 
 @testitem "nucleus detection: the raw protocol gives the field, 0 where it has none" begin
+    using MRSITwix
     using MRSI
     # the protocol fields the general parameters read, with the nominal B0 present or not
     function protocol_twix(; b0=nothing)
@@ -29,6 +30,6 @@ end
                 "sKSpace" => Dict{String,Any}("lPhaseEncodingLines" => 16),
                 "tSequenceFileName" => "csi_fid"))
     end
-    @test MRSI.create_general_dict_from_twix(protocol_twix(; b0=6.98093605042))[:nominal_b0] == 6.98093605042
-    @test MRSI.create_general_dict_from_twix(protocol_twix())[:nominal_b0] == 0
+    @test MRSITwix.create_general_dict_from_twix(protocol_twix(; b0=6.98093605042))[:nominal_b0] == 6.98093605042
+    @test MRSITwix.create_general_dict_from_twix(protocol_twix())[:nominal_b0] == 0
 end

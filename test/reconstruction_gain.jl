@@ -1,10 +1,11 @@
 using TestItemRunner
 
 @testitem "reconstruction_gain gives the ratio of two scans of the same FOV" begin
+    using MRSITwix
     using MRSI
     import MRSI: sort_into_circles, read_first_kspace_coordinate_normalized, construct_circle_coordinates,
                  density_compensation!, fourier_transform, ScanInfo, read_radii
-    info = MRSI.read_scan_info("$(@__DIR__)/data/test.dat")[:ONLINE]
+    info = MRSITwix.read_scan_info("$(@__DIR__)/data/test.dat")[:ONLINE]
 
     # the same acquisition on a coarser matrix: the inner circles of the same FOV
     function coarser(info, n)
@@ -48,9 +49,10 @@ using TestItemRunner
 end
 
 @testitem "reconstruction_gain takes the z window of kspace_window" begin
+    using MRSITwix
     using MRSI
     import MRSI: ScanInfo, kspace_window_kernel_z
-    info = MRSI.read_scan_info("$(@__DIR__)/data/test.dat")[:ONLINE]
+    info = MRSITwix.read_scan_info("$(@__DIR__)/data/test.dat")[:ONLINE]
     # an even slab, where the window at kz = 0 is below 1
     slab = ScanInfo(deepcopy(info.general), deepcopy(info.individual))
     slab[:n_part] = 4

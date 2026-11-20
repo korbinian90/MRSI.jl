@@ -61,6 +61,7 @@ end
 end
 
 @testitem "reconstruct with lipid_decon=:L1" begin
+    using MRSITwix
     file = "$(@__DIR__)/data/test.dat"
     image = reconstruct(file; lipid_decon=:L1)
     @test size(image) == (16, 16, 1, 144)
@@ -170,6 +171,7 @@ end
 end
 
 @testitem "reconstruct with lipid_decon=:L2" begin
+    using MRSITwix
     using LinearAlgebra
     file = "$(@__DIR__)/data/test.dat"
     plain = reconstruct(file)
@@ -181,6 +183,7 @@ end
 end
 
 @testitem "reconstruct_like_ICE with lipid_decon=:L2" begin
+    using MRSITwix
     using LinearAlgebra
     file = "$(@__DIR__)/data/test.dat"
     plain = reconstruct_like_ICE(file)[:ONLINE][1]

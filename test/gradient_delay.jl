@@ -1,6 +1,7 @@
 using TestItemRunner
 
 @testitem "gradient delay: the protocol switch decides, for 1H and 2H alike" begin
+    using MRSITwix
     file = "$(@__DIR__)/data/test.dat"
     info = read_scan_info(file)
     @test info[:protocol_do_grad_delay_correction]

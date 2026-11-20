@@ -1,8 +1,9 @@
 """
     csi = reconstruct(scan_info::MeasurementInfo; datatype=ComplexF32, mmap=:auto, combine=true, ref_point_for_combine=5, do_noise_decorrelation=:auto, zero_fill=false, lipid_decon=nothing, do_hamming_filter_z=true, ice=false, do_fov_shift=true, do_freq_cor=true, do_dens_comp=true, do_hamming_filter=true, conj_in_beginning=true, gradient_delay_us=[12.42+10.27im, 12.38+10.75im, 10.14+8.99im])
 
-Reconstructs a CRT-MRSI measurement. A raw file is read by `reconstruct(filename; options...)`, which also takes the
-options of `read_scan_info`.
+Reconstructs a CRT-MRSI measurement, for example `reconstruct(read_mrd(filename))` for an MRD stream file. The raw
+file adapter package adds `reconstruct(filename; options...)` for raw files, which also takes the options of its
+`read_scan_info`.
 
 Set `mmap` to `:auto` (default: map to a temporary file if the array does not fit into free memory), `false` (RAM), `true` (always map), or a folder for the temporary file.
 Set `datatype` to the desired output type (default: `ComplexF32`).

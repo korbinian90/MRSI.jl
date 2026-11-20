@@ -152,21 +152,22 @@ end
 end
 
 @testitem "incomplete repetition: a file that ends without ACQEND, or inside a scan" begin
+    using MRSITwix
     using MRSI, Logging
     file = "$(@__DIR__)/data/test.dat"
-    headers, ended = MRSI.read_scan_headers_with_end(file)
+    headers, ended = MRSITwix.read_scan_headers_with_end(file)
     online = headers[:ONLINE]
     @test ended
-    @test length(MRSI.read_scan_headers(file)[:ONLINE]) == length(online)
+    @test length(MRSITwix.read_scan_headers(file)[:ONLINE]) == length(online)
     @test read_scan_info(file)[:ended_regularly]
 
     # where each scan starts, up to and including the ACQEND scan
     starts = open(file) do io
-        next = MRSI.read_scan_positions!(io)[1]
+        next = MRSITwix.read_scan_positions!(io)[1]
         starts = Int[]
         while true
             seek(io, next)
-            head, after = read(io, MRSI.ScanHeaderVD)
+            head, after = read(io, MRSITwix.ScanHeaderVD)
             push!(starts, next)
             head.mask[1] && return starts
             next = after
@@ -178,7 +179,7 @@ end
 
     # all scans but no ACQEND: the repetition is complete and kept, the measurement did not end regularly
     write(cut, read(file, acqend))
-    @test !MRSI.read_scan_headers_with_end(cut)[2]
+    @test !MRSITwix.read_scan_headers_with_end(cut)[2]
     info = @test_logs (:warn, r"did not end regularly.*after repetition 1 held all 8 circles") match_mode = :any read_scan_info(cut)
     @test !info[:ended_regularly] && length(info[:ONLINE][:headers]) == length(online)
 
@@ -187,7 +188,7 @@ end
     bytes = read(file)
     set_counter!(bytes, acqend, 80506)
     write(cut, bytes)
-    @test !MRSI.read_scan_headers_with_end(cut)[2]
+    @test !MRSITwix.read_scan_headers_with_end(cut)[2]
 
     # scans with counter 0 (synchronisation data) do not count: shift the counters after the 5th scan
     bytes = read(file)
@@ -196,18 +197,18 @@ end
     end
     set_counter!(bytes, starts[5], 0)
     write(cut, bytes)
-    @test MRSI.read_scan_headers_with_end(cut)[2]
+    @test MRSITwix.read_scan_headers_with_end(cut)[2]
 
     # a file cut inside the ACQEND scan, or inside the header of an imaging scan, ends there
     write(cut, read(file, acqend + 176))
-    @test !MRSI.read_scan_headers_with_end(cut)[2]
+    @test !MRSITwix.read_scan_headers_with_end(cut)[2]
     write(cut, read(file, online[10].data_position[1] - 192 + 160))
-    cut_headers, cut_ended = MRSI.read_scan_headers_with_end(cut)
+    cut_headers, cut_ended = MRSITwix.read_scan_headers_with_end(cut)
     @test !cut_ended && length(cut_headers[:ONLINE]) == 9
 
     # cut inside the data of the 10th imaging scan: that scan was never acquired completely
     write(cut, read(file, online[10].data_position[1] + 100))
-    cut_headers, cut_ended = MRSI.read_scan_headers_with_end(cut)
+    cut_headers, cut_ended = MRSITwix.read_scan_headers_with_end(cut)
     @test !cut_ended && length(cut_headers[:ONLINE]) == 9
 
     # the last imaging scan missing, regular ACQEND: the outermost circle is incomplete but keeps its radius

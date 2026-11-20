@@ -203,6 +203,7 @@ end
 end
 
 @testsnippet FovShiftEndToEnd begin
+    using MRSITwix
     using LinearAlgebra
     using Rotations
 
@@ -225,7 +226,7 @@ end
     peak_index(image) = (p = argmax(abs.(image)); [p[1] - 1.0, p[2] - 1.0])  # 0-indexed
 
     # circles sorted at test.dat's own grid; point_image sets the output grid size
-    info0 = MRSI.read_scan_info("$(@__DIR__)/data/test.dat")
+    info0 = MRSITwix.read_scan_info("$(@__DIR__)/data/test.dat")
     on0 = info0[:ONLINE]
     circles0 = MRSI.sort_into_circles(on0, 1)
 

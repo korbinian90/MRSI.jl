@@ -1,6 +1,7 @@
 using TestItemRunner
 
 @testsnippet PlanData begin
+    using MRSITwix
     using MRSI
     datfile = "$(@__DIR__)/data/test.dat"
 end
@@ -23,6 +24,7 @@ end
 end
 
 @testitem "plan: resolves the measurement, not just the options" setup = [PlanData] begin
+    using MRSITwix
     info = read_scan_info(datfile)
     plan = reconstruction_plan(:ice, info)
 
@@ -46,6 +48,7 @@ end
 end
 
 @testitem "plan: the 2H route is 2H whatever the caller asks" setup = [PlanData] begin
+    using MRSITwix
     info = read_scan_info(datfile)
     plan = reconstruction_plan(:deuterium, info; combine=true, lipid_decon=:L2,
                                do_noise_decorrelation=true)
@@ -59,6 +62,7 @@ end
 end
 
 @testitem "plan: density weighting overrides the apodization options" setup = [PlanData, ReadoutCopy] begin
+    using MRSITwix
     info = read_scan_info(datfile)
 
     # the bundled dat is equidistant, so the options are honoured
@@ -98,6 +102,7 @@ end
 end
 
 @testitem "plan: refuses combinations that would fail deeper in" setup = [PlanData] begin
+    using MRSITwix
     info = read_scan_info(datfile)
 
     @test_throws ArgumentError reconstruction_plan(:ice, info; combine_method=:nonsense)
@@ -139,6 +144,7 @@ end
 end
 
 @testitem "plan: RECON_DEFAULTS still match the real defaults" setup = [PlanData] begin
+    using MRSITwix
     # the plan reports these for options the caller never passed, so passing them
     # explicitly has to leave the reconstruction bit-identical
     @test reconstruct(datfile) == reconstruct(datfile; MRSI.RECON_DEFAULTS...)

@@ -1,13 +1,14 @@
 using TestItemRunner
 
 @testsnippet KSpaceWindowSlot begin
+    using MRSITwix
     using MRSI
     datfile = "$(@__DIR__)/data/test.dat"   # grid 16, 8 circles, equidistant, states no window
-    slot = MRSI.KSPACE_WINDOW_SLOT
+    slot = MRSITwix.KSPACE_WINDOW_SLOT
 
     # alICEProgramPara as read_twix_protocol returns it, `values` counted from 0
     protocol(values=Dict{Int,Int}(); n=38) = Dict("Meas" => Dict("alICEProgramPara" => [get(values, i, 0) for i in 0:n-1]))
-    ascconv(text) = Dict("Meas" => MRSI.parse_buffer("### ASCCONV BEGIN ###\n$text\n### ASCCONV END ###\n"))
+    ascconv(text) = Dict("Meas" => MRSITwix.parse_buffer("### ASCCONV BEGIN ###\n$text\n### ASCCONV END ###\n"))
 
     # a scan of grid 16 with a circle count alFree[0], the card's Density selection and a stated window
     function scan(; circles=8, selection=1, window=nothing)
@@ -69,21 +70,22 @@ using TestItemRunner
 end
 
 @testitem "kspace window slot: the slot states the window, 0 or absent leaves it to the card" setup = [KSpaceWindowSlot] begin
-    @test MRSI.KSPACE_WINDOW_FIELD == "alICEProgramPara[$slot]"
-    @test isnothing(MRSI.stated_kspace_window(protocol()))
-    @test MRSI.stated_kspace_window(protocol(Dict(slot => 1))) === :none
-    @test MRSI.stated_kspace_window(protocol(Dict(slot => 2))) === :hamming
-    @test MRSI.stated_kspace_window(protocol(Dict(slot => 3))) === :hann
+    using MRSITwix
+    @test MRSITwix.KSPACE_WINDOW_FIELD == "alICEProgramPara[$slot]"
+    @test isnothing(MRSITwix.stated_kspace_window(protocol()))
+    @test MRSITwix.stated_kspace_window(protocol(Dict(slot => 1))) === :none
+    @test MRSITwix.stated_kspace_window(protocol(Dict(slot => 2))) === :hamming
+    @test MRSITwix.stated_kspace_window(protocol(Dict(slot => 3))) === :hann
     # the neighbouring slots do not count
-    @test isnothing(MRSI.stated_kspace_window(protocol(Dict(slot - 1 => 2, slot + 1 => 3))))
+    @test isnothing(MRSITwix.stated_kspace_window(protocol(Dict(slot - 1 => 2, slot + 1 => 3))))
 
     # a short array, none at all, and the slot omitted from the protocol text (the parser pads the gaps)
-    @test isnothing(MRSI.stated_kspace_window(protocol(; n=slot)))
-    @test isnothing(MRSI.stated_kspace_window(Dict("Meas" => Dict())))
+    @test isnothing(MRSITwix.stated_kspace_window(protocol(; n=slot)))
+    @test isnothing(MRSITwix.stated_kspace_window(Dict("Meas" => Dict())))
     sparse = ascconv("alICEProgramPara[6] = 50\nalICEProgramPara[$(slot + 5)] = 5")
     @test !(sparse["Meas"]["alICEProgramPara"][slot+1] isa Real)
-    @test isnothing(MRSI.stated_kspace_window(sparse))
-    @test MRSI.stated_kspace_window(ascconv("alICEProgramPara[$slot] = 3")) === :hann
+    @test isnothing(MRSITwix.stated_kspace_window(sparse))
+    @test MRSITwix.stated_kspace_window(ascconv("alICEProgramPara[$slot] = 3")) === :hann
 
     # the scan info carries it
     @test isnothing(read_scan_info(datfile)[:ONLINE][:protocol_kspace_window])
@@ -95,8 +97,9 @@ end
 end
 
 @testitem "kspace window slot: any other value is an error" setup = [KSpaceWindowSlot] begin
+    using MRSITwix
     for value in (4, 5, 9, -1, 255)
-        @test_throws Regex("alICEProgramPara\\[$slot\\] = $value is not a k-space window \\(0 not set, 1 off, 2 Hamming, 3 Hann\\)") MRSI.stated_kspace_window(protocol(Dict(slot => value)))
+        @test_throws Regex("alICEProgramPara\\[$slot\\] = $value is not a k-space window \\(0 not set, 1 off, 2 Hamming, 3 Hann\\)") MRSITwix.stated_kspace_window(protocol(Dict(slot => value)))
     end
     file = patched_file(Dict(slot => '4'))
     @test_throws Regex("alICEProgramPara\\[$slot\\] = 4 is not a k-space window") read_scan_info(file)
@@ -121,6 +124,7 @@ end
 end
 
 @testitem "kspace window slot: Hamming or Hann with a density-weighted circle count warns, and raises when strict" setup = [KSpaceWindowSlot] begin
+    using MRSITwix
     for (window, name) in ((:hamming, "Hamming"), (:hann, "Hann"))
         message = "The protocol states the $name window of equidistant sampling, but its circle count 31 is not half the grid of 16"
         weighted = scan(; circles=31, window)
@@ -146,6 +150,7 @@ end
 end
 
 @testitem "kspace window slot: each stated window reconstructs as that window's option, on the equidistant path" setup = [KSpaceWindowSlot] begin
+    using MRSITwix
     files = Dict(code => patched_file(Dict(slot => Char('0' + code))) for code in 1:3)
     ice(f; kw...) = reconstruct_like_ICE(f; kw...)[:ONLINE]
     card = ice(datfile)
@@ -164,6 +169,7 @@ end
 end
 
 @testitem "kspace window slot: every reconstruction entry point takes the stated window" setup = [KSpaceWindowSlot] begin
+    using MRSITwix
     hann_file = patched_file(Dict(slot => '3'))
     online(file) = read_scan_info(file)[:ONLINE]
 
@@ -193,6 +199,7 @@ end
 end
 
 @testitem "kspace window slot: on the density-weighted path a stated Hamming or Hann applies in plane, off is the card's" setup = [KSpaceWindowSlot] begin
+    using MRSITwix
     # test.dat as a density-weighted protocol of 9 circles, once from the card and once with a stated window
     card = changed(; protocol_n_circles=9, density_selection=0)
     stated(window) = changed(; protocol_n_circles=9, protocol_kspace_window=window)
@@ -210,6 +217,7 @@ end
 end
 
 @testitem "kspace window slot: the plan resolves the window and names where it came from" setup = [KSpaceWindowSlot] begin
+    using MRSITwix
     field = MRSI.STATED_WINDOW_SOURCE
     card = reconstruction_plan(:ice, read_scan_info(datfile))
     @test (card.kspace_window, card.kspace_window_source, card.do_hamming_filter) == (:hamming, MRSI.DENSITY_SELECTION_SOURCE, true)
@@ -235,6 +243,7 @@ end
 end
 
 @testitem "kspace window slot: the provenance names the field the window came from" setup = [KSpaceWindowSlot] begin
+    using MRSITwix
     record(f, info; kw...) = mktemp() do path, io
         close(io)
         f(info; provenance=path, kw...)

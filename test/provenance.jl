@@ -1,6 +1,7 @@
 using TestItemRunner
 
 @testsnippet ProvenanceData begin
+    using MRSITwix
     using MRSI
 
     datfile = "$(@__DIR__)/data/test.dat"
@@ -35,6 +36,7 @@ end
 end
 
 @testitem "provenance: environment and citations" setup = [ProvenanceData] begin
+    using MRSITwix
     software = MRSI.software_info()
     @test Dict(software)["Name"] == "MRSI.jl"
     @test Dict(software)["Version"] == "0.1.0"
@@ -61,12 +63,14 @@ end
 end
 
 @testitem "provenance: RECON_DEFAULTS match the real defaults" setup = [ProvenanceData] begin
+    using MRSITwix
     # the record reports these for options the caller never passed, so passing
     # them explicitly has to leave the reconstruction bit-identical
     @test reconstruct(datfile) == reconstruct(datfile; MRSI.RECON_DEFAULTS...)
 end
 
 @testitem "provenance: sidecar written by reconstruct_like_ICE" setup = [ProvenanceData] begin
+    using MRSITwix
     path = tempname() * ".json"
     reconstruct_like_ICE(datfile; provenance=path)
     json = read(path, String)
@@ -90,6 +94,7 @@ end
 end
 
 @testitem "provenance: skipped steps are recorded with a reason" setup = [ProvenanceData] begin
+    using MRSITwix
     path = tempname() * ".json"
     reconstruct_like_ICE(datfile; combine=false, provenance=path)
     json = read(path, String)
@@ -114,6 +119,7 @@ end
 end
 
 @testitem "provenance: apodization reports what ran, not what was asked" setup = [ProvenanceData] begin
+    using MRSITwix
     path = tempname() * ".json"
     reconstruct_like_ICE(datfile; provenance=path)
     json = read(path, String)
@@ -125,6 +131,7 @@ end
 end
 
 @testitem "provenance: optional prescans are reported as skipped, with the reason" setup = [ProvenanceData] begin
+    using MRSITwix
     info = read_scan_info(datfile)
     online = MRSI.MeasurementInfo(Dict(:ONLINE => info[:ONLINE]))
 
@@ -140,6 +147,7 @@ end
 end
 
 @testitem "provenance: the coil reference is named" setup = [ProvenanceData] begin
+    using MRSITwix
     info = read_scan_info(datfile)
     with_prescan = MRSI.MeasurementInfo(Dict(:ONLINE => info[:ONLINE], :PATREFANDIMASCAN => info[:ONLINE]))
     online_only = MRSI.MeasurementInfo(Dict(:ONLINE => info[:ONLINE]))
@@ -157,6 +165,7 @@ end
 end
 
 @testitem "provenance: FOV shift step names the rotation mode" setup = [ProvenanceData] begin
+    using MRSITwix
     info = read_scan_info(datfile)
     for mode in (:siemens, :matlab_legacy)
         plan = reconstruction_plan(:ice, info; fov_shift_rotation=mode)
@@ -167,6 +176,7 @@ end
 end
 
 @testitem "provenance: the apodization step names the window that ran" setup = [ProvenanceData] begin
+    using MRSITwix
     info = read_scan_info(datfile)
     online = info[:ONLINE]
     three_d = MRSI.MeasurementInfo(Dict(:ONLINE => MRSI.ScanInfo(online.general, merge(online.individual, Dict(:n_part => 5)))))
@@ -190,6 +200,7 @@ end
 end
 
 @testitem "provenance: the sidecar records the window option" setup = [ProvenanceData] begin
+    using MRSITwix
     record(; kw...) = mktemp() do path, io
         close(io)
         reconstruct_like_ICE(datfile; provenance=path, kw...)
