@@ -171,6 +171,8 @@ Identify the input file. `hash=false` records size and modification time only,
 which is enough to notice a swapped file; `hash=true` adds a SHA-256 at the cost
 of reading the whole DAT, seconds per GB.
 """
+# a measurement streamed from memory has no input file
+input_info(::Nothing; hash=false) = nothing
 function input_info(path; hash=false)
     info = obj("Filename" => basename(path), "Path" => abspath(path))
     try
