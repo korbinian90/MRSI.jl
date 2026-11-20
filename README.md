@@ -4,7 +4,8 @@ Package for CRT MRSI reconstruction with low RAM requirement.
 
 ## Implemented steps
 
-- Reading from Siemens DAT file
+- Reading MRD streams of the [acquisition schema](docs/acquisition_schema.md) (core) and Siemens DAT files (the
+  adapter package MRSITwix in `lib/MRSITwix`)
 - Coil Compression with reference prescan (PATREFANDIMASCAN)
 - Noise Decorrelation (NOISADJSCAN)
 - FOV Shift
@@ -30,6 +31,12 @@ julia> ] # enters the package manager
 
 The quotes are needed because the URL contains `@`. All dependencies install automatically.
 
+DAT files need the adapter package MRSITwix from the same repository, added after MRSI:
+
+```julia-repl
+julia> import Pkg; Pkg.add(url="git@github.com:korbinian90/MRSI.jl.git", subdir="lib/MRSITwix")
+```
+
 Julia ships its own git client, which does not always find an ssh-agent or an ed25519 key. If the clone fails, tell it to use yours instead and repeat the `add`:
 
 ```julia-repl
@@ -45,7 +52,7 @@ There are no releases yet, so this tracks the `main` branch. `pkg> update MRSI` 
 It is recommended to use [Julia with VS Code](https://code.visualstudio.com/docs/languages/julia#_getting-started).
 
 ```julia
-using MRSI
+using MRSI, MRSITwix # MRSITwix adds the DAT file methods of reconstruct, reconstruct_like_ICE, ...
 dat_file = "path-to-dat-file/file.dat"
 image = reconstruct(dat_file)
 
@@ -57,6 +64,10 @@ info[:ONLINE][:dwelltime]
 twix = read_twix_protocol(dat_file)
 twix["MeasYaps"]["sKSpace"]["lBaseResolution"]
 twix["Meas"]["alICEProgramPara"][20] # 1-based indexing in julia, corresponds to entry 19 in xbuilder
+
+# a DAT file as an MRD stream file; the core reconstructs that without MRSITwix
+convert_to_mrd(dat_file, "path-to-file/file.mrd")
+image = reconstruct(read_mrd("path-to-file/file.mrd"))
 ```
 
 Saving to NIfTI
@@ -117,7 +128,7 @@ Several channels without any of these are an error, as ICE reconstructs no MRSI 
 ## k-space window
 
 A sequence states the k-space window in one ICE program slot, `alICEProgramPara[KSPACE_WINDOW_SLOT]`
-(counted from 0; the constant is in `src/scaninfo.jl`), and ICE reads it by the same rule:
+(counted from 0; the constant is in `lib/MRSITwix/src/scaninfo.jl`), and ICE reads it by the same rule:
 
 | value | window |
 |---|---|
@@ -156,11 +167,11 @@ reconstruction warns; the correction then has no valid value for those navigator
 ## Noise spectrum
 
 `MRSI.noise_spectrum(read_scan_info(dat_file))` is the mean spectrum of the raw noise readouts (NOISADJSCAN), at
-the protocol vector size; `MRSI.noise_spectrum_frequencies(n)` gives its axis in Hz from the carrier. Each readout
+the protocol vector size; `MRSI.noise_spectrum_frequencies(n, scan_info)` gives its axis in Hz from the carrier. Each readout
 of every channel is cut into consecutive segments of that length (rectangular window, no overlap, the remainder
 dropped), and the spectrum is the square root of the mean `abs2` of their centred FFTs, in raw ADC units. The noise
-ADC dwell (`MRSI.NOISE_DWELLTIME_NS`, 10 us) is a constant of the sequence. A measurement without noise readouts
-gives `nothing`.
+ADC dwell is the parameter `noise_dwelltime` (`mrsi_noise_dwell_ns` in an MRD stream); for DAT files MRSITwix sets
+the 10 us the sequence fixes. A measurement without noise readouts gives `nothing`.
 
 ## Threads
 
@@ -247,7 +258,7 @@ Update that checkout with `git pull` in `~/.julia/dev/MRSI`, then `pkg> update`.
 
 ```julia
 using Revise    # picks up your edits without restarting julia
-using MRSI
+using MRSI, MRSITwix
 # <modify something in ~/.julia/dev/MRSI/src>
 image = reconstruct("path-to-dat-file/file.dat")   # uses the changed code
 ```

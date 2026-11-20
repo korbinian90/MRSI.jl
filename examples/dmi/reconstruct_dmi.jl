@@ -1,10 +1,10 @@
 # Minimal deuterium (2H / DMI) reconstruction with MRSI.jl.
 #
-#   julia --project=. examples/dmi/reconstruct_dmi.jl /path/to/meas_MID00020_....dat
+#   julia --project=. examples/dmi/reconstruct_dmi.jl /path/to/scan.dat
 #
 # Writes <datname>_csi.mat into the current directory. See examples/dmi/README.md.
 
-using MRSI
+using MRSI, MRSITwix
 
 if isempty(ARGS)
     error("usage: julia --project=. examples/dmi/reconstruct_dmi.jl <meas.dat> [outdir]")
