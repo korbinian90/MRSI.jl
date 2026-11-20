@@ -69,7 +69,7 @@ Doubles are written so that they read back to the same value.
 | `mrsi_averages` | long | | averages the protocol states |
 | `mrsi_vector_size` | long | | spectral points of the reconstruction |
 | `mrsi_compressed_coils` | long | | channels to compress to; 0 for no compression |
-| `mrsi_circles` | long | | optional: circles the protocol states |
+| `mrsi_circles` | long | | optional: circles the protocol states; needed for equidistant sampling and with a stated k-space window |
 | `mrsi_density` | long | | 0 density weighted, 1 equidistant |
 | `mrsi_combine_mode` | long | | coil combination: 0 auto, 1 combine, 2 no combination, 3 prescan reference |
 | `mrsi_kspace_window` | long | | optional: k-space window the protocol states: 1 none, 2 Hamming, 3 Hann |

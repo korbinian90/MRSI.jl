@@ -2,7 +2,15 @@
 
 const XML_ESCAPES = ("&" => "&amp;", "<" => "&lt;", ">" => "&gt;", "\"" => "&quot;", "'" => "&apos;")
 xml_escape(s) = replace(s, XML_ESCAPES...)
-xml_unescape(s) = replace(s, reverse.(XML_ESCAPES)...)
+const XML_ENTITIES = Dict(entity[2:end-1] => character for (character, entity) in XML_ESCAPES)
+function xml_unescape(s)
+    return replace(s, r"&(?:#x[0-9a-fA-F]+|#[0-9]+|amp|lt|gt|quot|apos);" => function (reference)
+        name = reference[2:end-1]
+        startswith(name, "#x") && return string(Char(parse(UInt32, name[3:end]; base=16)))
+        startswith(name, "#") && return string(Char(parse(UInt32, name[2:end])))
+        return XML_ENTITIES[name]
+    end)
+end
 
 encode(::Type{Int}, value) = [("Long", "", string(Int(value)))]
 encode(::Type{Bool}, value) = [("Long", "", string(Int(value)))]
@@ -80,10 +88,12 @@ The measurement parameters in the user parameters of an MRD header XML; an absen
 """
 function header_parameters(xml)
     values = Dict{String,String}()
-    for m in eachmatch(r"<userParameter(Long|Double|String)>(.*?)</userParameter\1>"s, xml)
-        name, value = match(r"<name>(.*?)</name>"s, m[2]), match(r"<value>(.*?)</value>"s, m[2])
+    # elements with or without a namespace prefix, an empty value also as `<value/>`
+    for m in eachmatch(r"<(?:\w+:)?userParameter(Long|Double|String)>(.*?)</(?:\w+:)?userParameter\1>"s, xml)
+        name = match(r"<(?:\w+:)?name>(.*?)</(?:\w+:)?name>"s, m[2])
+        value = match(r"<(?:\w+:)?value>(.*?)</(?:\w+:)?value>|<(?:\w+:)?value\s*/>"s, m[2])
         (isnothing(name) || isnothing(value)) && error("a user parameter without name or value: $(m.match)")
-        values[strip(xml_unescape(name[1]))] = xml_unescape(value[1])
+        values[strip(xml_unescape(name[1]))] = xml_unescape(something(value[1], ""))
     end
     version = get(values, "mrsi_schema_version", nothing)
     isnothing(version) && error("the MRD header has no mrsi_schema_version, it does not follow the acquisition schema")

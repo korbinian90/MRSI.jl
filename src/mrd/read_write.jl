@@ -18,7 +18,10 @@ end
 struct StreamData
     position::Int
 end
-read_samples(io, d::StreamData, r::Readout) = (seek(io, d.position); read!(io, Matrix{ComplexF32}(undef, r.n_samples, r.n_channels)))
+function read_samples(io, d::StreamData, r::Readout)
+    seek(io, d.position)
+    return little_endian(read!(io, Matrix{ComplexF32}(undef, r.n_samples, r.n_channels)))
+end
 
 """
     parameters, readouts = read_stream(io; lazy=false)

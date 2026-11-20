@@ -56,7 +56,7 @@ const SCHEMA_PARAMETERS = (
     (key=:n_compressed_coils, name="mrsi_compressed_coils", type=Int, unit="", required=true,
      meaning="channels to compress to; 0 for no compression"),
     (key=:protocol_n_circles, name="mrsi_circles", type=Int, unit="", required=false,
-     meaning="circles the protocol states"),
+     meaning="circles the protocol states; needed for equidistant sampling and with a stated k-space window"),
     (key=:density_selection, name="mrsi_density", type=Int, unit="", required=true,
      meaning="0 density weighted, 1 equidistant"),
     (key=:coil_combine_setting, name="mrsi_combine_mode", type=Int, unit="", required=true,

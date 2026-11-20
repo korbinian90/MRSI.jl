@@ -42,12 +42,23 @@ function write_acquisition_header(io::IO, fields)
         value = get(fields, name, n == 1 ? zero(T) : ntuple(_ -> zero(T), n))
         length(value) == n || error("acquisition header field $name takes $n values, not $(length(value))")
         for x in (n == 1 ? (value,) : value)
-            write(io, htol(convert(T, x)))
+            y = convert(T, x)
+            x isa Integer && y != x && error("acquisition header field $name cannot hold $x")
+            write(io, htol(y))
         end
     end
 end
 
-read_text(io::IO) = (n = ltoh(read(io, UInt32)); first(split(String(read(io, n)), '\0')))
+# The samples in the byte order of the stream, and back
+little_endian(data) = ENDIAN_BOM == 0x04030201 ? data : map(z -> complex(bswap(real(z)), bswap(imag(z))), data)
+
+function read_bytes(io::IO, n)
+    bytes = read(io, n)
+    length(bytes) == n || error("the MRD stream ends inside a message")
+    return bytes
+end
+
+read_text(io::IO) = first(split(String(read_bytes(io, ltoh(read(io, UInt32)))), '\0'))
 
 function write_text(io::IO, id, text)
     bytes = Vector{UInt8}(text * '\0')
@@ -55,8 +66,9 @@ function write_text(io::IO, id, text)
 end
 
 function skip_bytes(io::IO, n)
-    complete = io isa IOStream ? (skip(io, n); position(io) <= filesize(io)) : length(read(io, n)) == n
-    complete || error("the MRD stream ends inside a message")
+    io isa IOStream || return read_bytes(io, n)
+    skip(io, n)
+    position(io) <= filesize(io) || error("the MRD stream ends inside a message")
 end
 
 """
@@ -79,7 +91,7 @@ function read_message(io::IO; lazy=false)
         end
         data = Matrix{ComplexF32}(undef, h.number_of_samples, h.active_channels)
         read!(io, data)
-        return (:acquisition, h, ltoh.(data))
+        return (:acquisition, h, little_endian(data))
     elseif id == MRD_HEADER
         return (:header, read_text(io))
     elseif id == MRD_CLOSE
@@ -89,13 +101,13 @@ function read_message(io::IO; lazy=false)
     elseif id == MRD_CONFIG_FILE
         skip_bytes(io, 1024)
     elseif id == MRD_IMAGE
-        header = read(io, IMAGE_HEADER_BYTES)
+        header = read_bytes(io, IMAGE_HEADER_BYTES)
         u16(offset) = Int(ltoh(reinterpret(UInt16, header[offset+1:offset+2])[1]))
         data_type, matrix, channels = u16(2), u16(16) * u16(18) * u16(20), u16(34)
         skip_bytes(io, ltoh(read(io, UInt64)))
         skip_bytes(io, matrix * channels * IMAGE_ELEMENT_BYTES[data_type])
     elseif id == MRD_WAVEFORM
-        header = read(io, WAVEFORM_HEADER_BYTES)
+        header = read_bytes(io, WAVEFORM_HEADER_BYTES)
         samples, channels = (Int(ltoh(reinterpret(UInt16, header[o+1:o+2])[1])) for o in (28, 30))
         skip_bytes(io, 4 * samples * channels)
     else
@@ -117,5 +129,5 @@ function write_acquisition(io::IO, r::Readout, samples::AbstractMatrix{ComplexF3
     write(io, htol(MRD_ACQUISITION))
     write_acquisition_header(io, merge(counters, (; version=ACQUISITION_VERSION, flags, scan_counter=r.order,
         number_of_samples=r.n_samples, available_channels=r.n_channels, active_channels=r.n_channels)))
-    write(io, htol.(samples))
+    write(io, little_endian(convert(Matrix{ComplexF32}, samples)))
 end

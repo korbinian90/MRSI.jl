@@ -29,6 +29,8 @@ end
     @test reinterpret(Float32, bytes[309:340]) == 1:8
     h = MRSI.read_acquisition_header(IOBuffer(bytes))
     @test (h.number_of_samples, h.active_channels, h.set, h.segment, h.user_int[8]) == (0x0102, 0x0304, 0x0506, 0x0708, 8)
+    # an integer the field type would round
+    @test_throws r"user_float cannot hold 16777217" MRSI.write_acquisition_header(IOBuffer(), (; user_float=(16_777_217, 0, 0, 0, 0, 0, 0, 0)))
 end
 
 @testitem "MRD stream: a raw file reconstructs identically from its MRD stream" setup = [MRDStream] begin
@@ -65,6 +67,15 @@ end
     end
     @test_throws r"required parameter mrsi_grid" MRSI.header_parameters(replace(xml, "mrsi_grid" => "other"))
     @test_throws r"schema version 2" MRSI.header_parameters(replace(xml, r"(mrsi_schema_version</name><value>)1" => s"\g<1>2"))
+    # other spellings of the same header: an empty value element, character references, a namespace prefix
+    empty_name = replace(xml, r"(mrsi_sequence_name</name>)<value>.*?</value>"s => s"\1<value/>")
+    @test MRSI.header_parameters(empty_name)[:sequence_file_name] == ""
+    grid = parameters[:n_frequency]
+    references = replace(xml, "mrsi_grid</name><value>$grid<" => "mrsi_grid</name><value>$(join("&#$(Int(c));" for c in string(grid)))<",
+                         "a &lt;name&gt;" => "&#x61; &lt;name&gt;")
+    @test references != xml && MRSI.header_parameters(references) == read_back
+    prefixed = replace(xml, r"<(/?)(userParameter\w+|name|value)>" => s"<\1mrd:\2>")
+    @test prefixed != xml && MRSI.header_parameters(prefixed) == read_back
     parameters[:n_part] = nothing
     @test_throws r"n_part \(mrsi_partitions\) is required" MRSI.header_xml(parameters)
 end
@@ -105,6 +116,11 @@ end
     cut = joinpath(mktempdir(), "cut.mrd")
     write(cut, take!(MRSI.write_mrd(IOBuffer(), parameters, readouts, source))[1:(end - 100)])
     @test_throws r"ends inside a message" open(io -> MRSI.read_stream(io; lazy=true), cut)
+    # cut inside a text message, inside the header
+    text_message(id) = (buffer = IOBuffer(); MRSI.write_text(buffer, id, MRSI.header_xml(parameters)); take!(buffer))
+    for id in (MRSI.MRD_TEXT, MRSI.MRD_HEADER)
+        @test_throws r"ends inside a message" MRSI.read_stream(IOBuffer(text_message(id)[1:(end - 50)]))
+    end
     close(source)
 end
 
