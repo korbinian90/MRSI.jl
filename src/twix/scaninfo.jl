@@ -46,6 +46,20 @@ function read_measurement(filename; old_headers=:auto)
     return neutral_parameters(general, scans, corrections), readouts
 end
 
+"""
+    convert_to_mrd(filename, mrd_filename; old_headers=:auto)
+
+Write a raw file as an MRD stream file of the acquisition schema: its parameters and every readout after the
+corrections of `fix_old_headers!`. Returns `mrd_filename`.
+"""
+function convert_to_mrd(filename, mrd_filename; old_headers=:auto)
+    parameters, readouts = read_measurement(filename; old_headers)
+    open(filename) do source
+        open(io -> write_mrd(io, parameters, readouts, source), mrd_filename, "w")
+    end
+    return mrd_filename
+end
+
 # Protocol values only the corrections read
 const RAW_ONLY_KEYS = (:wipMemBlock_alFree_2, :wipMemBlock_alFree_59)
 

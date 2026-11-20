@@ -1,0 +1,124 @@
+using TestItemRunner
+
+@testsnippet MRDStream begin
+    using MRSI
+    file = "$(@__DIR__)/data/test.dat"
+    # the measurement information without its source: the file name and the sample handles
+    function contents(info)
+        general = Dict(k => v for (k, v) in info[:ONLINE].general if k !== :filename)
+        without_data(h) = MRSI.Readout(; (f => getfield(h, f) for f in fieldnames(MRSI.Readout) if f !== :data)...)
+        scans = Dict(type => Dict(k => k === :headers ? without_data.(v) : v for (k, v) in scan.individual)
+                     for (type, scan) in info.scanInfos)
+        return general, scans
+    end
+    samples(info, type) = MRSI.open_source(io -> [copy(MRSI.read_samples(io, h)) for h in info[type][:headers]], info[:filename])
+end
+
+@testitem "MRD stream: the acquisition header layout of the MRD format" begin
+    using MRSI
+    @test MRSI.ACQUISITION_HEADER_BYTES == 340
+    io = IOBuffer()
+    MRSI.write_acquisition_header(io, (; number_of_samples=0x0102, active_channels=0x0304, set=0x0506, segment=0x0708,
+                                        user_int=Int32.(1:8), user_float=Float32.(1:8)))
+    bytes = take!(io)
+    @test length(bytes) == 340
+    u16(offset) = reinterpret(UInt16, bytes[offset+1:offset+2])[1]
+    @test (u16(34), u16(38), u16(256), u16(258)) == (0x0102, 0x0304, 0x0506, 0x0708)
+    @test reinterpret(Int32, bytes[277:308]) == 1:8
+    @test reinterpret(Float32, bytes[309:340]) == 1:8
+    h = MRSI.read_acquisition_header(IOBuffer(bytes))
+    @test (h.number_of_samples, h.active_channels, h.set, h.segment, h.user_int[8]) == (0x0102, 0x0304, 0x0506, 0x0708, 8)
+end
+
+@testitem "MRD stream: a raw file reconstructs identically from its MRD stream" setup = [MRDStream] begin
+    raw = MRSI.read_scan_info(file)
+    mrd = MRSI.convert_to_mrd(file, joinpath(mktempdir(), "test.mrd"))
+    stream = MRSI.read_mrd(mrd)
+    @test contents(stream) == contents(raw)
+    @test all(h -> h.data isa MRSI.StreamData, stream[:ONLINE][:headers])
+    for type in keys(raw.scanInfos)
+        @test samples(stream, type) == samples(raw, type)
+    end
+    @test reconstruct_like_ICE(stream) == reconstruct_like_ICE(raw)
+    @test reconstruct(stream) == reconstruct(raw)
+    # from an IO the samples are read into memory
+    memory = open(MRSI.read_mrd, mrd)
+    @test isnothing(memory[:filename]) && contents(memory) == contents(MRSI.read_scan_info(file))
+    @test memory[:ONLINE][:headers][1].data == samples(raw, :ONLINE)[1]
+end
+
+@testitem "MRD stream: the header parameters, optional and required" setup = [MRDStream] begin
+    parameters, _ = MRSI.read_measurement(file)
+    parameters[:protocol_n_circles] = nothing
+    parameters[:sequence_file_name] = "a <name> & 'quotes'"
+    parameters[:corrections] = Dict(:ONLINE => ["one: with a colon", "two"], :PATREFANDIMASCAN => ["three"])
+    xml = MRSI.header_xml(parameters)
+    @test !occursin("mrsi_circles", xml)
+    read_back = MRSI.header_parameters(xml)
+    for p in MRSI.SCHEMA_PARAMETERS
+        p.key === :schema_version && continue
+        @test read_back[p.key] == parameters[p.key]
+        @test typeof(read_back[p.key]) == typeof(parameters[p.key])
+    end
+    @test_throws r"required parameter mrsi_grid" MRSI.header_parameters(replace(xml, "mrsi_grid" => "other"))
+    @test_throws r"schema version 2" MRSI.header_parameters(replace(xml, r"(mrsi_schema_version</name><value>)1" => s"\g<1>2"))
+    parameters[:n_part] = nothing
+    @test_throws r"n_part \(mrsi_partitions\) is required" MRSI.header_xml(parameters)
+end
+
+@testitem "MRD stream: other messages are skipped, the end of the measurement is the flag" setup = [MRDStream] begin
+    parameters, readouts = MRSI.read_measurement(file)
+    readouts = readouts[1:3]
+    source = open(file)
+    io = IOBuffer()
+    MRSI.write_text(io, MRSI.MRD_CONFIG_TEXT, "config")
+    write(io, MRSI.MRD_CONFIG_FILE, zeros(UInt8, 1024))
+    MRSI.write_mrd(io, parameters, readouts[1:1], source)
+    stream = take!(io)[1:(end - 2)] # without the close message
+    image = zeros(UInt8, 198)
+    image[3], image[17], image[19], image[21], image[35] = 7, 2, 3, 1, 2 # complex float, 2 x 3 x 1, 2 channels
+    waveform = zeros(UInt8, 40)
+    waveform[29], waveform[31] = 5, 2 # 5 samples, 2 channels
+    append!(stream, reinterpret(UInt8, [MRSI.MRD_IMAGE]), image, reinterpret(UInt8, [UInt64(3)]), b"abc", zeros(UInt8, 2 * 3 * 2 * 8),
+            reinterpret(UInt8, [MRSI.MRD_WAVEFORM]), waveform, zeros(UInt8, 4 * 5 * 2))
+    io = IOBuffer()
+    MRSI.write_text(io, MRSI.MRD_TEXT, "a log line")
+    MRSI.write_acquisition(io, readouts[2], copy(MRSI.read_samples(source, readouts[2])))
+    append!(stream, take!(io))
+    parameters_read, readouts_read = MRSI.read_stream(IOBuffer(stream))
+    @test length(readouts_read) == 2 && !parameters_read[:ended_regularly]
+    @test [r.order for r in readouts_read] == [1, 2]
+    @test readouts_read[2].data == MRSI.read_samples(source, readouts[2])
+    # flagged last: ended regularly
+    io = IOBuffer()
+    MRSI.write_mrd(io, parameters, readouts, source)
+    @test MRSI.read_stream(seekstart(io))[1][:ended_regularly]
+    parameters[:ended_regularly] = false
+    io = MRSI.write_mrd(IOBuffer(), parameters, readouts, source)
+    @test !MRSI.read_stream(seekstart(io))[1][:ended_regularly]
+    # a stream cut inside a message
+    @test_throws EOFError MRSI.read_stream(IOBuffer(take!(seekstart(io))[1:(end - 100)]))
+    cut = joinpath(mktempdir(), "cut.mrd")
+    write(cut, take!(MRSI.write_mrd(IOBuffer(), parameters, readouts, source))[1:(end - 100)])
+    @test_throws r"ends inside a message" open(io -> MRSI.read_stream(io; lazy=true), cut)
+    close(source)
+end
+
+@testitem "MRD stream: the scan type by the flags" begin
+    using MRSI
+    @test MRSI.scan_type(UInt64(0)) === :ONLINE
+    @test MRSI.scan_type(UInt64(1) << 24) === :ONLINE # last in measurement
+    for (type, bit) in MRSI.SCAN_FLAGS
+        @test MRSI.scan_type(MRSI.type_flags(type)) === type
+        @test MRSI.scan_type(UInt64(1) << (bit - 1)) === type
+    end
+    @test isnothing(MRSI.scan_type(UInt64(1) << 22)) # navigation data
+    @test isnothing(MRSI.acquisition_readout((; flags=UInt64(1) << 27), 1, nothing)) # real-time feedback
+end
+
+@testitem "MRD stream: the schema document lists the parameters of the code" begin
+    using MRSI
+    doc = read(joinpath(pkgdir(MRSI), "docs", "acquisition_schema.md"), String)
+    listed = [m[1] for m in eachmatch(r"^\| `(mrsi_\w+)` \|"m, doc)]
+    @test listed == [p.name for p in MRSI.SCHEMA_PARAMETERS]
+end

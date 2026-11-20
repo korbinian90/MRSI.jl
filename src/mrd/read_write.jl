@@ -1,0 +1,63 @@
+"""
+    read_mrd(filename; gyromagnetic_ratio=nothing, strict=false)
+    read_mrd(io::IO; gyromagnetic_ratio=nothing, strict=false)
+
+The `MeasurementInfo` of an MRD stream that follows the acquisition schema (docs/acquisition_schema.md). From a
+file the samples stay in the file until a reconstruction reads them; from any other `IO` they are read into memory.
+The measurement ended regularly when its last acquisition is flagged last in measurement.
+"""
+read_mrd(filename::AbstractString; kw...) = open(io -> read_mrd(io, filename; kw...), filename)
+read_mrd(io::IO; kw...) = read_mrd(io, nothing; kw...)
+
+function read_mrd(io::IO, filename; kw...)
+    parameters, readouts = read_stream(io; lazy=!isnothing(filename))
+    return measurement_info(parameters, readouts; filename, kw...)
+end
+
+# The samples of a readout in an MRD stream file: their position in the file
+struct StreamData
+    position::Int
+end
+read_samples(io, d::StreamData, r::Readout) = (seek(io, d.position); read!(io, Matrix{ComplexF32}(undef, r.n_samples, r.n_channels)))
+
+"""
+    parameters, readouts = read_stream(io; lazy=false)
+
+The measurement parameters and the readouts of an MRD stream, one message at a time.
+"""
+function read_stream(io::IO; lazy=false)
+    parameters, readouts, last_in_measurement = nothing, Readout[], false
+    while true
+        message = read_message(io; lazy)
+        first(message) === :close && break
+        if first(message) === :header
+            parameters = header_parameters(message[2])
+        elseif first(message) === :acquisition
+            _, h, data = message
+            isnothing(parameters) && error("the MRD stream sends an acquisition before its header")
+            readout = acquisition_readout(h, length(readouts) + 1, lazy ? StreamData(data) : data)
+            isnothing(readout) || push!(readouts, readout)
+            last_in_measurement = flag_set(h.flags, LAST_IN_MEASUREMENT)
+        end
+    end
+    isnothing(parameters) && error("the MRD stream has no header")
+    parameters[:ended_regularly] = last_in_measurement
+    return parameters, readouts
+end
+
+"""
+    write_mrd(io, parameters, readouts, source=nothing)
+
+Write a measurement as an MRD stream: the header, every readout with its samples read from `source` (see
+`read_samples`), and the close message. The last readout is flagged last in measurement when
+`parameters[:ended_regularly]`.
+"""
+function write_mrd(io::IO, parameters, readouts, source=nothing)
+    write_text(io, MRD_HEADER, header_xml(parameters))
+    ended = get(parameters, :ended_regularly, true)
+    for (i, r) in enumerate(readouts)
+        write_acquisition(io, r, read_samples(source, r); last=ended && i == lastindex(readouts))
+    end
+    write(io, htol(MRD_CLOSE))
+    return io
+end

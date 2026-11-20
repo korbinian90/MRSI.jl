@@ -89,7 +89,7 @@ function measurement_info(parameters, readouts; filename=nothing, gyromagnetic_r
     # before the radii are computed below, they depend on it
     general[:gyromagnetic_ratio] = something(gyromagnetic_ratio,
         detect_gyromagnetic_ratio(general[:larmor_frequency], general[:nominal_b0]))
-    corrections = get(parameters, :corrections, Dict{Symbol,Vector{String}}())
+    corrections = something(get(parameters, :corrections, nothing), Dict{Symbol,Vector{String}}())
 
     measurement_info = Dict{Symbol, ScanInfo}()
     for type in unique(r.type for r in readouts)
