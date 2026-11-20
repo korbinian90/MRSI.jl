@@ -225,10 +225,10 @@ end
 
 onoff(x) = x ? "on" : "off"
 
-# A window the protocol states names its field, Hann chosen by option the option; the card's Hamming keeps its plain name.
+# A window the protocol states says so, Hann chosen by option the option; the card's Hamming keeps its plain name.
 function window_label(o)
     name = o.kspace_window === :hann ? "Hann" : "Hamming"
-    o.kspace_window_source == KSPACE_WINDOW_FIELD && return "$name ($KSPACE_WINDOW_FIELD)"
+    o.kspace_window_source == STATED_WINDOW_SOURCE && return "$name ($STATED_WINDOW_SOURCE)"
     return o.kspace_window === :hann ? "$name (kspace_window=:hann)" : name
 end
 
@@ -237,7 +237,7 @@ z_kernel_note(o) = o.kspace_window === :hann ? " (Hamming kernel)" : ""
 
 # the field or option that switched the window off
 window_off_reason(o) = "k-space window off (" *
-    (o.kspace_window_source == KSPACE_WINDOW_FIELD ? "$KSPACE_WINDOW_FIELD = 1" : "kspace_window=:none") * ")"
+    (o.kspace_window_source == STATED_WINDOW_SOURCE ? STATED_WINDOW_SOURCE : "kspace_window=:none") * ")"
 
 """
     kspace_steps(o)
@@ -249,7 +249,7 @@ function kspace_steps(o)
     steps, skipped = Step[], Skipped[]
 
     push!(steps, Step("Raw data reading",
-        "Siemens TWIX (VD/VE). Concentric ring trajectory; circle radii $(o.ice ? "calculated analytically" : "read from the MDH headers") (ice=$(o.ice)). $(o.n_fid) FID points, $(o.n_rep) repetition(s), $(o.n_channels) channel(s). Header fixes: $(isempty(o.old_headers_applied) ? "none" : join(o.old_headers_applied, "; ")).",
+        "Concentric ring trajectory; circle radii $(o.ice ? "calculated analytically" : "read from the readout headers") (ice=$(o.ice)). $(o.n_fid) FID points, $(o.n_rep) repetition(s), $(o.n_channels) channel(s). Header fixes: $(isempty(o.old_headers_applied) ? "none" : join(o.old_headers_applied, "; ")).",
         ["crt"]))
 
     if o.do_fov_shift
@@ -425,7 +425,7 @@ zero_fill_steps(o) = o.zero_fill ?
 ## Record
 ##############################
 
-"""The header fixes `read_scan_info` applied to this scan, see `fix_old_headers!`."""
+"""The corrections of the source and of `measurement_info` applied to this scan."""
 old_headers_applied(scan) = haskey(scan, :old_headers_applied) ? scan[:old_headers_applied] : String[]
 
 """Nucleus label for a gamma/2pi in MHz/T, from the table the detection uses."""

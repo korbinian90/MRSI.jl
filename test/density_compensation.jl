@@ -1,8 +1,8 @@
 @testsnippet CRTLayouts begin
     using MRSI, Logging
 
-    # Header values of the 16 circles of a 32 x 32 oldADC scan (an early CRT build): ice_param 1..4 and the temporal interleaves.
-    const RADIUS_PARAMS = Int16[53 1497 0 -1865; 159 3194 0 -3077; 265 5323 0 -5129; 372 8923 0 9328;
+    # Header values of the 16 circles of a 32 x 32 oldADC scan (an early CRT build): the k start points and the temporal interleaves.
+    const RADIUS_PARAMS = [53 1497 0 -1865; 159 3194 0 -3077; 265 5323 0 -5129; 372 8923 0 9328;
         477 9659 0 1466; 584 1130 0 -2111; 693 519 0 -1026; 799 7413 0 -3799;
         906 2958 0 -3027; 1012 9623 0 -8460; 1119 5562 0 -3575; 1226 3100 0 3935;
         1332 7894 0 -6532; 1439 4288 0 359; 1546 781 0 -4500; 1652 6455 0 -2249]
@@ -13,16 +13,9 @@
 
     # One scan with the given points per circle and the radii and interleaves above in each of n_part partitions, without measurement data.
     function crt_layout(points; n_part=1)
-        headers = MRSI.ScanHeaderVD[]
-        for p in 1:n_part, (i, n) in enumerate(points), ti in 1:TIS[i]
-            dims = zeros(Int, 16)
-            dims[Int(MRSI.LIN)], dims[Int(MRSI.IDB)], dims[Int(MRSI.SEG)] = i, ti, p - n_part ÷ 2
-            dims[Int(MRSI.REP)] = dims[Int(MRSI.SET)] = dims[Int(MRSI.IDA)] = 1
-            ice = zeros(Int16, 24)
-            ice[1:4] = RADIUS_PARAMS[i, :]
-            ice[6] = n ÷ 2
-            push!(headers, MRSI.ScanHeaderVD(0, :ONLINE, dims, ice, (0, 0)))
-        end
+        headers = [MRSI.Readout(; circle=i, TI=ti, partition=p - n_part ÷ 2 - 1, kstart=Tuple(RADIUS_PARAMS[i, :]),
+                                points_per_revolution=n ÷ 2)
+                   for p in 1:n_part for (i, n) in enumerate(points) for ti in 1:TIS[i]]
         general = Dict{Symbol,Any}(:oversampling_factor => 2.0, :fov_readout => 220.0, :n_frequency => 32, :n_part => n_part, :dwelltime => 360_000.0)
         info = MRSI.ScanInfo(general, Dict{Symbol,Any}(:headers => headers, :n_fid => 144))
         info[:radii] = MRSI.read_radii(info)

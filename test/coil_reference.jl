@@ -25,12 +25,26 @@ end
     @test info[:coil_combine_setting] == 0              # absent alFree[5] is 0, auto
     @test info[:uncombined_images] === false
     @test info[:protocol_n_fid_patref] == info[:PATREFSCAN][:n_fid]
+end
 
-    twix(; free=Any[], meas=Dict(), yaps=Dict()) =
-        Dict("MeasYaps" => merge(Dict("sWipMemBlock" => Dict("alFree" => free)), yaps), "Meas" => meas)
+@testitem "the combination settings of the raw protocol" begin
+    using MRSI
+    twix(; free=Any[], meas=Dict(), yaps=Dict(), name="csi_fid_ViennaCrt") =
+        Dict("MeasYaps" => merge(Dict("sWipMemBlock" => Dict("alFree" => free), "tSequenceFileName" => name), yaps),
+             "Meas" => meas)
+    alfree5(value) = Any[Dict(), Dict(), Dict(), Dict(), Dict(), value]
     @test MRSI.coil_combine_setting(twix()) == 0
-    @test MRSI.coil_combine_setting(twix(; free=Any[Dict(), Dict(), Dict(), Dict(), Dict(), 2])) == 2
-    @test MRSI.coil_combine_setting(twix(; free=Any[Dict(), Dict(), Dict(), Dict(), Dict(), 0x80000001])) == 0x80000001
+    @test MRSI.coil_combine_setting(twix(; free=alfree5(2))) == 2
+    @test MRSI.coil_combine_setting(twix(; free=alfree5(0x80000001))) == 0x80000001
+
+    # 1H scans acquired with DMI sequences wrote other values into alFree[5] and mean no combination
+    backslash = Char(92)
+    for name in ("fn_bs_dw_crt_v2", "%CustomerSeq%$(backslash)fn_bs_dw_crt_v2", "fn_csi_DMI_b", "C:/seq/fn_csi_DMI_b")
+        @test MRSI.coil_combine_setting(twix(; free=alfree5(0x80000001), name)) == 2
+        @test MRSI.coil_combine_setting(twix(; free=alfree5(3), name)) == 2
+        @test MRSI.coil_combine_setting(twix(; free=alfree5(1), name)) == 1
+    end
+    @test MRSI.coil_combine_setting(twix(; free=alfree5(-1), name="fn_csi_but_not_the_family")) == -1
 
     # an empty ucUncombImages is the default, a set one is read from either copy of the protocol
     @test !MRSI.uncombined_images(twix(; meas=Dict("ucUncombImages" => Int64[])))
@@ -39,20 +53,13 @@ end
     @test !MRSI.uncombined_images(twix(; yaps=Dict("ucUncombImages" => 0)))
 end
 
-@testitem "coil_combine_mode: the four modes, and the DMI sequences that wrote other values" begin
+@testitem "coil_combine_mode: the four modes" begin
     for mode in 0:3
-        @test MRSI.coil_combine_mode(mode, "csi_fid_ViennaCrt") == mode
+        @test MRSI.coil_combine_mode(mode) == mode
     end
-    # 1H scans acquired with DMI sequences wrote other values into alFree[5] and mean no combination
-    backslash = Char(92)
-    for name in ("fn_bs_dw_crt_v2", "%CustomerSeq%$(backslash)fn_bs_dw_crt_v2", "fn_csi_DMI_b", "C:/seq/fn_csi_DMI_b")
-        @test MRSI.coil_combine_mode(0x80000001, name) == 2
-        @test MRSI.coil_combine_mode(3, name) == 2
-        @test MRSI.coil_combine_mode(1, name) == 1
-    end
-    @test_throws ArgumentError MRSI.coil_combine_mode(0x80000001, "csi_fid_ViennaCrt")
-    @test_throws ArgumentError MRSI.coil_combine_mode(-1, "fn_csi_but_not_the_family")
-    @test_throws r"alFree.5. = 4 is not a coil combination mode" MRSI.coil_combine_mode(4, "")
+    @test_throws ArgumentError MRSI.coil_combine_mode(0x80000001)
+    @test_throws ArgumentError MRSI.coil_combine_mode(-1)
+    @test_throws r"The coil combination mode 4 is none of" MRSI.coil_combine_mode(4)
 end
 
 @testitem "coil_combination_requested follows ICE's decision" begin
@@ -159,7 +166,7 @@ end
     for general in ((; uncombined_images=true), (; coil_combine_setting=2))
         info = measurement(; scans=patref, general)
         @test MRSI.no_combination_cause(info) == (haskey(general, :uncombined_images) ?
-            "uncombined images are requested (MEAS.ucUncombImages)" : "alFree[5] = 2 asks for no combination")
+            "uncombined images are requested" : "the protocol's combination mode 2 asks for no combination")
         @test size(combined(info)) == (16, 16, 1, 144, 1)
         @test combined(info) == combined(info; combine=false)
         @test combined(info; combine=true) == reference
@@ -192,7 +199,7 @@ end
 
 @testitem "several channels the protocol keeps uncombined are warned about with the cause" setup = [CoilReferenceData] begin
     info = measurement(; scans=(:ONLINE, :PATREFSCAN), general=(; coil_combine_setting=2))
-    @test_logs (:warn, "Coil combination off: alFree[5] = 2 asks for no combination. The 4 channels stay uncombined, " *
+    @test_logs (:warn, "Coil combination off: the protocol's combination mode 2 asks for no combination. The 4 channels stay uncombined, " *
                        "and FIRE maps coil-combined data only") MRSI.warn_no_combination(info, false, 4)
     @test_logs MRSI.warn_no_combination(info, false, 1)
     @test_logs MRSI.warn_no_combination(info, true, 4)
@@ -224,7 +231,7 @@ end
     @test size(MRSI.reconstruct_like_ICE(mode_2; kw..., coil_reference=:refscan)[:ONLINE][1]) == (16, 16, 1, 144)
 end
 
-@testitem "another nucleus is never combined, and does not read alFree[5]" setup = [CoilReferenceData] begin
+@testitem "another nucleus is never combined, and does not read the combination mode" setup = [CoilReferenceData] begin
     deuterium = (; gyromagnetic_ratio=6.536, coil_combine_setting=4)
     @test !MRSI.protocol_combines_channels(measurement(; scans=(:ONLINE, :PATREFSCAN), general=deuterium))
     # for 1H a value that is no mode is an error, as in ICE

@@ -1,7 +1,8 @@
 """
-    csi = reconstruct(filename; datatype=ComplexF32, mmap=:auto, combine=true, ref_point_for_combine=5, do_noise_decorrelation=:auto, zero_fill=false, lipid_decon=nothing, old_headers=false, do_hamming_filter_z=true, ice=false, do_fov_shift=true, do_freq_cor=true, do_dens_comp=true, do_hamming_filter=true, conj_in_beginning=true, gradient_delay_us=[12.42+10.27im, 12.38+10.75im, 10.14+8.99im])
+    csi = reconstruct(scan_info::MeasurementInfo; datatype=ComplexF32, mmap=:auto, combine=true, ref_point_for_combine=5, do_noise_decorrelation=:auto, zero_fill=false, lipid_decon=nothing, do_hamming_filter_z=true, ice=false, do_fov_shift=true, do_freq_cor=true, do_dens_comp=true, do_hamming_filter=true, conj_in_beginning=true, gradient_delay_us=[12.42+10.27im, 12.38+10.75im, 10.14+8.99im])
 
-Reconstructs a CRT-MRSI dat file in the SIEMENS format.
+Reconstructs a CRT-MRSI measurement. A raw file is read by `reconstruct(filename; options...)`, which also takes the
+options of `read_scan_info`.
 
 Set `mmap` to `:auto` (default: map to a temporary file if the array does not fit into free memory), `false` (RAM), `true` (always map), or a folder for the temporary file.
 Set `datatype` to the desired output type (default: `ComplexF32`).
@@ -33,8 +34,7 @@ Set settings for lipid decontamination: `L2_beta=0.1f0`, `L1_n_loops=5`.
 
     csi = reconstruct(filename; options...)
 """
-function reconstruct(file::AbstractString; old_headers=:auto, larmor_frequency=nothing, kw...)
-    scan_info = read_scan_info(file; old_headers, kw...)
+function reconstruct(scan_info::MeasurementInfo; larmor_frequency=nothing, kw...)
     override_larmor_frequency!(scan_info, larmor_frequency)
 
     kw = handle_prescans(scan_info; kw...)
@@ -229,7 +229,6 @@ function get_channel_size(info::ScanInfo, kw)
     return info[:n_channels]
 end
 
-reconstruct_uncombined(f::AbstractString; kw...) = reconstruct_uncombined(MRSI.read_scan_info(f; kw...); kw...)
 function reconstruct_uncombined(scan_info::MeasurementInfo; scans=[:ONLINE, :PATREFSCAN, :PATREFANDIMASCAN], kw...)
     kw = handle_prescans(scan_info; kw...)
 
@@ -246,16 +245,11 @@ end
 # The prescan goes to FIRE without the Hamming windows; they only shape the MRSI data.
 unfiltered_prescan_kw(kw) = merge(kw, Dict{Symbol,Any}(:do_hamming_filter => false, :do_hamming_filter_z => false))
 
-reconstruct_like_ICE(f::AbstractString; kw...) = reconstruct_like_ICE(MRSI.read_scan_info(f; kw...); kw...)
 function reconstruct_like_ICE(scan_info::MeasurementInfo; ice=true, prescan=true,
         provenance=nothing, hash_input=false, larmor_frequency=nothing, kw...)
     override_larmor_frequency!(scan_info, larmor_frequency)
-    # DAT protocol as default; caller can still override by passing the kwarg.
-    # Mirrors ICE's `m_b*Correction = !alICEProgramPara[N]`
-    # but only when the caller hasn't expressed a preference. Julia 1-indexed
-    # [13..15] = ICE 0-indexed [12..14]: freq_offset, freq_drift, grad_delay.
-    # Without these defaults, Julia's :per_TI default ran drift fits on DATs
-    # where ICE has drift disabled — see feedback_ice_julia_bisection_strategy.
+    # The protocol's correction switches are the defaults, as in ICE, where the caller
+    # does not choose: frequency offset, frequency drift and gradient delay.
     kw = Dict{Symbol,Any}(kw...)
     if !haskey(kw, :frequency_drift_correction) && !scan_info[:protocol_do_freq_drift_correction]
         kw[:frequency_drift_correction] = nothing
@@ -272,7 +266,7 @@ function reconstruct_like_ICE(scan_info::MeasurementInfo; ice=true, prescan=true
     if !haskey(kw, :do_hamming_filter_z)
         kw[:do_hamming_filter_z] = :ice
     end
-    # The channels are combined as the protocol asks (alFree[5], ucUncombImages, a patref in alICEProgramPara[7]).
+    # The channels are combined as the protocol asks (combination mode, uncombined images, an expected patref).
     if !haskey(kw, :combine)
         kw[:combine] = default_combine(scan_info; kw...)
         warn_no_combination(scan_info, kw[:combine], data_channels(scan_info; kw...))
@@ -316,14 +310,14 @@ function reconstruct_like_ICE(scan_info::MeasurementInfo; ice=true, prescan=true
 end
 
 """
-    reco = reconstruct_deuterium(file; n_fid=nothing, gyromagnetic_ratio=:auto, density_weighted=:auto,
+    reco = reconstruct_deuterium(scan_info; n_fid=nothing, gyromagnetic_ratio=:auto, density_weighted=:auto,
                                  gradient_delay_us=:protocol, datatype=ComplexF32, mmap=false, kw...)
 
-Reconstruct a single-channel deuterium (2H) CRT-MRSI dat file. It
-shares all the lower-level recon steps (FOV shift,
+Reconstruct a single-channel deuterium (2H) CRT-MRSI measurement (`reconstruct_deuterium(filename; ...)` for a raw
+file). It shares all the lower-level recon steps (FOV shift,
 density compensation, in-plane DFT, slice FFT) but adapted for a DMI protocol
-that (a) has no `:PATREFSCAN` for coil-combine normalization, (b) does not set
-`alICEProgramPara[7]` (so `n_fid` must be derived from the actual ADC data),
+that (a) has no `:PATREFSCAN` for coil-combine normalization, (b) may not state
+its FID points (so `n_fid` must be derived from the actual ADC data),
 (c) is acquired on the 2H nucleus (different gyromagnetic ratio for k-space
 scaling / density compensation), and (d) has no frequency drift correction.
 
@@ -335,19 +329,19 @@ Density-weighted acquisitions (non-uniform partition sampling, selected in the
 protocol, see `is_density_weighted`) are dispatched to
 `reconstruct_density_weighted`.
 
-- `n_fid=nothing` (default) takes the FID length from `read_scan_info`, which derives
-  it from the ADC data where `alICEProgramPara[7]` is 0; pass an integer to override.
-- `strict=false` (default) leaves out circles the acquisition did not finish and zero-fills an
-  incomplete last repetition, with a warning; `true` raises instead. After a stop or failure
-  (no regular ACQEND) the unfinished last repetition is dropped with a warning.
-- `old_headers=:auto` (default) detects the header layout from the data; `false`
+- `n_fid=nothing` (default) takes the FID length of the measurement info, which the raw
+  file reader derives from the ADC data where the protocol leaves it unset; pass an integer to override.
+- `strict=false` (default, read with the measurement) leaves out circles the acquisition did not
+  finish and zero-fills an incomplete last repetition, with a warning; `true` raises instead. After
+  a stop or failure (no regular end) the unfinished last repetition is dropped with a warning.
+- `old_headers=:auto` (default, raw files) detects the header layout from the data; `false`
   forces the newer layout, `true` the older one.
 - `gyromagnetic_ratio=:auto` (default) preserves the nucleus gyromagnetic ratio
   auto-detected from the protocol (e.g. 6.536 for 2H DMI, or 42.577 for 1H phantom tests);
   pass an explicit number to override.
 - `density_weighted=:auto` (default) takes density-weighted partition sampling from
-  the protocol's Density selection (`alFree[4]` byte 0), or from its circle count
-  where it states its k-space window; pass `true` or `false` to override.
+  the protocol's density selection, or from its circle count where it states its
+  k-space window; pass `true` or `false` to override.
 - `gradient_delay_us=:protocol` (default) applies the gradient delay calibration unless
   the protocol switches it off, as ICE does. `[0,0,0]` disables it; pass a complex
   vector to apply your own.
@@ -359,9 +353,6 @@ protocol, see `is_density_weighted`) are dispatched to
   (a `nx/4` cubic patch, modes `{t, rep, xy, z}`, all repetitions denoised
   together); pass a NamedTuple to override any `denoise_tmppca` keyword.
 """
-reconstruct_deuterium(f::AbstractString; old_headers=:auto, gyromagnetic_ratio=:auto, density_weighted=:auto, strict=false, kw...) =
-    reconstruct_deuterium(read_scan_info(f; old_headers, strict, gyromagnetic_ratio=(gyromagnetic_ratio === :auto ? nothing : gyromagnetic_ratio));
-                          gyromagnetic_ratio, density_weighted, kw...)
 function reconstruct_deuterium(scan_info::MeasurementInfo;
         gyromagnetic_ratio = :auto,
         density_weighted = :auto,
@@ -379,7 +370,7 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
     main_scan = scan_info[:ONLINE]
 
     # Radii / k-space scaling are nucleus-dependent.
-    # Auto-detected by read_scan_info from the protocol by default (gyromagnetic_ratio=:auto).
+    # Auto-detected by measurement_info from the protocol by default (gyromagnetic_ratio=:auto).
     # If the caller requested an explicit gyromagnetic ratio override, apply it and recompute radii.
     if gyromagnetic_ratio !== :auto && gyromagnetic_ratio != MRSI.gyromagnetic_ratio(main_scan)
         scan_info[:gyromagnetic_ratio] = gyromagnetic_ratio
@@ -489,11 +480,8 @@ function denoise_reconstruction(csi_list::AbstractVector, denoise::NamedTuple)
     return [copy(selectdim(denoised, 6, i)) for i in eachindex(csi_list)]
 end
 
-reconstruct_like_MATLAB_full(f::AbstractString; old_headers=:auto, kw...) =
-    reconstruct_like_MATLAB_full(read_scan_info(f; old_headers, kw...); old_headers, kw...)
-
 """
-    reconstruct_like_MATLAB_full(file; ref_point_for_combine=4, do_hamming_filter_z=:matlab, combine_method=nothing, final_scale=1.0e5, fov_shift_rotation=:matlab_legacy, kspace_window=:hamming, ...)
+    reconstruct_like_MATLAB_full(scan_info;ref_point_for_combine=4, do_hamming_filter_z=:matlab, combine_method=nothing, final_scale=1.0e5, fov_shift_rotation=:matlab_legacy, kspace_window=:hamming, ...)
 
 Reconstruct using defaults that match the full Part1 `MRSI_Reconstruction.m`
 output (the pipeline that produces `CombinedCSI.mat`), which windows with Hamming

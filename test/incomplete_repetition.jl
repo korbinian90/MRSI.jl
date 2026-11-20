@@ -5,26 +5,16 @@ using TestItemRunner
     # Grid 8 (4 circles), 3 partition slots: the spherical layout holds 2, 4 and 2 circles.
     # 4 FID points on 2 points per circle with 4-sample ADCs: a circle needs 2 ADCs.
     layout = [2, 4, 2]
-    function circle_headers(rep, slot, circle; adcs=2, aves=1, samples=4)
-        [begin
-             dims = zeros(Int, 16)
-             dims[Int(MRSI.COL)] = samples
-             dims[Int(MRSI.LIN)] = circle
-             dims[Int(MRSI.REP)] = rep
-             dims[Int(MRSI.IDB)] = 1
-             dims[Int(MRSI.SET)] = ave
-             dims[Int(MRSI.IDA)] = adc
-             dims[Int(MRSI.SEG)] = slot - 1 # h[:SEG] = dims[SEG] - 1, slot 2 is SEG 0
-             ice = zeros(Int16, 24)
-             ice[6] = 2
-             MRSI.ScanHeaderVD(0, :ONLINE, dims, ice, (0, 0))
-         end for ave in 1:aves for adc in 1:adcs]
+    function circle_headers(rep, slot, circle; adcs=2, aves=1, samples=4, TI=1, n_TI=0)
+        [MRSI.Readout(; n_samples=samples, circle, repetition=rep, TI, n_TI, average=ave, adc,
+                      partition=slot - 2, points_per_revolution=2) # slot 2 is partition 0
+         for ave in 1:aves for adc in 1:adcs]
     end
     repetition(rep; skip=(), short=()) = vcat([circle_headers(rep, s, c; adcs=(s, c) in short ? 1 : 2)
                                                for s in 1:3 for c in 1:layout[s] if (s, c) ∉ skip]...)
     function scan_info(headers; gamma=6.536, ended=true, circles=4, averages=1)
-        general = Dict{Symbol,Any}(:gyromagnetic_ratio => gamma, :ended_with_acqend => ended, :oversampling_factor => 1.0, :n_averages => averages,
-                                   :wipMemBlock_alFree_1 => circles, :n_frequency => 8, :n_part => 3)
+        general = Dict{Symbol,Any}(:gyromagnetic_ratio => gamma, :ended_regularly => ended, :oversampling_factor => 1.0, :n_averages => averages,
+                                   :protocol_n_circles => circles, :n_frequency => 8, :n_part => 3)
         MRSI.ScanInfo(general, Dict{Symbol,Any}(:headers => headers, :n_fid => 4))
     end
     reps(info) = unique(h[:REP] for h in info[:headers])
@@ -52,7 +42,7 @@ end
 
         info = scan_info(vcat(repetition(1), repetition(2), partial); gamma, ended=false)
         text = "ONLINE repetition 3 is incomplete and dropped: 5 of the 8 circles of the protocol's spherical layout were complete, " *
-               "the measurement ended without a regular ACQEND (stopped, failed or cut)"
+               "the measurement did not end regularly (stopped, failed or cut)"
         done = @test_logs (:warn, text) MRSI.apply_incomplete_repetition!(info)
         @test reps(info) == [1, 2] && length(info[:headers]) == 32
         @test done == ["repetition 3 dropped: 5 of the 8 circles of the protocol's spherical layout were complete"]
@@ -102,11 +92,7 @@ end
     # 2 TIs, each 1 ADC of 4 samples carrying half of the 4 FID points
     function interleaved(rep; skip_ti2=())
         vcat([begin
-                  hs = [circle_headers(rep, s, c; adcs=1); circle_headers(rep, s, c; adcs=1)]
-                  for (ti, h) in enumerate(hs)
-                      h.dims[Int(MRSI.IDB)] = ti
-                      h.ice_param[9] = 2
-                  end
+                  hs = [circle_headers(rep, s, c; adcs=1, TI=1, n_TI=2); circle_headers(rep, s, c; adcs=1, TI=2, n_TI=2)]
                   (s, c) in skip_ti2 ? hs[1:1] : hs
               end for s in 1:3 for c in 1:layout[s]]...)
     end
@@ -127,7 +113,7 @@ end
     @test_logs (:warn, r"repetition 2 leaves out 8 incomplete circles") (:warn, r"dropped") MRSI.apply_incomplete_repetition!(info)
     # nothing shows it in a file of one repetition and no protocol count: the repetition holds its layout
     info = scan_info(first_average(1); ended=false)
-    @test_logs (:warn, r"ended without a regular ACQEND.*held all 8 circles") MRSI.apply_incomplete_repetition!(info)
+    @test_logs (:warn, r"did not end regularly.*held all 8 circles") MRSI.apply_incomplete_repetition!(info)
     # the protocol's count finds the second average missing from the whole measurement
     info = scan_info(first_average(1); averages=2, ended=false)
     with_logger(NullLogger()) do
@@ -136,14 +122,11 @@ end
 end
 
 @testitem "incomplete repetition: without declared TIs, the other repetitions tell" setup = [IncompleteRepetitionData] begin
-    # 2 TIs of 1 ADC each, headers leave ice_param[9] unset; with 8-sample ADCs the single TI left
+    # 2 TIs of 1 ADC each, headers leave n_TI unset; with 8-sample ADCs the single TI left
     # in a circle would satisfy a TI count inferred from that circle alone
     function interleaved(rep; skip_ti2=())
         vcat([begin
-                  hs = [circle_headers(rep, s, c; adcs=1, samples=8); circle_headers(rep, s, c; adcs=1, samples=8)]
-                  for (ti, h) in enumerate(hs)
-                      h.dims[Int(MRSI.IDB)] = ti
-                  end
+                  hs = [circle_headers(rep, s, c; adcs=1, samples=8, TI=1); circle_headers(rep, s, c; adcs=1, samples=8, TI=2)]
                   (s, c) in skip_ti2 ? hs[1:1] : hs
               end for s in 1:3 for c in 1:layout[s]]...)
     end
@@ -154,15 +137,15 @@ end
 
 @testitem "incomplete repetition: a stop after the full layout keeps the repetition with a warning" setup = [IncompleteRepetitionData] begin
     info = scan_info(vcat(repetition(1), repetition(2)); ended=false)
-    @test_logs (:warn, r"ended without a regular ACQEND \(stopped, failed or cut\), after repetition 2 held all 8 circles") MRSI.apply_incomplete_repetition!(info)
+    @test_logs (:warn, r"did not end regularly \(stopped, failed or cut\), after repetition 2 held all 8 circles") MRSI.apply_incomplete_repetition!(info)
     @test reps(info) == [1, 2]
 end
 
 @testitem "incomplete repetition: the protocol's layout" setup = [IncompleteRepetitionData] begin
-    @test MRSI.protocol_layout(scan_info(MRSI.ScanHeaderVD[])) == (3, [2, 4, 2])
-    @test MRSI.protocol_layout(scan_info(MRSI.ScanHeaderVD[]; circles=nothing)) == (3, [2, 4, 2])
+    @test MRSI.protocol_layout(scan_info(MRSI.Readout[])) == (3, [2, 4, 2])
+    @test MRSI.protocol_layout(scan_info(MRSI.Readout[]; circles=nothing)) == (3, [2, 4, 2])
     # density weighted: one partition slot per circle
-    @test MRSI.protocol_layout(scan_info(MRSI.ScanHeaderVD[]; circles=5)) == (5, [2, 5, 5, 5, 2])
+    @test MRSI.protocol_layout(scan_info(MRSI.Readout[]; circles=5)) == (5, [2, 5, 5, 5, 2])
     # the layouts of the 2H DMI protocols
     @test sum(MRSI.calculate_n_circles_per_part(43, 43)) == 1437
     @test sum(MRSI.calculate_n_circles_per_part(17, 9)[1:17]) == 121
@@ -175,7 +158,7 @@ end
     online = headers[:ONLINE]
     @test ended
     @test length(MRSI.read_scan_headers(file)[:ONLINE]) == length(online)
-    @test read_scan_info(file)[:ended_with_acqend]
+    @test read_scan_info(file)[:ended_regularly]
 
     # where each scan starts, up to and including the ACQEND scan
     starts = open(file) do io
@@ -196,8 +179,8 @@ end
     # all scans but no ACQEND: the repetition is complete and kept, the measurement did not end regularly
     write(cut, read(file, acqend))
     @test !MRSI.read_scan_headers_with_end(cut)[2]
-    info = @test_logs (:warn, r"ended without a regular ACQEND.*after repetition 1 held all 8 circles") match_mode = :any read_scan_info(cut)
-    @test !info[:ended_with_acqend] && length(info[:ONLINE][:headers]) == length(online)
+    info = @test_logs (:warn, r"did not end regularly.*after repetition 1 held all 8 circles") match_mode = :any read_scan_info(cut)
+    @test !info[:ended_regularly] && length(info[:ONLINE][:headers]) == length(online)
 
     # an ACQEND whose scan counter does not follow on from the last scan (a cut file that kept
     # the original one) is no regular end either
@@ -236,6 +219,6 @@ end
     set_counter!(bytes, last_start, maximum(counter(start) for start in starts if start < last_start) + 1)
     write(cut, bytes)
     info = @test_logs (:warn, r"leaves out 1 incomplete circles") (:warn, r"repetition 1 ends with 7 of the 8 circles") read_scan_info(cut)
-    @test info[:ended_with_acqend] && length(info[:ONLINE][:radii]) == 8
+    @test info[:ended_regularly] && length(info[:ONLINE][:radii]) == 8
     @test length(info[:ONLINE][:headers]) == length(online) - 12
 end

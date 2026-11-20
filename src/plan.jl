@@ -88,20 +88,14 @@ function check_reference_source(weight_source, has_prescan, has_refscan)
 end
 
 """
-    coil_combine_mode(setting, sequence_file_name)
+    coil_combine_mode(setting)
 
-The coil combination mode of the protocol, alFree[5] of the CRT special card: 0 auto, 1 combine,
-2 no combination, 3 combine with the prescan as reference where no patref is acquired. 1H scans acquired
-with DMI sequences wrote other values there and mean no combination; anything else is an error.
+The coil combination mode of the protocol: 0 auto, 1 combine, 2 no combination, 3 combine with the prescan as
+reference where no patref is acquired. Anything else is an error.
 """
-function coil_combine_mode(setting, sequence_file_name)
-    if !(setting in 0:2)
-        name = last(split(string(sequence_file_name), ('\\', '/')))
-        dmi_family = startswith(name, "fn_") && occursin("DMI", name) || startswith(name, "fn_bs_dw_crt_")
-        dmi_family && (setting = 2)
-    end
-    setting in 0:3 || throw(ArgumentError("alFree[5] = $setting is not a coil combination mode " *
-                                          "(0 auto, 1 combine, 2 no combination, 3 prescan reference without patref)"))
+function coil_combine_mode(setting)
+    setting in 0:3 || throw(ArgumentError("The coil combination mode $setting is none of " *
+                                          "0 auto, 1 combine, 2 no combination, 3 prescan reference without patref"))
     return setting
 end
 
@@ -124,18 +118,18 @@ end
 """
     protocol_combines_channels(scan_info)
 
-`coil_combination_requested` for a measurement. A patref is expected when the protocol announces one in
-alICEProgramPara[7], or when the measurement has one.
+`coil_combination_requested` for a measurement. A patref is expected when the protocol announces its FID
+points, or when the measurement has one.
 """
 function protocol_combines_channels(scan_info::MeasurementInfo)
     setting(key, default) = haskey(scan_info, key) ? scan_info[key] : default
     online = scan_info[:ONLINE]
     proton = abs(gyromagnetic_ratio(online) - GYRO_MAGNETIC_RATIO_OVER_TWO_PI) < 0.05
-    proton || return false # alFree[5] is not read for another nucleus
+    proton || return false # the combination mode is not read for another nucleus
     return coil_combination_requested(;
         proton,
         uncombined_images=setting(:uncombined_images, false),
-        mode=coil_combine_mode(setting(:coil_combine_setting, 0), setting(:sequence_file_name, "")),
+        mode=coil_combine_mode(setting(:coil_combine_setting, 0)),
         patref_expected=haskey(scan_info, :PATREFSCAN) || setting(:protocol_n_fid_patref, 0) > 0,
         n_channels=online[:n_channels])
 end
@@ -144,13 +138,13 @@ end
     no_combination_cause(scan_info)
 
 Why the protocol asks for the channels to stay uncombined, as ICE logs it: uncombined images are requested,
-or alFree[5] = 2 for 1H (another nucleus is never combined). `nothing` otherwise.
+or the combination mode 2 for 1H (another nucleus is never combined). `nothing` otherwise.
 """
 function no_combination_cause(scan_info::MeasurementInfo)
     setting(key, default) = haskey(scan_info, key) ? scan_info[key] : default
-    setting(:uncombined_images, false) && return "uncombined images are requested (MEAS.ucUncombImages)"
+    setting(:uncombined_images, false) && return "uncombined images are requested"
     proton = abs(gyromagnetic_ratio(scan_info[:ONLINE]) - GYRO_MAGNETIC_RATIO_OVER_TWO_PI) < 0.05
-    proton && setting(:coil_combine_setting, 0) == 2 && return "alFree[5] = 2 asks for no combination"
+    proton && setting(:coil_combine_setting, 0) == 2 && return "the protocol's combination mode 2 asks for no combination"
     return nothing
 end
 
@@ -257,8 +251,8 @@ Base.@kwdef struct ReconstructionPlan
     do_hamming_filter::Bool
     do_hamming_filter_z::Any
     kspace_window::Any           # the window both filters apply: :hamming, :hann or :none
-    kspace_window_source::String # the option, the protocol field or the card entry it came from
-    stated_kspace_window::Union{Nothing,Symbol}   # the window the protocol states, see `stated_kspace_window`
+    kspace_window_source::String # the option, the stated window or the density selection it came from
+    stated_kspace_window::Union{Nothing,Symbol}   # the window the protocol states, see `protocol_kspace_window`
     z_apodization::Bool          # resolved: mode and geometry both allow it
     matlab_z_apodization::Bool   # resolved: the post-transform variant
     n_compressed_coils::Int
@@ -285,6 +279,10 @@ const RECON_DEFAULTS = (; ice=false, do_fov_shift=true, fov_shift_rotation=:siem
     do_hamming_filter=true, do_hamming_filter_z=true, kspace_window=:hamming, effective_area=true,
     conj_in_beginning=true, frequency_offset_correction_fill_factor=2, unalias_lipids=true)
 
+# Where `kspace_window` came from when no option chose it
+const STATED_WINDOW_SOURCE = "stated by the protocol"
+const DENSITY_SELECTION_SOURCE = "density selection"
+
 """The `kspace_window` without that option: the one the protocol states, else Hamming."""
 default_kspace_window(scan_info) = something(protocol_kspace_window(scan_info), RECON_DEFAULTS.kspace_window)
 
@@ -296,9 +294,9 @@ function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoi
     density_weighted = haskey(kw, :density_weighted) ? kw[:density_weighted] : is_density_weighted(scan)
     deuterium = pipeline === :deuterium   # single nucleus, and bypasses the prescan path
 
-    # reconstruct_like_ICE takes its defaults from the protocol, mirroring ICE's
-    # `m_b*Correction = !alICEProgramPara[N]`. Resolving that here rather than in the
-    # entry point is the point of the plan: one place decides, everything else reads.
+    # reconstruct_like_ICE takes its defaults from the protocol's correction switches, as
+    # ICE does. Resolving that here rather than in the entry point is the point of the
+    # plan: one place decides, everything else reads.
     protocol(key) = !deuterium && haskey(scan_info, key) && scan_info[key]
     ice_default(key, on, off) = deuterium ? off : (protocol(key) ? on : off)
     # the gradient delay switch holds for both pipelines
@@ -360,7 +358,7 @@ function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoi
         do_hamming_filter_z=density_weighted ? false : mode_z,
         kspace_window,
         kspace_window_source=haskey(kw, :kspace_window) ? "kspace_window option" :
-                             isnothing(stated_window) ? "alFree[4] byte 0" : KSPACE_WINDOW_FIELD,
+                             isnothing(stated_window) ? DENSITY_SELECTION_SOURCE : STATED_WINDOW_SOURCE,
         stated_kspace_window=stated_window,
         z_apodization=!density_weighted && windowed && applies_z_apodization(mode_z, n_part),
         matlab_z_apodization=!density_weighted && windowed && applies_matlab_z_apodization(mode_z, n_part),

@@ -58,7 +58,7 @@ end
     @test plan.ice == true                      # the 2H default, unlike the 1H path
 end
 
-@testitem "plan: density weighting overrides the apodization options" setup = [PlanData] begin
+@testitem "plan: density weighting overrides the apodization options" setup = [PlanData, ReadoutCopy] begin
     info = read_scan_info(datfile)
 
     # the bundled dat is equidistant, so the options are honoured
@@ -70,13 +70,10 @@ end
     # the same measurement with a density-weighted protocol is density weighted, and
     # there the sampling is the apodization, so the compensation and z options must not be honoured
     scan = info[:ONLINE]
-    heads = deepcopy(scan[:headers])
-    for h in heads
-        h.ice_param[10:12] .= Int16[0, 5, 2500]  # kz = 5.25 partitions
-    end
+    heads = [changed(h; kz=(0, 5, 2500)) for h in scan[:headers]]  # kz = 5.25 partitions
     dw_general = copy(scan.general)
     dw_general[:density_selection] = 0         # Hamming
-    dw_general[:wipMemBlock_alFree_1] = 12     # more circles than n_frequency / 2
+    dw_general[:protocol_n_circles] = 12       # more circles than n_frequency / 2
     dw_scan = MRSI.ScanInfo(dw_general, merge(scan.individual, Dict(:headers => heads)))
     dw_info = MRSI.MeasurementInfo(Dict(:ONLINE => dw_scan))
     @test MRSI.is_density_weighted(dw_scan)

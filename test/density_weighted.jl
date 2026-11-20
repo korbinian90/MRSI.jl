@@ -2,21 +2,11 @@ using TestItemRunner
 
 @testsnippet DWHeaders begin
     using MRSI
-    # Minimal ScanHeaderVD carrying only what the density-weighted code reads:
-    # the circle index (LIN), the partition slot (SEG), the repetition, and the kz
-    # split-integer triple.
+    # Minimal readout carrying only what the density-weighted code reads: the circle,
+    # the partition, the repetition, and the kz split-integer triple.
     function dw_header(; circle=1, z=0.0, rep=1, ave=1, seg=0)
-        dims = zeros(Int, 16)
-        dims[Int(MRSI.LIN)] = circle
-        dims[Int(MRSI.REP)] = rep
-        dims[Int(MRSI.IDB)] = 1   # TI
-        dims[Int(MRSI.SET)] = ave # average
-        dims[Int(MRSI.SEG)] = seg + 1 # h[:SEG] = dims[SEG] - 1
-        ice = zeros(Int16, 24)
-        ice[10] = z < 0 ? 1 : 0
-        ice[11] = Int16(floor(abs(z)))
-        ice[12] = Int16(round((abs(z) - floor(abs(z))) * 10_000))
-        return MRSI.ScanHeaderVD(0, :ONLINE, dims, ice, (0, 0))
+        kz = (z < 0 ? 1 : 0, floor(Int, abs(z)), round(Int, (abs(z) - floor(abs(z))) * 10_000))
+        return MRSI.Readout(; circle, repetition=rep, average=ave, partition=seg, kz)
     end
     dw_info(headers) = MRSI.ScanInfo(Dict{Symbol,Any}(), Dict{Symbol,Any}(:headers => headers))
 end
@@ -33,7 +23,7 @@ end
 @testitem "density weighted: the protocol's Density selection decides" begin
     using MRSI
     protocol(selection, n_circles) = MRSI.ScanInfo(
-        Dict{Symbol,Any}(:density_selection => selection, :wipMemBlock_alFree_1 => n_circles),
+        Dict{Symbol,Any}(:density_selection => selection, :protocol_n_circles => n_circles),
         Dict{Symbol,Any}(:n_frequency => 22, :n_part => 21))
     @test MRSI.is_density_weighted(protocol(0, 31))
     @test !MRSI.is_density_weighted(protocol(1, 11))
@@ -44,7 +34,10 @@ end
     @test_throws ErrorException MRSI.is_density_weighted(protocol(0, 11))
     # anything else is no selection
     @test_throws ErrorException MRSI.is_density_weighted(protocol(20, 11))
+end
 
+@testitem "density weighted: the Density selection of the raw protocol" begin
+    using MRSI
     # byte 1 of alFree[4] is another selection
     selection(value) = MRSI.density_selection(Dict("MeasYaps" => Dict("sWipMemBlock" => Dict("alFree" => [Dict(), Dict(), Dict(), Dict(), value]))))
     @test selection(65792) == 0
@@ -64,21 +57,18 @@ end
     @test isnothing(MRSI.wip_mem_block_free(Dict("MeasYaps" => Dict()), 1))
 end
 
-@testitem "density weighted: values in the kz field alone are not density weighting" begin
+@testitem "density weighted: values in the kz field alone are not density weighting" setup = [ReadoutCopy] begin
     using MRSI
     # equidistant multi-average scans were reconstructed as density weighted because
-    # of what their sequence left in ice_param[10..12]
+    # of what their sequence left in the kz field
     scan = read_scan_info("$(@__DIR__)/data/test.dat")[:ONLINE]
     with_kz(kz_field) = begin
-        heads = deepcopy(scan[:headers])
-        for (i, h) in enumerate(heads)
-            h.ice_param[10:12] .= kz_field(i)
-        end
+        heads = [changed(h; kz=kz_field(i)) for (i, h) in enumerate(scan[:headers])]
         MRSI.ScanInfo(scan.general, merge(scan.individual, Dict(:headers => heads)))
     end
 
-    counters = with_kz(i -> Int16[0, mod1(i, 12), 0])
-    non_integer = with_kz(i -> Int16[1, 5, isodd(i) ? 7209 : 1957])   # kz -5.7209 and -5.1957
+    counters = with_kz(i -> (0, mod1(i, 12), 0))
+    non_integer = with_kz(i -> (1, 5, isodd(i) ? 7209 : 1957))   # kz -5.7209 and -5.1957
     @test scan[:density_selection] == 1
     for info in (counters, non_integer)
         @test !MRSI.is_density_weighted(info)

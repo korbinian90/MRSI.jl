@@ -2,13 +2,11 @@ module MRSI
 
 using FFTW, Mmap, Rotations, LinearAlgebra, PaddedViews, ProgressMeter, Memoization, ImageFiltering
 
-include("twix/headers.jl")
+include("readout.jl")
 include("scaninfo.jl")
 include("header_storage.jl")
 include("incomplete_repetition.jl")
-include("twix/read_headers.jl")
 include("read_rearrange_data.jl")
-include("twix/read_twix_protocol.jl")
 include("read_calc_kspace_trajectory.jl")
 include("fov_shift.jl")
 include("density_compensation.jl")
@@ -34,6 +32,13 @@ include("lipid_decon/lipid_mask.jl")
 include("frequency_drift.jl")
 include("B0_estimation.jl")
 include("patient_affine.jl")
+
+# raw file adapter
+include("twix/headers.jl")
+include("twix/read_headers.jl")
+include("twix/read_twix_protocol.jl")
+include("twix/scaninfo.jl")
+include("twix/entry_points.jl")
 
 export reconstruct, reconstruct_uncombined, reconstruct_like_ICE, reconstruct_deuterium, reconstruct_like_MATLAB_full,
     reconstruct_density_weighted, denoise_tmppca,

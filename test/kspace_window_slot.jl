@@ -11,7 +11,7 @@ using TestItemRunner
 
     # a scan of grid 16 with a circle count alFree[0], the card's Density selection and a stated window
     function scan(; circles=8, selection=1, window=nothing)
-        general = Dict{Symbol,Any}(:wipMemBlock_alFree_1 => circles, :density_selection => selection,
+        general = Dict{Symbol,Any}(:protocol_n_circles => circles, :density_selection => selection,
                                    :protocol_kspace_window => window)
         return MRSI.ScanInfo(general, Dict{Symbol,Any}(:n_frequency => 16, :n_part => 1))
     end
@@ -110,19 +110,19 @@ end
         @test MRSI.is_density_weighted(scan(; circles=7, selection, window))
     end
     for circles in (nothing, 0)
-        @test_throws r"states its k-space window in alICEProgramPara.* but no circle count alFree\[0\]" MRSI.is_density_weighted(scan(; circles, window=:none))
+        @test_throws r"states its k-space window, but no circle count" MRSI.is_density_weighted(scan(; circles, window=:none))
     end
     # without one the card's rule holds, contradictions included
     @test !MRSI.is_density_weighted(scan())
     @test MRSI.is_density_weighted(scan(; circles=31, selection=0))
-    @test_throws r"equidistant, but its circle count alFree\[0\] = 31 is not half the grid" MRSI.is_density_weighted(scan(; circles=31, selection=1))
-    @test_throws r"density weighted, but its circle count alFree\[0\] = 8 is half the grid" MRSI.is_density_weighted(scan(; circles=8, selection=0))
-    @test_throws r"alFree\[4\] byte 0 is 20" MRSI.is_density_weighted(scan(; selection=20))
+    @test_throws r"equidistant, but its circle count 31 is not half the grid" MRSI.is_density_weighted(scan(; circles=31, selection=1))
+    @test_throws r"density weighted, but its circle count 8 is half the grid" MRSI.is_density_weighted(scan(; circles=8, selection=0))
+    @test_throws r"The density selection is 20" MRSI.is_density_weighted(scan(; selection=20))
 end
 
 @testitem "kspace window slot: Hamming or Hann with a density-weighted circle count warns, and raises when strict" setup = [KSpaceWindowSlot] begin
     for (window, name) in ((:hamming, "Hamming"), (:hann, "Hann"))
-        message = "alICEProgramPara[$slot] states the $name window of equidistant sampling, but the circle count alFree[0] = 31 is not half the grid of 16"
+        message = "The protocol states the $name window of equidistant sampling, but its circle count 31 is not half the grid of 16"
         weighted = scan(; circles=31, window)
         @test_logs (:warn, message * ": reconstructed density weighted, with the window in plane") MRSI.check_stated_kspace_window(weighted)
         @test_throws ErrorException(message) MRSI.check_stated_kspace_window(weighted; strict=true)
@@ -137,7 +137,7 @@ end
 
     # read_scan_info checks it, with its strict switch
     file = patched_file(Dict(slot => '2'); replace=nine_circles)
-    @test_throws r"states the Hamming window of equidistant sampling, but the circle count alFree\[0\] = 9" read_scan_info(file; strict=true)
+    @test_throws r"states the Hamming window of equidistant sampling, but its circle count 9" read_scan_info(file; strict=true)
     @test_logs (:warn, r"states the Hamming window .* reconstructed density weighted") match_mode=:any read_scan_info(file)
     rm(file)
     file = patched_file(Dict(slot => '2'))
@@ -194,8 +194,8 @@ end
 
 @testitem "kspace window slot: on the density-weighted path a stated Hamming or Hann applies in plane, off is the card's" setup = [KSpaceWindowSlot] begin
     # test.dat as a density-weighted protocol of 9 circles, once from the card and once with a stated window
-    card = changed(; wipMemBlock_alFree_1=9, density_selection=0)
-    stated(window) = changed(; wipMemBlock_alFree_1=9, protocol_kspace_window=window)
+    card = changed(; protocol_n_circles=9, density_selection=0)
+    stated(window) = changed(; protocol_n_circles=9, protocol_kspace_window=window)
     @test MRSI.is_density_weighted(card[:ONLINE]) && MRSI.is_density_weighted(stated(:none)[:ONLINE])
 
     weighted(info; kw...) = reconstruct_deuterium(info; kw...)[:ONLINE][1]
@@ -210,9 +210,9 @@ end
 end
 
 @testitem "kspace window slot: the plan resolves the window and names where it came from" setup = [KSpaceWindowSlot] begin
-    field = MRSI.KSPACE_WINDOW_FIELD
+    field = MRSI.STATED_WINDOW_SOURCE
     card = reconstruction_plan(:ice, read_scan_info(datfile))
-    @test (card.kspace_window, card.kspace_window_source, card.do_hamming_filter) == (:hamming, "alFree[4] byte 0", true)
+    @test (card.kspace_window, card.kspace_window_source, card.do_hamming_filter) == (:hamming, MRSI.DENSITY_SELECTION_SOURCE, true)
     for pipeline in (:ice, :deuterium)
         for (window, filtered) in ((:none, false), (:hamming, true), (:hann, true))
             p = reconstruction_plan(pipeline, changed(; n_part=5, protocol_kspace_window=window))
@@ -225,10 +225,10 @@ end
         @test (p.kspace_window, p.do_hamming_filter, p.z_apodization) == (:none, false, false)
 
         # density weighted: only a stated Hamming or Hann applies, and in plane only
-        p = reconstruction_plan(pipeline, changed(; n_part=5, wipMemBlock_alFree_1=9, density_selection=0))
+        p = reconstruction_plan(pipeline, changed(; n_part=5, protocol_n_circles=9, density_selection=0))
         @test p.density_weighted && !p.do_hamming_filter && !p.z_apodization
         for (window, filtered) in ((:none, false), (:hamming, true), (:hann, true))
-            p = reconstruction_plan(pipeline, changed(; n_part=5, wipMemBlock_alFree_1=9, protocol_kspace_window=window))
+            p = reconstruction_plan(pipeline, changed(; n_part=5, protocol_n_circles=9, protocol_kspace_window=window))
             @test p.density_weighted && p.do_hamming_filter == filtered && !p.z_apodization
         end
     end
@@ -240,7 +240,7 @@ end
         f(info; provenance=path, kw...)
         read(path, String)
     end
-    field = MRSI.KSPACE_WINDOW_FIELD
+    field = MRSI.STATED_WINDOW_SOURCE
 
     card = record(reconstruct_like_ICE, read_scan_info(datfile))
     @test occursin("\"Hamming filter in plane on", card) && !occursin(field, card)
@@ -249,13 +249,13 @@ end
     @test occursin("\"Hann (kspace_window=:hann) filter in plane on", record(reconstruct_like_ICE, read_scan_info(datfile); kspace_window=:hann))
     off = record(reconstruct_like_ICE, changed(; protocol_kspace_window=:none))
     @test !occursin("filter in plane", off)
-    @test occursin("\"Reason\": \"k-space window off ($field = 1)\"", off)
+    @test occursin("\"Reason\": \"k-space window off ($field)\"", off)
     @test occursin("k-space window off (kspace_window=:none)", record(reconstruct_like_ICE, read_scan_info(datfile); kspace_window=:none))
 
-    weighted = record(reconstruct_deuterium, changed(; wipMemBlock_alFree_1=9, protocol_kspace_window=:hann))
+    weighted = record(reconstruct_deuterium, changed(; protocol_n_circles=9, protocol_kspace_window=:hann))
     @test occursin("the protocol states a window, Hann ($field), applied on top of it in plane and not along z", weighted)
-    unwindowed = record(reconstruct_deuterium, changed(; wipMemBlock_alFree_1=9, density_selection=0))
+    unwindowed = record(reconstruct_deuterium, changed(; protocol_n_circles=9, density_selection=0))
     @test occursin("neither effective-area density compensation nor a Hamming filter is applied, in plane or along z", unwindowed)
-    asked = record(reconstruct_deuterium, changed(; wipMemBlock_alFree_1=9, density_selection=0); do_hamming_filter=true)
+    asked = record(reconstruct_deuterium, changed(; protocol_n_circles=9, density_selection=0); do_hamming_filter=true)
     @test occursin("do_hamming_filter=true applies a Hamming window on top of it in plane and not along z", asked)
 end

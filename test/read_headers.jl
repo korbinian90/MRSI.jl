@@ -7,7 +7,7 @@ using TestItemRunner
 
     @test length(headers) == 96 # n_adcs in scan
     @test info[:n_fid] == 144
-    @test headers[1] isa MRSI.ScanHeaderVD
+    @test headers[1] isa MRSI.Readout
 
     @test MRSI.max_n_circles(info) == 8
     @test info[:position] == [4.0, 10.0, 17.0]
@@ -16,7 +16,7 @@ end
 @testitem "old header layout detection" begin
     file = "$(@__DIR__)/data/test.dat"
     info = read_scan_info(file)[:ONLINE]
-    headers = info[:headers]
+    headers = MRSI.read_scan_headers(file)[:ONLINE]
 
     # The bundled dat uses the newer layout, so :auto must leave it alone.
     @test MRSI.uses_old_headers(:auto, headers, info) == false
@@ -40,10 +40,11 @@ end
 @testitem "old header layout: what the counter alone gets wrong" begin
     file = "$(@__DIR__)/data/test.dat"
     base = read_scan_info(file)[:ONLINE]
+    raw = MRSI.read_scan_headers(file)[:ONLINE]
 
     # variants of the same headers, so only the property under test differs
     function variant(; n_part, over_bound=true, seg_constant=true)
-        hs = deepcopy(base[:headers])
+        hs = deepcopy(raw)
         info = MRSI.ScanInfo(base.general, merge(base.individual, Dict(:headers => hs, :n_part => n_part)))
         bound = MRSI.max_n_circles(info)
         for (i, h) in enumerate(hs)
@@ -114,7 +115,7 @@ end
         end
         general = Dict{Symbol,Any}(:oversampling_factor => os, :wipMemBlock_alFree_59 => adc_dwell,
             :wipMemBlock_alFree_2 => acquisition_ms, :sequence_file_name => sequence,
-            :density_selection => 1, :wipMemBlock_alFree_1 => n_circles)
+            :density_selection => 1, :protocol_n_circles => n_circles)
         individual = Dict{Symbol,Any}(:headers => headers, :n_fid => n_fid, :dwelltime => dwelltime,
             :n_part => 1, :n_frequency => 2n_circles)
         return headers, MRSI.ScanInfo(general, individual)
@@ -306,14 +307,14 @@ end
 
     headers, info = old_build_scan(n_circles=2)
     info[:density_selection] = 20
-    info[:wipMemBlock_alFree_1] = 5
+    info[:protocol_n_circles] = 5
     MRSI.fix_old_headers!(headers, info)
     @test MRSI.is_density_weighted(info)
 
     # without a circle count there is nothing to decide from
     headers, info = old_build_scan(n_circles=2)
     info[:density_selection] = 20
-    info[:wipMemBlock_alFree_1] = nothing
+    info[:protocol_n_circles] = nothing
     @test_throws ErrorException MRSI.fix_old_headers!(headers, info)
 
     # a selection is left alone, and so are the other scans

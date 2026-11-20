@@ -17,15 +17,15 @@ function read_first_kspace_coordinate_normalized(c::Circle)
     return read_first_kspace_coordinate_normalized(c[:first_head], c)
 end
 
-function read_first_kspace_coordinate_normalized(head::ScanHeaderVD, info)
-    x = parse_to_float(head.ice_param[1], head.ice_param[2])
-    y = parse_to_float(head.ice_param[3], head.ice_param[4])
+function read_first_kspace_coordinate_normalized(head::Readout, info)
+    x = parse_to_float(head.kstart[1], head.kstart[2])
+    y = parse_to_float(head.kstart[3], head.kstart[4])
     return Complex(x, y) ./ 2max_r(info)
 end
-parse_to_float(a::Int16, b::Int16) = a + b / 10_000
+parse_to_float(a::Integer, b::Integer) = a + b / 10_000
 
 radius_normalized(c::Circle) = abs(read_first_kspace_coordinate_normalized(c))
-radius_normalized(head::ScanHeaderVD, info) = abs(read_first_kspace_coordinate_normalized(head, info))
+radius_normalized(head::Readout, info) = abs(read_first_kspace_coordinate_normalized(head, info))
 
 function gradient_delay_to_rad(gradient_delay_us, c::Circle)
     idx = length(gradient_delay_us) >= max_n_circles(c.info) ? c[:circle] : min(c[:n_TI], length(gradient_delay_us))

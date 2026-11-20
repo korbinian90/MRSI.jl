@@ -1,5 +1,5 @@
 ## Build a 4×4 voxel→patient affine for NIfTI sform/qform, sourced from the
-## same protocol fields (sSliceArray position + normal, dInPlaneRot, FOV)
+## same protocol values (slab position + normal, in-plane rotation, FOV)
 ## that the scanner's DICOM geometry uses. Without this, every NIfTI written downstream gets
 ## an identity-rotation affine and won't overlay on a structural T1/MPRAGE.
 ##

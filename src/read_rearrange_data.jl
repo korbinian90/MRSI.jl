@@ -7,7 +7,7 @@ function read_data(c::Circle, channel_mixing_matrix=I, frequency_drift=nothing, 
     
     # Acquire the lock before file operations (faster to allow only one thread to access the file at a time)
     Base.lock(io_lock) do
-        open(c[:filename]) do io
+        open_source(c[:filename]) do io
             for (TI, heads) in enumerate(c.headers) # c.headers [TI][average][adc]
                 data[:, TI:c[:n_TI]:end, :] .= read_reshape_one_TI(io, heads, c, channel_mixing_matrix, frequency_drift, c.headers)
             end
@@ -39,7 +39,7 @@ function get_n_compressed_coils(info, channel_mixing_matrix)
 end
 
 # headers [average][adc]
-read_one_TI(io, headers, info) = sum(read_all_adcs.(io, headers, Ref(info))) ./ length(headers)
+read_one_TI(io, headers, info) = sum(read_all_adcs.(io, headers)) ./ length(headers)
 
 """
 Drift in Hz that the ADCs of average `ave` of one TI are corrected by. `head` is the first
@@ -67,7 +67,7 @@ function read_one_TI_with_frequency_drift_correction(io, headers, info, frequenc
 
     # heads [adc]
     function read_adcs_for_one_average(io, heads, ave)
-        data = read_all_adcs(io, heads, info)
+        data = read_all_adcs(io, heads)
 
         head = first(heads)
         freq_drift = -frequency_drift_for_average(mode, drifts, head, allHeads, ave) # zb 300Hz
@@ -82,26 +82,19 @@ function read_one_TI_with_frequency_drift_correction(io, headers, info, frequenc
 end
 
 # headers [adc]
-read_all_adcs(io, headers, info) = vcat((read_adc(io, head.data_position, info[:n_channels]) for head in headers)...)
-
-function read_adc(io::IO, (start, adc_length), channels)
-    adc = zeros(ComplexF32, adc_length, channels)
-    seek(io, start)
-    read!(io, adc)
-    return @view adc[5:adc_length, :]
-end
+read_all_adcs(io, headers) = vcat((read_samples(io, head) for head in headers)...)
 
 # flat headers, output: [kxt,cha]
 function read_flat(info::ScanInfo)
-    open(info[:filename], "r") do io
-        vcat((read_adc(io, head.data_position, info[:n_channels]) for head in info[:headers])...)
+    open_source(info[:filename]) do io
+        vcat((read_samples(io, head) for head in info[:headers])...)
     end
 end
 
 # flat headers, output: array of [kxt,cha]
 function read_direct(info::ScanInfo)
-    open(info[:filename], "r") do io
-        return [read_adc(io, head.data_position, info[:n_channels]) for head in info[:headers]]
+    open_source(info[:filename]) do io
+        return [read_samples(io, head) for head in info[:headers]]
     end
 end
 

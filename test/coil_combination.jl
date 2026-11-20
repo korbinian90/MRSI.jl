@@ -112,7 +112,7 @@ end
     @test MRSI.fourier_transform(kdata, circle, MRSI.GRADIENT_DELAY_US, nothing) == native
 end
 
-@testitem "the prescan coil reference, on the MRSI grid and resampled onto it" begin
+@testitem "the prescan coil reference, on the MRSI grid and resampled onto it" setup = [ReadoutCopy] begin
     using MRSI, LinearAlgebra
     file = "$(@__DIR__)/data/test.dat"
     online = read_scan_info(file)[:ONLINE]
@@ -177,8 +177,7 @@ end
     function moved(scan, n_part, seg) # every readout moved into partition SEG = seg of n_part
         individual = Dict{Symbol,Any}(scan.individual)
         individual[:n_part] = n_part
-        individual[:headers] = [MRSI.ScanHeaderVD(h.mask, h.type, setindex!(copy(h.dims), seg + 1, Int(MRSI.SEG)),
-                                                  h.ice_param, h.data_position) for h in scan[:headers]]
+        individual[:headers] = [changed(h; partition=seg) for h in scan[:headers]]
         return MRSI.ScanInfo(scan.general, individual)
     end
     @test MRSI.inplane_gain(moved(online, 3, 1), 4; ice=true) == MRSI.inplane_gain(online, 4; ice=true)

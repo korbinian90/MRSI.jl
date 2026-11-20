@@ -6,7 +6,7 @@
 # Partition slots and the circles each holds in the protocol's spherical layout. A density-weighted
 # protocol enumerates the partitions over as many slots as it has circles.
 function protocol_layout(info)
-    n_circles = something(info[:wipMemBlock_alFree_1], 0)
+    n_circles = something(info[:protocol_n_circles], 0)
     n_circles > 0 || (n_circles = max_n_circles(info))
     n_slots = n_circles == max_n_circles(info) ? info[:n_part] : n_circles
     return n_slots, vcat(calculate_n_circles_per_part(n_slots, n_circles))[1:n_slots]
@@ -17,8 +17,8 @@ end
 
 Leave the circles whose ADCs are not all in the headers out of `info[:headers]`, in every
 repetition. If the last repetition lacks circles of the protocol's spherical layout, it is
-dropped when the measurement did not end regularly (`info[:ended_with_acqend]`, see
-`read_scan_headers_with_end`), and otherwise kept, so that its missing circles reconstruct
+dropped when the measurement did not end regularly (`info[:ended_regularly]`), and otherwise kept,
+so that its missing circles reconstruct
 as zeros. A circle that no earlier repetition completed does not count as missing. All of it
 is warned about, with the number of complete circles; `strict=true` raises instead of
 leaving circles out or zero-filling.
@@ -27,7 +27,7 @@ Returns what was done, for the provenance record.
 function apply_incomplete_repetition!(info::ScanInfo; strict=false)
     headers = info[:headers]
     isempty(headers) && return String[]
-    ended = get(info.general, :ended_with_acqend, true)
+    ended = get(info.general, :ended_regularly, true)
     type = first(headers).type
     n_slots, layout = protocol_layout(info)
     n_ave = max(maximum(h -> h[:ave], headers), haskey(info, :n_averages) ? info[:n_averages] : 1)
@@ -35,7 +35,7 @@ function apply_incomplete_repetition!(info::ScanInfo; strict=false)
     key(h) = (h[:REP], h[:SEG] + n_slots ÷ 2 + 1, h[:circle])
     report(message) = strict ? error(message) : @warn(message)
 
-    first_header = Dict{NTuple{3,Int},ScanHeaderVD}()
+    first_header = Dict{NTuple{3,Int},Readout}()
     adcs = Dict{NTuple{3,Int},Matrix{Int}}()   # ADCs present per [TI, average] of each circle
     for h in headers
         k = key(h)
@@ -76,7 +76,7 @@ function apply_incomplete_repetition!(info::ScanInfo; strict=false)
     expected = any(h -> h[:REP] < last_rep, headers) ? filter(in(earlier), in_layout) : in_layout
     present = count(sc -> (last_rep, sc...) in done, expected)
     circles_text = "$present of the $(length(expected)) circles of the protocol's spherical layout"
-    ending = ended ? "the measurement ended with ACQEND" : "the measurement ended without a regular ACQEND (stopped, failed or cut)"
+    ending = ended ? "the measurement ended regularly" : "the measurement did not end regularly (stopped, failed or cut)"
     incomplete = present < length(expected)
     has_circles = any(k -> k[1] == last_rep, done)
     drop_last = incomplete && (!ended || !has_circles)

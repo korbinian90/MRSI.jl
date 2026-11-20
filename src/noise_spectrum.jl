@@ -1,6 +1,3 @@
-# The noise ADC dwell in ns. The sequence fixes it (csi_fid, lPrescansNoise_ADC_dwelltime); no header carries it.
-const NOISE_DWELLTIME_NS = 10_000
-
 """
     noise_spectrum(scan_info; n_points=<the protocol vector size>)
 
@@ -49,5 +46,11 @@ function noise_spectrum(readouts::AbstractVector{<:AbstractMatrix}, n_points)
     return sqrt.(power ./ n_segments)
 end
 
-"""Offset in Hz from the carrier of each point of `noise_spectrum`, as the readouts are stored."""
-noise_spectrum_frequencies(n_points) = collect(fftshift(fftfreq(n_points, 1e9 / NOISE_DWELLTIME_NS)))
+"""
+    noise_spectrum_frequencies(n_points, scan_info)
+
+Offset in Hz from the carrier of each point of `noise_spectrum`, as the readouts are stored, at the noise dwell of
+the measurement (`scan_info[:noise_dwelltime]`, ns).
+"""
+noise_spectrum_frequencies(n_points, scan_info) =
+    collect(fftshift(fftfreq(n_points, 1e9 / sequence_dwelltime(scan_info, :noise_dwelltime, "noise"))))

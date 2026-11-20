@@ -1,6 +1,3 @@
-# The navigator (PHASCOR) ADC dwell in ns. The sequence fixes it; no header carries it.
-const NAVIGATOR_DWELLTIME_NS = 90_000
-
 # Options of the frequency drift correction. The first of each list is the default.
 const FREQUENCY_DRIFT_DEFAULTS = (; correction=:per_circle, estimator=:summed_power, reference=:first_navigators)
 const FREQUENCY_DRIFT_CORRECTIONS = (:per_circle, :per_TI, :per_circle_mean)
@@ -23,7 +20,7 @@ end
     get_frequency_drift_with_positions(scan_info; frequency_drift_estimator=:summed_power,
                                        frequency_drift_reference=:first_navigators)
 
-Drift in Hz of every PHASCOR navigator, with the file position of each.
+Drift in Hz of every PHASCOR navigator, with the place of each in the acquisition order.
 
 `frequency_drift_estimator`:
 - `:summed_power`: the peak of the spectral power summed over the channels, searched from
@@ -47,7 +44,7 @@ function get_frequency_drift_with_positions(scan_info::MeasurementInfo; freq_dri
     if frequency_drift_reference === :first_navigators
         drift = drift_relative_to_first(drift)
     end
-    positions = [first(h.data_position) for h in scan_info[:PHASCOR][:headers]]
+    positions = [h.order for h in scan_info[:PHASCOR][:headers]]
     return FrequencyDrift(positions, drift)
 end
 
@@ -55,10 +52,11 @@ function freq_fit_Hz(scan_info::MeasurementInfo; freq_drift_precision=2*16384, f
     check_frequency_drift_option(:frequency_drift_estimator, frequency_drift_estimator, FREQUENCY_DRIFT_ESTIMATORS)
     data = MRSI.read_direct(scan_info[:PHASCOR])
     larmor_frequency = scan_info[:larmor_frequency]
+    dwelltime = sequence_dwelltime(scan_info, :navigator_dwelltime, "navigator")
     if frequency_drift_estimator === :channel_peaks
-        return spec_max_freq.(data; larmor_frequency, len=freq_drift_precision)
+        return spec_max_freq.(data; larmor_frequency, dwelltime, len=freq_drift_precision)
     end
-    peaks = summed_power_peak.(data; larmor_frequency, len=freq_drift_precision)
+    peaks = summed_power_peak.(data; larmor_frequency, dwelltime, len=freq_drift_precision)
     n_edge = count(p -> p.at_window_start, peaks)
     n_edge > 0 && @warn "Frequency drift: $n_edge of $(length(peaks)) navigators have their strongest line at the lower edge " *
         "of the search window, where the spectrum is as strong as at its peak: a line below the window (lipid), not water. " *
@@ -98,7 +96,7 @@ function drift_search_range(len, larmor_frequency, dwelltime, max_drift_ppm)
     return round(Int, max(1, mid - drift_range)):len
 end
 
-function spec_max_freq(data; larmor_frequency, dwelltime=NAVIGATOR_DWELLTIME_NS, len=16384, max_drift_ppm=1.7)
+function spec_max_freq(data; larmor_frequency, dwelltime, len=16384, max_drift_ppm=1.7)
     filled = zerofilling(data, len)
     spec = fftshift(fft(filled))
     mid = (length(spec) ÷ 2) + 1
@@ -118,7 +116,7 @@ spec_summed_power_freq(data; kwargs...) = summed_power_peak(data; kwargs...).dri
 
 # The drift of `spec_summed_power_freq`, and whether the first bin of the search window is as strong as its peak.
 # Then the edge of the window cuts a stronger line below it (lipid) and the peak is not water.
-function summed_power_peak(data::AbstractVecOrMat; larmor_frequency, dwelltime=NAVIGATOR_DWELLTIME_NS, len=16384, max_drift_ppm=1.7,
+function summed_power_peak(data::AbstractVecOrMat; larmor_frequency, dwelltime, len=16384, max_drift_ppm=1.7,
         centroid_halfwidth_Hz=DRIFT_CENTROID_HALFWIDTH_HZ)
     dt = dwelltime / 1e9
     n = size(data, 1)
@@ -204,11 +202,11 @@ end
 
 function get_frequency_drift_for_adc(frequency_drift, head)
     positions = frequency_drift.positions
-    adc_pos = first(head.data_position)
-    
+    adc_pos = head.order
+
     idx = findlast(p -> p <= adc_pos, positions) # TODO time and maybe replace with binary search
     if isnothing(idx)
-        @warn "ADC at file position $adc_pos precedes the first navigator ($(first(positions))): no drift correction for it" maxlog=2
+        @warn "Readout $adc_pos in the acquisition order precedes the first navigator ($(first(positions))): no drift correction for it" maxlog=2
         return 0.0
     end
     
