@@ -87,8 +87,8 @@ function measurement_info(parameters, readouts; filename=nothing, gyromagnetic_r
     general[:filename] = filename
     general[:protocol_n_fid_patref] = parameters[:reference_n_fid] # a reference is expected when it is not 0
     # before the radii are computed below, they depend on it
-    general[:gyromagnetic_ratio] = something(gyromagnetic_ratio,
-        detect_gyromagnetic_ratio(general[:larmor_frequency], general[:nominal_b0]))
+    general[:gyromagnetic_ratio] = isnothing(gyromagnetic_ratio) ?
+        detect_gyromagnetic_ratio(general[:larmor_frequency], general[:nominal_b0]) : gyromagnetic_ratio
     corrections = something(get(parameters, :corrections, nothing), Dict{Symbol,Vector{String}}())
 
     measurement_info = Dict{Symbol, ScanInfo}()
