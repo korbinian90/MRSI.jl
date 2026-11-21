@@ -139,12 +139,12 @@ function reconstruct_density_weighted(info::ScanInfo; datatype=ComplexF32, mmap=
     circles = [circle for group in circle_groups for circle in group]
     slices = [i for (i, group) in enumerate(circle_groups) for _ in group]
 
-    # `ice` only selects the 1/n_points_on_circle normalisation here (what ICE
-    # applies); the opt-in effective-area path needs the measured radii instead.
-    # With the default no radius list is used at all, which is what lets ICE
-    # reproduce this weighting from a single circle's readout header.
+    # `online` only selects the 1/n_points_on_circle normalisation here (what the online
+    # reconstruction applies); the opt-in effective-area path needs the measured radii instead.
+    # With the default no radius list is used at all, which is what lets the online
+    # reconstruction reproduce this weighting from a single circle's readout header.
     accumulate_into_grid!(kz_data, slices, circles) do circle
-        reconstruct(circle; datatype, ice=!effective_area, effective_area,
+        reconstruct(circle; datatype, online=!effective_area, effective_area,
                     do_hamming_filter, do_hamming_filter_z=false, kw...)
     end
     sync_mapped!(kz_data, mapped)

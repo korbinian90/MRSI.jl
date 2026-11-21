@@ -16,7 +16,7 @@ using TestItemRunner
             :fov_slice => fov_slice,
         )
         individual = Dict{Symbol,Any}(:n_frequency => n_frequency, :n_part => n_part)
-        return MRSI.MeasurementInfo(Dict(:ONLINE => MRSI.ScanInfo(general, individual)))
+        return MRSI.MeasurementInfo(Dict(:mrsi => MRSI.ScanInfo(general, individual)))
     end
 
     # axial scan; reference is the RAS sform of Part1's CSI NIfTI for the same scan
@@ -227,7 +227,7 @@ end
 
     # circles sorted at test.dat's own grid; point_image sets the output grid size
     info0 = MRSITwix.read_scan_info("$(@__DIR__)/data/test.dat")
-    on0 = info0[:ONLINE]
+    on0 = info0[:mrsi]
     circles0 = MRSI.sort_into_circles(on0, 1)
 
     slice_normal = [0.9891004919611718, 0.10411584125907072, 0.10411584125907072]  # coronal-dominant (Cor,Sag,Tra)

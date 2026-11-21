@@ -18,7 +18,7 @@ end
     parameters[:nominal_b0] = 0.0
     @test_throws r"no nominal field strength" MRSI.measurement_info(parameters, readouts; filename)
     gamma = MRSI.GYRO_MAGNETIC_RATIO_OVER_TWO_PI
-    @test MRSI.measurement_info(parameters, readouts; filename, gyromagnetic_ratio=gamma)[:ONLINE][:gyromagnetic_ratio] == gamma
+    @test MRSI.measurement_info(parameters, readouts; filename, gyromagnetic_ratio=gamma)[:mrsi][:gyromagnetic_ratio] == gamma
 end
 
 @testitem "nucleus detection: the raw protocol gives the field, 0 where it has none" begin

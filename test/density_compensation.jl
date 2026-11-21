@@ -34,18 +34,18 @@
     disc(radius, c) = k -> (x = 2π * radius * abs(k); π * radius^2 * (x < 1e-9 ? 1 : 2besselj1(x) / x) * shift(c, k))
 
     # The chain from density_compensation! on, with the measured data replaced by the signal; `drop` removes one weight term.
-    function crt_image(info, circles, signal; ice=false, hamming=false, window=:hamming, delays=MRSI.NO_GRADIENT_DELAY_US, drop=:none)
+    function crt_image(info, circles, signal; online=false, hamming=false, window=:hamming, delays=MRSI.NO_GRADIENT_DELAY_US, drop=:none)
         n = info[:n_frequency]
         csi = zeros(ComplexF64, n, n, 1, 1, 1)
         MRSI.accumulate_into_grid!(csi, [c[:part] for c in circles], circles; desc="") do c
             kdata = reshape(ComplexF64.(signal.(MRSI.construct_circle_coordinates(c, delays))), :, 1, 1)
             kdata .= conj.(kdata)
-            MRSI.density_compensation!(kdata, c; do_hamming_filter=hamming, do_hamming_filter_z=false, kspace_window=window, ice, effective_area=(drop != :area))
-            drop == :points && (kdata .*= ice ? c[:n_points_on_circle] : c[:n_points_on_circle] / c[:max_n_points_on_circle])
+            MRSI.density_compensation!(kdata, c; do_hamming_filter=hamming, do_hamming_filter_z=false, kspace_window=window, online, effective_area=(drop != :area))
+            drop == :points && (kdata .*= online ? c[:n_points_on_circle] : c[:n_points_on_circle] / c[:max_n_points_on_circle])
             MRSI.fourier_transform(kdata, c, delays)
         end
         MRSI.fft_slice_dim!(csi)
-        return csi[:, :, 1, 1, 1] .* (maximum(info[:radii])^2 / (ice ? 1 : info[:max_n_points_on_circle]))
+        return csi[:, :, 1, 1, 1] .* (maximum(info[:radii])^2 / (online ? 1 : info[:max_n_points_on_circle]))
     end
 
     pixels(n) = (collect((n / 2 - 0.5):-1:-(n / 2 - 0.5)), collect(-(n / 2 - 0.5):(n / 2 - 0.5)))
@@ -71,15 +71,15 @@ end
 end
 
 @testitem "density compensation: amplitude against analytic objects, constant and growing points per circle" setup = [CRTLayouts] begin
-    for points in (OLD_POINTS, NEW_POINTS), ice in (false, true)
+    for points in (OLD_POINTS, NEW_POINTS), online in (false, true)
         info, circles = crt_layout(points)
         # a smooth blob is off by at most about 1.3 % (the missing centre ring biases it by about 0.8 %)
-        @test blob_error(info, circles; ice) < 0.02
+        @test blob_error(info, circles; online) < 0.02
         # a point source peaks at the k-space area the rings cover, up to the outer ring plus half a spacing
         rx, ry = pixels(32)
         r = info[:radii]
-        kc = ice ? r[end] * 2 * 16 / (2 * 16 - 1) : r[end] + (r[end] - r[end-1]) / 2
-        p = crt_image(info, circles, point((5.5, -7.5)); ice)
+        kc = online ? r[end] * 2 * 16 / (2 * 16 - 1) : r[end] + (r[end] - r[end-1]) / 2
+        p = crt_image(info, circles, point((5.5, -7.5)); online)
         @test real(p[findfirst(==(5.5), rx), findfirst(==(-7.5), ry)]) ≈ π * kc^2 rtol = 0.005
     end
 end
@@ -88,9 +88,9 @@ end
     old, old_circles = crt_layout(OLD_POINTS)
     new, new_circles = crt_layout(NEW_POINTS)
     signals = (gauss(BLOB.sigma, BLOB.center), point((5.5, -7.5)), disc(8.0, (0.0, 0.0)))
-    for ice in (false, true), hamming in (false, true), delays in (MRSI.NO_GRADIENT_DELAY_US, MRSI.GRADIENT_DELAY_US), signal in signals
-        a = crt_image(old, old_circles, signal; ice, hamming, delays)
-        b = crt_image(new, new_circles, signal; ice, hamming, delays)
+    for online in (false, true), hamming in (false, true), delays in (MRSI.NO_GRADIENT_DELAY_US, MRSI.GRADIENT_DELAY_US), signal in signals
+        a = crt_image(old, old_circles, signal; online, hamming, delays)
+        b = crt_image(new, new_circles, signal; online, hamming, delays)
         @test maximum(abs.(a .- b)) < 1e-9
     end
 end
@@ -102,10 +102,10 @@ end
 
     # the 1/n_points term: wrong amplitude and sidelobes where the points differ per circle
     @test blob_error(new, new_circles; drop=:points) > 0.3
-    @test blob_error(new, new_circles; ice=true, drop=:points) > 0.3
-    # on a constant layout it changes nothing in the default mode and only the scale in ICE mode
+    @test blob_error(new, new_circles; online=true, drop=:points) > 0.3
+    # on a constant layout it changes nothing in the default mode and only the scale in online mode
     @test crt_image(old, old_circles, blob; drop=:points) ≈ crt_image(old, old_circles, blob) atol = 1e-12
-    @test crt_image(old, old_circles, blob; ice=true, drop=:points) ≈ 240 .* crt_image(old, old_circles, blob; ice=true) rtol = 1e-9
+    @test crt_image(old, old_circles, blob; online=true, drop=:points) ≈ 240 .* crt_image(old, old_circles, blob; online=true) rtol = 1e-9
 
     # the ring area term matters in both layouts
     for (info, circles) in ((old, old_circles), (new, new_circles))

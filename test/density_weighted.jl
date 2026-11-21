@@ -63,7 +63,7 @@ end
     using MRSI
     # equidistant multi-average scans were reconstructed as density weighted because
     # of what their sequence left in the kz field
-    scan = read_scan_info("$(@__DIR__)/data/test.dat")[:ONLINE]
+    scan = read_scan_info("$(@__DIR__)/data/test.dat")[:mrsi]
     with_kz(kz_field) = begin
         heads = [changed(h; kz=kz_field(i)) for (i, h) in enumerate(scan[:headers])]
         MRSI.ScanInfo(scan.general, merge(scan.individual, Dict(:headers => heads)))
@@ -141,11 +141,11 @@ end
 
     with_area = ones(ComplexF32, 4)
     without_area = ones(ComplexF32, 4)
-    MRSI.density_compensation!(with_area, info; do_hamming_filter=false, do_hamming_filter_z=false, ice=true)
-    MRSI.density_compensation!(without_area, info; do_hamming_filter=false, do_hamming_filter_z=false, ice=true, effective_area=false)
+    MRSI.density_compensation!(with_area, info; do_hamming_filter=false, do_hamming_filter_z=false, online=true)
+    MRSI.density_compensation!(without_area, info; do_hamming_filter=false, do_hamming_filter_z=false, online=true, effective_area=false)
 
     # skipping the effective area leaves only the 1/n_points_on_circle normalisation,
-    # which is exactly what ICE applies for a density-weighted scan
+    # which is exactly what the online reconstruction applies for a density-weighted scan
     @test all(without_area .≈ 1 / 526)
     @test !all(with_area .≈ 1 / 526)
 end
@@ -153,7 +153,7 @@ end
 @testitem "density weighted: rejects an unknown fov_shift_rotation" begin
     using MRSITwix
     file = "$(@__DIR__)/data/test.dat"
-    info = MRSITwix.read_scan_info(file)[:ONLINE]
+    info = MRSITwix.read_scan_info(file)[:mrsi]
     # test.dat is not density weighted, but the check runs first
     @test_throws ArgumentError MRSI.reconstruct_density_weighted(info; fov_shift_rotation=:bogus)
 end

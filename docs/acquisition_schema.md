@@ -11,7 +11,7 @@ The table in code is `MRSI.SCHEMA_PARAMETERS`; a test checks that this document 
   Configuration, text, image and waveform messages are skipped.
 - The header comes before the first acquisition.
 - Readouts are in acquisition order: the order of the stream is the time order (the frequency drift correction
-  assigns each readout the navigators that precede it).
+  assigns each readout the drift readouts that precede it).
 - The measurement ended regularly when its last acquisition carries the flag LAST_IN_MEASUREMENT (25). A stream
   that ends without it was stopped or cut; an incomplete last repetition is then dropped.
 
@@ -21,7 +21,7 @@ Counters are 0-based in the stream. Fields not listed are not read.
 
 | meaning | field | note |
 |---|---|---|
-| scan type | `flags` | NOISE_MEASUREMENT (19) noise; PARALLEL_CALIBRATION (20) reference scan for coil combination and water; PARALLEL_CALIBRATION_AND_IMAGING (21) prescan; PHASECORR_DATA (24) drift navigator; none of these: MRSI readout |
+| scan type | `flags` | NOISE_MEASUREMENT (19) noise; PARALLEL_CALIBRATION (20) reference scan for coil combination and water; PARALLEL_CALIBRATION_AND_IMAGING (21) prescan; PHASECORR_DATA (24) drift readout; none of these: MRSI readout |
 | ignored readout | `flags` | NAVIGATION_DATA (23), HPFEEDBACK (26), DUMMYSCAN (27), RTFEEDBACK (28), SURFACECOILCORRECTIONSCAN (29), PHASE_STABILIZATION_REFERENCE (30), PHASE_STABILIZATION (31) |
 | circle | `idx.kspace_encode_step_1` | rings counted from the centre |
 | partition (signed, 0 = centre) | `idx.segment` | two's complement in the unsigned field |
@@ -77,10 +77,10 @@ Doubles are written so that they read back to the same value.
 | `mrsi_frequency_offset_correction` | long | | the protocol asks for the frequency offset correction |
 | `mrsi_frequency_drift_correction` | long | | the protocol asks for the frequency drift correction |
 | `mrsi_gradient_delay_correction` | long | | the protocol asks for the gradient delay correction |
-| `mrsi_navigator_dwell_ns` | long | ns | optional: dwell of the drift navigator readouts; needed for the drift correction |
+| `mrsi_drift_dwell_ns` | long | ns | optional: dwell of the drift readouts; needed for the drift correction |
 | `mrsi_noise_dwell_ns` | long | ns | optional: dwell of the noise readouts; needed for the noise spectrum axis |
 | `mrsi_sequence_name` | string | | optional: sequence name, informational |
-| `mrsi_corrections` | string | | optional: corrections the converter applied, one line `<scan>: <description>` each; scans `mrsi`, `reference`, `prescan`, `noise`, `navigator` |
+| `mrsi_corrections` | string | | optional: corrections the converter applied, one line `<scan>: <description>` each; scans `mrsi`, `reference`, `prescan`, `noise`, `drift` |
 
 The header around the user parameters is the smallest one the MRD schema allows: the proton resonance frequency of
 the nominal field, one encoding with the grid and field of view, trajectory `other`.

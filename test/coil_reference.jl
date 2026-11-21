@@ -5,12 +5,12 @@ using TestItemRunner
     using MRSI
     datfile = "$(@__DIR__)/data/test.dat"
 
-    # test.dat with other protocol settings, and the scans it is given (the PATREFSCAN of test.dat is not among them)
-    function measurement(; scans=(:ONLINE,), general=(;))
+    # test.dat with other protocol settings, and the scans it is given (the reference scan of test.dat is not among them)
+    function measurement(; scans=(:mrsi,), general=(;))
         info = read_scan_info(datfile)
-        online = info[:ONLINE]
+        online = info[:mrsi]
         changed = merge(online.general, Dict{Symbol,Any}(pairs(general)))
-        pool = Dict(:ONLINE => online, :PATREFSCAN => info[:PATREFSCAN], :PATREFANDIMASCAN => online)
+        pool = Dict(:mrsi => online, :reference => info[:reference], :prescan => online)
         return MRSI.MeasurementInfo(Dict(s => MRSI.ScanInfo(changed, pool[s].individual) for s in scans))
     end
 
@@ -26,7 +26,7 @@ end
     info = read_scan_info(datfile)
     @test info[:coil_combine_setting] == 0              # absent alFree[5] is 0, auto
     @test info[:uncombined_images] === false
-    @test info[:protocol_n_fid_patref] == info[:PATREFSCAN][:n_fid]
+    @test info[:protocol_n_fid_patref] == info[:reference][:n_fid]
 end
 
 @testitem "the combination settings of the raw protocol" begin
@@ -65,7 +65,7 @@ end
     @test_throws r"The coil combination mode 4 is none of" MRSI.coil_combine_mode(4)
 end
 
-@testitem "coil_combination_requested follows ICE's decision" begin
+@testitem "coil_combination_requested follows the online reconstruction's decision" begin
     requested(; proton=true, uncombined_images=false, mode=0, patref_expected=true, n_channels=4) =
         MRSI.coil_combination_requested(; proton, uncombined_images, mode, patref_expected, n_channels)
 
@@ -88,11 +88,11 @@ end
 end
 
 @testitem "protocol_combines_channels reads the protocol and the scans of a measurement" setup = [CoilReferenceData] begin
-    patref = measurement(; scans=(:ONLINE, :PATREFSCAN))
+    patref = measurement(; scans=(:mrsi, :reference))
     @test MRSI.protocol_combines_channels(patref)
-    @test !MRSI.protocol_combines_channels(measurement(; scans=(:ONLINE, :PATREFSCAN), general=(; uncombined_images=true)))
-    @test !MRSI.protocol_combines_channels(measurement(; scans=(:ONLINE, :PATREFSCAN), general=(; coil_combine_setting=2)))
-    @test !MRSI.protocol_combines_channels(measurement(; scans=(:ONLINE, :PATREFSCAN), general=(; gyromagnetic_ratio=6.536)))
+    @test !MRSI.protocol_combines_channels(measurement(; scans=(:mrsi, :reference), general=(; uncombined_images=true)))
+    @test !MRSI.protocol_combines_channels(measurement(; scans=(:mrsi, :reference), general=(; coil_combine_setting=2)))
+    @test !MRSI.protocol_combines_channels(measurement(; scans=(:mrsi, :reference), general=(; gyromagnetic_ratio=6.536)))
 
     # one channel, MUSICAL off ([7] = 0) in auto mode passes on; the announcement of a patref that was not acquired
     # (a stale [7]) keeps the prescan as the expected reference
@@ -102,15 +102,15 @@ end
     @test MRSI.protocol_combines_channels(measurement(; general=(; off..., coil_combine_setting=1)))
     @test MRSI.protocol_combines_channels(measurement(; general=(; off..., n_channels=4)))
     # a patref in the measurement is expected whatever the protocol announces
-    @test MRSI.protocol_combines_channels(measurement(; scans=(:ONLINE, :PATREFSCAN), general=off))
+    @test MRSI.protocol_combines_channels(measurement(; scans=(:mrsi, :reference), general=off))
 end
 
 @testitem "the prescan is the coil reference on the MRSI grid, or for several channels resampled from a finer one" setup = [CoilReferenceData] begin
     using MRSITwix
-    online = read_scan_info(datfile)[:ONLINE]
+    online = read_scan_info(datfile)[:mrsi]
     n = online[:n_frequency]
     problem(prescan, mrsi=online; n_channels=1) = MRSI.prescan_choice_problem(
-        MRSI.MeasurementInfo(Dict(:ONLINE => mrsi, :PATREFANDIMASCAN => prescan)), n_channels)
+        MRSI.MeasurementInfo(Dict(:mrsi => mrsi, :prescan => prescan)), n_channels)
 
     @test isnothing(problem(online))
     @test isnothing(problem(online; n_channels=4))
@@ -125,41 +125,41 @@ end
     @test occursin("even number of partitions (2)", problem(regridded(online; n_part=2), regridded(online; n_part=2); n_channels=4))
     @test occursin("1 FID points", problem(regridded(online; n_fid=1); n_channels=4))
     # no prescan at all
-    @test occursin("no PATREFANDIMASCAN", MRSI.prescan_choice_problem(MRSI.MeasurementInfo(Dict(:ONLINE => online)), 4))
+    @test occursin("no prescan", MRSI.prescan_choice_problem(MRSI.MeasurementInfo(Dict(:mrsi => online)), 4))
 end
 
 @testitem "no coil reference: the single channel passes on, several channels are refused" setup = [CoilReferenceData] begin
     kw = (; do_noise_decorrelation=false, n_compressed_coils=0)
     two_channels = (; channel_mixing_matrix=ComplexF32[1 0.5im])
 
-    # one channel, nothing to combine with: ICE passes it on, with the channel axis of the combined layout
+    # one channel, nothing to combine with: the online reconstruction passes it on, with the channel axis of the combined layout
     online_only = measurement()
-    single = @test_logs (:warn, r"single channel needs no coil reference") match_mode=:any MRSI.reconstruct_like_ICE(online_only; kw..., combine=true)
-    uncombined = MRSI.reconstruct_like_ICE(online_only; kw..., combine=false)[:ONLINE][1]
-    @test single[:ONLINE][1] == dropdims(uncombined; dims=5)
+    single = @test_logs (:warn, r"single channel needs no coil reference") match_mode=:any MRSI.reconstruct_online(online_only; kw..., combine=true)
+    uncombined = MRSI.reconstruct_online(online_only; kw..., combine=false)[:mrsi][1]
+    @test single[:mrsi][1] == dropdims(uncombined; dims=5)
 
     # several channels: no data-derived substitute, and the error names the way out
     err = try
-        MRSI.reconstruct_like_ICE(online_only; kw..., two_channels...)
+        MRSI.reconstruct_online(online_only; kw..., two_channels...)
         nothing
     catch e
         e
     end
     @test err isa ArgumentError
-    @test occursin("no PATREFSCAN", err.msg) && occursin("combine=false", err.msg)
+    @test occursin("no reference scan", err.msg) && occursin("combine=false", err.msg)
 
     # asked not to combine, they are kept, and a prescan on the MRSI grid is their reference
-    @test size(MRSI.reconstruct_like_ICE(online_only; kw..., two_channels..., combine=false)[:ONLINE][1]) == (16, 16, 1, 144, 2)
-    with_prescan = measurement(; scans=(:ONLINE, :PATREFANDIMASCAN))
-    combined = MRSI.reconstruct_like_ICE(with_prescan; kw..., two_channels...)[:ONLINE][1]
+    @test size(MRSI.reconstruct_online(online_only; kw..., two_channels..., combine=false)[:mrsi][1]) == (16, 16, 1, 144, 2)
+    with_prescan = measurement(; scans=(:mrsi, :prescan))
+    combined = MRSI.reconstruct_online(with_prescan; kw..., two_channels...)[:mrsi][1]
     @test size(combined) == (16, 16, 1, 144)
-    @test combined == MRSI.reconstruct_like_ICE(with_prescan; kw..., two_channels..., coil_reference=:prescan)[:ONLINE][1]
+    @test combined == MRSI.reconstruct_online(with_prescan; kw..., two_channels..., coil_reference=:prescan)[:mrsi][1]
 end
 
-@testitem "reconstruct_like_ICE combines the channels as the protocol asks" setup = [CoilReferenceData] begin
+@testitem "reconstruct_online combines the channels as the protocol asks" setup = [CoilReferenceData] begin
     kw = (; do_noise_decorrelation=false, n_compressed_coils=0)
-    patref = (:ONLINE, :PATREFSCAN)
-    combined(info; extra...) = MRSI.reconstruct_like_ICE(info; kw..., extra...)[:ONLINE][1]
+    patref = (:mrsi, :reference)
+    combined(info; extra...) = MRSI.reconstruct_online(info; kw..., extra...)[:mrsi][1]
 
     # with a patref the default is the combination, as before
     reference = combined(measurement(; scans=patref))
@@ -186,32 +186,32 @@ end
     @test isnothing(MRSI.no_combination_cause(measurement(; general=(; coil_combine_setting=2, gyromagnetic_ratio=6.536))))
 end
 
-@testitem "a drift correction without navigators is warned about once" setup = [CoilReferenceData] begin
+@testitem "a drift correction without drift readouts is warned about once" setup = [CoilReferenceData] begin
     using Logging
     kw =(; do_noise_decorrelation=false, n_compressed_coils=0)
-    text = "Frequency drift correction requested, but no navigators arrived: no drift correction"
-    requested = measurement(; scans=(:ONLINE, :PATREFSCAN), general=(; protocol_do_freq_drift_correction=true))
-    @test_logs (:warn, text) match_mode = :any MRSI.reconstruct_like_ICE(requested; kw...)
-    off = measurement(; scans=(:ONLINE, :PATREFSCAN), general=(; protocol_do_freq_drift_correction=false))
+    text = "Frequency drift correction requested, but no drift readouts arrived: no drift correction"
+    requested = measurement(; scans=(:mrsi, :reference), general=(; protocol_do_freq_drift_correction=true))
+    @test_logs (:warn, text) match_mode = :any MRSI.reconstruct_online(requested; kw...)
+    off = measurement(; scans=(:mrsi, :reference), general=(; protocol_do_freq_drift_correction=false))
     logger = Test.TestLogger()
-    Logging.with_logger(() -> MRSI.reconstruct_like_ICE(off; kw...), logger)
+    Logging.with_logger(() -> MRSI.reconstruct_online(off; kw...), logger)
     @test !any(r -> r.message == text, logger.logs)
     logger = Test.TestLogger()
-    Logging.with_logger(() -> MRSI.reconstruct_like_ICE(requested; kw..., frequency_drift_correction=nothing), logger)
+    Logging.with_logger(() -> MRSI.reconstruct_online(requested; kw..., frequency_drift_correction=nothing), logger)
     @test !any(r -> r.message == text, logger.logs)
 end
 
 @testitem "several channels the protocol keeps uncombined are warned about with the cause" setup = [CoilReferenceData] begin
-    info = measurement(; scans=(:ONLINE, :PATREFSCAN), general=(; coil_combine_setting=2))
+    info = measurement(; scans=(:mrsi, :reference), general=(; coil_combine_setting=2))
     @test_logs (:warn, "Coil combination off: the protocol's combination mode 2 asks for no combination. The 4 channels stay uncombined, " *
                        "and FIRE maps coil-combined data only") MRSI.warn_no_combination(info, false, 4)
     @test_logs MRSI.warn_no_combination(info, false, 1)
     @test_logs MRSI.warn_no_combination(info, true, 4)
-    @test_logs MRSI.warn_no_combination(measurement(; scans=(:ONLINE, :PATREFSCAN)), false, 4)
+    @test_logs MRSI.warn_no_combination(measurement(; scans=(:mrsi, :reference)), false, 4)
 end
 
 @testitem "explicit weights or a named reference are a request to combine, in the plan and in the reconstruction" setup = [CoilReferenceData] begin
-    patref = (:ONLINE, :PATREFSCAN)
+    patref = (:mrsi, :reference)
     mode_2 = measurement(; scans=patref, general=(; coil_combine_setting=2))
     weights = ones(ComplexF32, 16, 16, 1, 1, 1)
 
@@ -221,24 +221,24 @@ end
     @test MRSI.default_combine(mode_2; coil_reference=:refscan)
 
     # the plan resolves the same default as the reconstruction
-    @test !reconstruction_plan(:ice, mode_2).combine
-    @test isnothing(reconstruction_plan(:ice, mode_2).coil_source)
-    @test reconstruction_plan(:ice, mode_2; coil_weights=weights).coil_source === :supplied
-    @test reconstruction_plan(:ice, mode_2; combine=true).coil_source === :refscan
-    @test reconstruction_plan(:ice, measurement(; scans=patref)).coil_source === :refscan
+    @test !reconstruction_plan(:online, mode_2).combine
+    @test isnothing(reconstruction_plan(:online, mode_2).coil_source)
+    @test reconstruction_plan(:online, mode_2; coil_weights=weights).coil_source === :supplied
+    @test reconstruction_plan(:online, mode_2; combine=true).coil_source === :refscan
+    @test reconstruction_plan(:online, measurement(; scans=patref)).coil_source === :refscan
 
     kw = (; do_noise_decorrelation=false, n_compressed_coils=0)
-    combined = MRSI.reconstruct_like_ICE(mode_2; kw..., coil_weights=weights)[:ONLINE][1]
+    combined = MRSI.reconstruct_online(mode_2; kw..., coil_weights=weights)[:mrsi][1]
     @test size(combined) == (16, 16, 1, 144)
-    @test combined == MRSI.reconstruct_like_ICE(mode_2; kw..., combine=true, coil_weights=weights)[:ONLINE][1]
-    @test size(MRSI.reconstruct_like_ICE(mode_2; kw...)[:ONLINE][1]) == (16, 16, 1, 144, 1)
-    @test size(MRSI.reconstruct_like_ICE(mode_2; kw..., coil_reference=:refscan)[:ONLINE][1]) == (16, 16, 1, 144)
+    @test combined == MRSI.reconstruct_online(mode_2; kw..., combine=true, coil_weights=weights)[:mrsi][1]
+    @test size(MRSI.reconstruct_online(mode_2; kw...)[:mrsi][1]) == (16, 16, 1, 144, 1)
+    @test size(MRSI.reconstruct_online(mode_2; kw..., coil_reference=:refscan)[:mrsi][1]) == (16, 16, 1, 144)
 end
 
 @testitem "another nucleus is never combined, and does not read the combination mode" setup = [CoilReferenceData] begin
     deuterium = (; gyromagnetic_ratio=6.536, coil_combine_setting=4)
-    @test !MRSI.protocol_combines_channels(measurement(; scans=(:ONLINE, :PATREFSCAN), general=deuterium))
-    # for 1H a value that is no mode is an error, as in ICE
+    @test !MRSI.protocol_combines_channels(measurement(; scans=(:mrsi, :reference), general=deuterium))
+    # for 1H a value that is no mode is an error, as in the online reconstruction
     @test_throws ArgumentError MRSI.protocol_combines_channels(measurement(; general=(; coil_combine_setting=4)))
 end
 
@@ -259,20 +259,20 @@ end
     @test_throws r"4 channels have no coil reference" MRSI.reconstruct_repetition(compressed, 1)
 
     # a mixing matrix to one channel leaves nothing to combine, also in the plan
-    @test reconstruction_plan(:ice, online_only; data_channels=1).coil_source === :single_channel
-    @test_throws r"4 channels have no coil reference" reconstruction_plan(:ice, online_only)
+    @test reconstruction_plan(:online, online_only; data_channels=1).coil_source === :single_channel
+    @test_throws r"4 channels have no coil reference" reconstruction_plan(:online, online_only)
 
     # several channels without a reference fail before the coil compression is calculated (which needs a prescan)
-    @test_throws r"3 channels have no coil reference" MRSI.reconstruct_like_ICE(online_only; n_compressed_coils=3)
+    @test_throws r"3 channels have no coil reference" MRSI.reconstruct_online(online_only; n_compressed_coils=3)
 end
 
-@testitem "coil compression needs the prescan, not the navigators, as in ICE" begin
-    # a protocol with the drift correction off has no PHASCOR
-    @test MRSI.compressed_coil_count(10, 32, (:NOISADJSCAN, :ONLINE, :PATREFANDIMASCAN)) == 10
-    @test MRSI.compressed_coil_count(10, 32, (:NOISADJSCAN, :ONLINE, :PATREFSCAN, :PATREFANDIMASCAN, :PHASCOR)) == 10
-    @test (@test_logs (:warn, r"no PATREFANDIMASCAN: keeping all 32") MRSI.compressed_coil_count(10, 32, (:ONLINE, :PHASCOR))) == 32
+@testitem "coil compression needs the prescan, not the drift readouts, as in the online reconstruction" begin
+    # a protocol with the drift correction off has no drift readouts
+    @test MRSI.compressed_coil_count(10, 32, (:noise, :mrsi, :prescan)) == 10
+    @test MRSI.compressed_coil_count(10, 32, (:noise, :mrsi, :reference, :prescan, :drift)) == 10
+    @test (@test_logs (:warn, r"no prescan: keeping all 32") MRSI.compressed_coil_count(10, 32, (:mrsi, :drift))) == 32
     # no compression asked for, or not to fewer channels
     for n in (0, 32, 40)
-        @test (@test_logs MRSI.compressed_coil_count(n, 32, (:ONLINE, :PATREFANDIMASCAN))) == 32
+        @test (@test_logs MRSI.compressed_coil_count(n, 32, (:mrsi, :prescan))) == 32
     end
 end

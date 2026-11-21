@@ -15,22 +15,27 @@ const NUCLEI = (("1H", GYRO_MAGNETIC_RATIO_OVER_TWO_PI),
 ##############################
 
 # The scans sampled on concentric circles
-const CIRCLE_SCANS = (:ONLINE, :PATREFSCAN, :PATREFANDIMASCAN)
+const CIRCLE_SCANS = (:mrsi, :reference, :prescan)
 
 struct MeasurementInfo
     scanInfos
+    MeasurementInfo(scanInfos) = new(renamed_scan_types(scanInfos))
 end
 function Base.getindex(info::MeasurementInfo, key::Symbol)
     if haskey(info.scanInfos, key)
         return info.scanInfos[key]
-    elseif haskey(info.scanInfos[:ONLINE].general, key) # check in ONLINE
-        return info.scanInfos[:ONLINE].general[key]
-    else
-        error("Key $key not a Scan Type and not found in general MeasurementInfos")
+    elseif haskey(info.scanInfos[:mrsi].general, key) # check in the MRSI scan
+        return info.scanInfos[:mrsi].general[key]
     end
+    scan = renamed_scan_type(key)
+    isnothing(scan) && error("Key $key not a Scan Type and not found in general MeasurementInfos")
+    return info[scan]
 end
 function Base.haskey(info::MeasurementInfo, key::Symbol)
-    return haskey(info.scanInfos, key) || haskey(first(info.scanInfos)[2].general, key)
+    haskey(info.scanInfos, key) && return true
+    haskey(first(info.scanInfos)[2].general, key) && return true
+    scan = renamed_scan_type(key)
+    return !isnothing(scan) && haskey(info.scanInfos, scan)
 end
 Base.setindex!(info::MeasurementInfo, value, key::Symbol) = first(info.scanInfos)[2].general[key] = value
 
@@ -64,11 +69,11 @@ end
 
 # The parameters of one scan type: (key of the scan, key in the parameters)
 const SCAN_PARAMETERS = Dict(
-    :PATREFSCAN => (:n_frequency => :n_frequency, :n_part => :n_part, :n_fid => :reference_n_fid,
+    :reference => (:n_frequency => :n_frequency, :n_part => :n_part, :n_fid => :reference_n_fid,
                     :dwelltime => :reference_dwelltime),
-    :PATREFANDIMASCAN => (:n_frequency => :prescan_n_frequency, :n_part => :prescan_n_part, :n_fid => :prescan_n_fid,
+    :prescan => (:n_frequency => :prescan_n_frequency, :n_part => :prescan_n_part, :n_fid => :prescan_n_fid,
                           :dwelltime => :prescan_dwelltime),
-    :ONLINE => (:n_frequency => :n_frequency, :n_part => :n_part, :n_fid => :n_fid, :dwelltime => :dwelltime))
+    :mrsi => (:n_frequency => :n_frequency, :n_part => :n_part, :n_fid => :n_fid, :dwelltime => :dwelltime))
 const PER_SCAN_KEYS = unique(last(p) for ps in values(SCAN_PARAMETERS) for p in ps)
 
 """
@@ -94,7 +99,7 @@ function measurement_info(parameters, readouts; filename=nothing, gyromagnetic_r
     measurement_info = Dict{Symbol, ScanInfo}()
     for type in unique(r.type for r in readouts)
         # the other scans take those of the MRSI scan
-        scan_parameters = SCAN_PARAMETERS[haskey(SCAN_PARAMETERS, type) ? type : :ONLINE]
+        scan_parameters = SCAN_PARAMETERS[haskey(SCAN_PARAMETERS, type) ? type : :mrsi]
         individual_scan_info = Dict{Symbol,Any}(k => parameters[p] for (k, p) in scan_parameters)
         individual_scan_info[:headers] = filter(r -> r.type == type, readouts)
         # kept on the scan so the provenance record can report it: which corrections
@@ -102,14 +107,14 @@ function measurement_info(parameters, readouts; filename=nothing, gyromagnetic_r
         individual_scan_info[:old_headers_applied] = copy(get(corrections, type, String[]))
         scanInfo = ScanInfo(general, individual_scan_info)
 
-        ## Info obtained after having seen all headers (not possible in ICE)
+        ## Info obtained after having seen all headers (not possible in the online reconstruction)
         if type in CIRCLE_SCANS
             individual_scan_info[:n_fid] > 0 || error("$type: no FID points after the header fixes")
             individual_scan_info[:radii] = read_radii(scanInfo)
         end
-        type == :ONLINE && check_stated_kspace_window(scanInfo; strict)
+        type == :mrsi && check_stated_kspace_window(scanInfo; strict)
         # after the radii: an incomplete circle still tells its radius
-        type == :ONLINE && append!(individual_scan_info[:old_headers_applied],
+        type == :mrsi && append!(individual_scan_info[:old_headers_applied],
                                    apply_incomplete_repetition!(scanInfo; strict))
         individual_scan_info[:n_rep] = individual_scan_info[:headers][end][:REP]
         individual_scan_info[:max_n_points_on_circle] = get_max_points_on_circle(scanInfo)
@@ -127,12 +132,12 @@ end
     compressed_coil_count(n_requested, n_channels, scans)
 
 The channels to compress to: `n_requested` where it lies strictly between 0 and `n_channels` and `scans` include the
-PATREFANDIMASCAN to compress from, as in ICE; all channels otherwise. The PHASCOR navigators are read uncompressed.
+prescan to compress from, as in the online reconstruction; all channels otherwise. The drift readouts are read uncompressed.
 """
 function compressed_coil_count(n_requested, n_channels, scans)
     0 < n_requested < n_channels || return n_channels
-    :PATREFANDIMASCAN in scans && return n_requested
-    @warn "Coil compression to $n_requested channels requested, but the measurement has no PATREFANDIMASCAN: keeping all $n_channels channels"
+    :prescan in scans && return n_requested
+    @warn "Coil compression to $n_requested channels requested, but the measurement has no prescan: keeping all $n_channels channels"
     return n_channels
 end
 
@@ -196,7 +201,7 @@ function Base.getindex(c::Circle, s::Symbol)
     elseif s == :first_head
         h
     elseif s == :n_TI
-        length(c.headers) # for old dats, not possible in ICE
+        length(c.headers) # for old dats, not possible in the online reconstruction
     elseif s == :part
         part_from_one(h, c)
     elseif s == :n_points_on_circle

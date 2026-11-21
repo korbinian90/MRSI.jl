@@ -2,7 +2,7 @@ using TestItemRunner
 @testitem "read_data" begin
     using MRSITwix
     file = "$(@__DIR__)/data/test.dat"
-    info = read_scan_info(file)[:ONLINE]
+    info = read_scan_info(file)[:mrsi]
 
     # arrange all headers by circles
     all_circles = MRSI.initialize_circle_array(info)
@@ -48,7 +48,7 @@ end
     using MRSITwix
     using Test: TestLogger
     using Logging
-    base = read_scan_info("$(@__DIR__)/data/test.dat")[:ONLINE]   # 2D, circles 1 to 8
+    base = read_scan_info("$(@__DIR__)/data/test.dat")[:mrsi]   # 2D, circles 1 to 8
     # the same circles in 3 partitions, `layout[p]` of them in partition p, without the (SEG, circle) in `skip`.
     # What read_scan_info derives from the headers is derived again from these, unless `radii` are given.
     function partitions(layout; skip=(), radii=nothing)
@@ -68,12 +68,12 @@ end
 
     csi, logs = reco_logs(partitions([8, 8, 8]))
     @test size(csi)[1:4] == (16, 16, 3, 144)
-    @test logs == [(Logging.Info, "ONLINE: circles per partition (SEG -1 to 1): [8, 8, 8]")]
+    @test logs == [(Logging.Info, "mrsi: circles per partition (SEG -1 to 1): [8, 8, 8]")]
 
     # a partition with fewer circles than its neighbour is a shape, not a gap
     csi, logs = reco_logs(partitions([2, 8, 1]))
-    @test logs == [(Logging.Info, "ONLINE: circles per partition (SEG -1 to 1): [2, 8, 1]"),
-                   (Logging.Warn, "ONLINE: circles per partition [2, 8, 1] match neither the spherical layout [2, 8, 2] " *
+    @test logs == [(Logging.Info, "mrsi: circles per partition (SEG -1 to 1): [2, 8, 1]"),
+                   (Logging.Warn, "mrsi: circles per partition [2, 8, 1] match neither the spherical layout [2, 8, 2] " *
                                   "nor the cylindrical layout of 8 per partition, continuing with the acquired circles")]
 
     # a circle acquired in no partition has no radius for the density compensation
@@ -85,21 +85,21 @@ end
 
     csi, logs = reco_logs(partitions([8, 8, 8]; skip=((0, 3), (1, 7))))
     @test size(csi)[1:4] == (16, 16, 3, 144)
-    @test logs == [(Logging.Info, "ONLINE: circles per partition (SEG -1 to 1): [8, 7, 7]"),
-                   (Logging.Warn, "ONLINE: circles per partition [8, 7, 7] match neither the spherical layout [2, 8, 2] " *
+    @test logs == [(Logging.Info, "mrsi: circles per partition (SEG -1 to 1): [8, 7, 7]"),
+                   (Logging.Warn, "mrsi: circles per partition [8, 7, 7] match neither the spherical layout [2, 8, 2] " *
                                   "nor the cylindrical layout of 8 per partition, continuing with the acquired circles"),
-                   (Logging.Warn, "ONLINE repetition 1: circles not acquired, continuing without them: SEG 0: [3]; SEG 1: [7]")]
+                   (Logging.Warn, "mrsi repetition 1: circles not acquired, continuing without them: SEG 0: [3]; SEG 1: [7]")]
 
     csi, logs = reco_logs(partitions([0, 8, 8]))
     @test size(csi)[1:4] == (16, 16, 3, 144)
-    @test (Logging.Warn, "ONLINE: no circles in partition(s) SEG [-1], continuing without them") in logs
+    @test (Logging.Warn, "mrsi: no circles in partition(s) SEG [-1], continuing without them") in logs
 
     # the coil compression sorts the circles too and reports the same, once per scan
     info = partitions([0, 8, 8])
     _, logs = logs_of(() -> MRSI.calculate_coil_compression_matrix(info))
-    @test logs == [(Logging.Info, "ONLINE: circles per partition (SEG -1 to 1): [0, 8, 8]"),
-                   (Logging.Warn, "ONLINE: no circles in partition(s) SEG [-1], continuing without them"),
-                   (Logging.Warn, "ONLINE: circles per partition [0, 8, 8] match neither the spherical layout [2, 8, 2] " *
+    @test logs == [(Logging.Info, "mrsi: circles per partition (SEG -1 to 1): [0, 8, 8]"),
+                   (Logging.Warn, "mrsi: no circles in partition(s) SEG [-1], continuing without them"),
+                   (Logging.Warn, "mrsi: circles per partition [0, 8, 8] match neither the spherical layout [2, 8, 2] " *
                                   "nor the cylindrical layout of 8 per partition, continuing with the acquired circles")]
     @test isempty(last(reco_logs(info)))
 end
@@ -126,8 +126,8 @@ end
     @test isempty(warnings([8]))               # 2D, both at once
     @test isempty(warnings([2, 7, 8, 7]))      # even: SEG -2 to 1 of the spherical [2, 7, 8, 7, 2]
     @test isempty(warnings([8, 8, 8, 8]))
-    @test warnings([2, 8, 8, 8, 2]) == ["ONLINE: circles per partition [2, 8, 8, 8, 2] match neither the spherical layout " *
+    @test warnings([2, 8, 8, 8, 2]) == ["mrsi: circles per partition [2, 8, 8, 8, 2] match neither the spherical layout " *
                                         "[2, 7, 8, 7, 2] nor the cylindrical layout of 8 per partition, continuing with the acquired circles"]
-    @test warnings([7]) == ["ONLINE: circles per partition [7] match neither the spherical layout [8] " *
+    @test warnings([7]) == ["mrsi: circles per partition [7] match neither the spherical layout [8] " *
                             "nor the cylindrical layout of 8 per partition, continuing with the acquired circles"]
 end

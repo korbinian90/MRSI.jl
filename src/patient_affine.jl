@@ -85,13 +85,13 @@ slice_aligned_rotation(slice_normal, in_plane_rotation) =
 
 """
     build_patient_affine(scan_info; matrix_size=nothing, voxel_size=nothing,
-                         axis_convention=:siemens, scan_type=:ONLINE)
+                         axis_convention=:siemens, scan_type=:mrsi)
 
 Compute the 4×4 voxel→patient-frame affine matrix for a reconstructed CSI
 volume, matching the geometry of the scanner's DICOM output.
 
 If `matrix_size` and `voxel_size` are not supplied they are derived from
-`scan_info[scan_type]` (default `:ONLINE`). Pass them explicitly when the
+`scan_info[scan_type]` (default `:mrsi`). Pass them explicitly when the
 output grid differs from the recon-time grid (e.g. zerofilled output).
 
 # Arguments
@@ -111,7 +111,7 @@ function build_patient_affine(scan_info;
                               matrix_size::Union{Nothing,NTuple{3,Int}} = nothing,
                               voxel_size::Union{Nothing,NTuple{3,<:Real}} = nothing,
                               axis_convention::Symbol = :siemens,
-                              scan_type::Symbol = :ONLINE)
+                              scan_type::Symbol = :mrsi)
     if matrix_size === nothing || voxel_size === nothing
         info = scan_info[scan_type]
         matrix_size === nothing && (matrix_size = (Int(info[:n_frequency]),

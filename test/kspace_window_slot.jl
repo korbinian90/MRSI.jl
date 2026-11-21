@@ -17,11 +17,11 @@ using TestItemRunner
         return MRSI.ScanInfo(general, Dict{Symbol,Any}(:n_frequency => 16, :n_part => 1))
     end
 
-    # test.dat with its protocol values changed, and the partitions of its ONLINE scan for a plan
+    # test.dat with its protocol values changed, and the partitions of its MRSI scan for a plan
     function changed(; n_part=nothing, kw...)
         info = read_scan_info(datfile)
-        general = merge(info[:ONLINE].general, Dict{Symbol,Any}(kw...))
-        individual(t, s) = t === :ONLINE && !isnothing(n_part) ? merge(s.individual, Dict{Symbol,Any}(:n_part => n_part)) : s.individual
+        general = merge(info[:mrsi].general, Dict{Symbol,Any}(kw...))
+        individual(t, s) = t === :mrsi && !isnothing(n_part) ? merge(s.individual, Dict{Symbol,Any}(:n_part => n_part)) : s.individual
         return MRSI.MeasurementInfo(Dict(t => MRSI.ScanInfo(general, individual(t, s)) for (t, s) in info.scanInfos))
     end
 
@@ -88,10 +88,10 @@ end
     @test MRSITwix.stated_kspace_window(ascconv("alICEProgramPara[$slot] = 3")) === :hann
 
     # the scan info carries it
-    @test isnothing(read_scan_info(datfile)[:ONLINE][:protocol_kspace_window])
+    @test isnothing(read_scan_info(datfile)[:mrsi][:protocol_kspace_window])
     for (digit, window) in zip("123", (:none, :hamming, :hann))
         file = patched_file(Dict(slot => digit))
-        @test read_scan_info(file)[:ONLINE][:protocol_kspace_window] === window
+        @test read_scan_info(file)[:mrsi][:protocol_kspace_window] === window
         rm(file)
     end
 end
@@ -152,16 +152,16 @@ end
 @testitem "kspace window slot: each stated window reconstructs as that window's option, on the equidistant path" setup = [KSpaceWindowSlot] begin
     using MRSITwix
     files = Dict(code => patched_file(Dict(slot => Char('0' + code))) for code in 1:3)
-    ice(f; kw...) = reconstruct_like_ICE(f; kw...)[:ONLINE]
-    card = ice(datfile)
-    @test ice(files[2]) == card   # a stated Hamming is the card's, bit for bit
-    @test ice(files[3]) == ice(datfile; kspace_window=:hann) != card
-    @test ice(files[1]) == ice(datfile; kspace_window=:none) == ice(datfile; do_hamming_filter=false, do_hamming_filter_z=false)
-    @test ice(files[1]) != card
+    online(f; kw...) = reconstruct_online(f; kw...)[:mrsi]
+    card = online(datfile)
+    @test online(files[2]) == card   # a stated Hamming is the card's, bit for bit
+    @test online(files[3]) == online(datfile; kspace_window=:hann) != card
+    @test online(files[1]) == online(datfile; kspace_window=:none) == online(datfile; do_hamming_filter=false, do_hamming_filter_z=false)
+    @test online(files[1]) != card
     # an option overrides the stated window
-    @test ice(files[3]; kspace_window=:hamming) == ice(files[1]; kspace_window=:hamming) == card
+    @test online(files[3]; kspace_window=:hamming) == online(files[1]; kspace_window=:hamming) == card
 
-    deuterium(f; kw...) = reconstruct_deuterium(f; kw...)[:ONLINE]
+    deuterium(f; kw...) = reconstruct_deuterium(f; kw...)[:mrsi]
     @test deuterium(files[2]) == deuterium(datfile)
     @test deuterium(files[3]) == deuterium(datfile; kspace_window=:hann) != deuterium(datfile)
     @test deuterium(files[1]) == deuterium(datfile; kspace_window=:none) != deuterium(datfile)
@@ -171,7 +171,7 @@ end
 @testitem "kspace window slot: every reconstruction entry point takes the stated window" setup = [KSpaceWindowSlot] begin
     using MRSITwix
     hann_file = patched_file(Dict(slot => '3'))
-    online(file) = read_scan_info(file)[:ONLINE]
+    online(file) = read_scan_info(file)[:mrsi]
 
     # reconstruct(file), reconstruct(::ScanInfo) and reconstruct(::Circle)
     hamming, hann = reconstruct(datfile), reconstruct(datfile; kspace_window=:hann)
@@ -185,11 +185,11 @@ end
     # reconstruct_repetition and reconstruct_uncombined
     repetition(file; kw...) = MRSI.reconstruct_repetition(read_scan_info(file), 1; kw...)
     @test repetition(hann_file) == repetition(datfile; kspace_window=:hann) != repetition(datfile)
-    uncombined(file; kw...) = reconstruct_uncombined(file; kw...)[:ONLINE]
+    uncombined(file; kw...) = reconstruct_uncombined(file; kw...)[:mrsi]
     @test uncombined(hann_file) == uncombined(datfile; kspace_window=:hann) != uncombined(datfile)
 
     # the prescan as coil reference
-    reference(file; kw...) = MRSI.prescan_coil_reference(MRSI.MeasurementInfo(Dict(:ONLINE => online(file), :PATREFANDIMASCAN => online(file))); ice=true, kw...)
+    reference(file; kw...) = MRSI.prescan_coil_reference(MRSI.MeasurementInfo(Dict(:mrsi => online(file), :prescan => online(file))); online=true, kw...)
     @test reference(hann_file) == reference(datfile; kspace_window=:hann) != reference(datfile)
 
     # the Part1 parity entry point keeps Hamming
@@ -203,9 +203,9 @@ end
     # test.dat as a density-weighted protocol of 9 circles, once from the card and once with a stated window
     card = changed(; protocol_n_circles=9, density_selection=0)
     stated(window) = changed(; protocol_n_circles=9, protocol_kspace_window=window)
-    @test MRSI.is_density_weighted(card[:ONLINE]) && MRSI.is_density_weighted(stated(:none)[:ONLINE])
+    @test MRSI.is_density_weighted(card[:mrsi]) && MRSI.is_density_weighted(stated(:none)[:mrsi])
 
-    weighted(info; kw...) = reconstruct_deuterium(info; kw...)[:ONLINE][1]
+    weighted(info; kw...) = reconstruct_deuterium(info; kw...)[:mrsi][1]
     unwindowed = weighted(card)
     @test weighted(stated(:none)) == unwindowed
     for window in (:hamming, :hann)
@@ -219,9 +219,9 @@ end
 @testitem "kspace window slot: the plan resolves the window and names where it came from" setup = [KSpaceWindowSlot] begin
     using MRSITwix
     field = MRSI.STATED_WINDOW_SOURCE
-    card = reconstruction_plan(:ice, read_scan_info(datfile))
+    card = reconstruction_plan(:online, read_scan_info(datfile))
     @test (card.kspace_window, card.kspace_window_source, card.do_hamming_filter) == (:hamming, MRSI.DENSITY_SELECTION_SOURCE, true)
-    for pipeline in (:ice, :deuterium)
+    for pipeline in (:online, :deuterium)
         for (window, filtered) in ((:none, false), (:hamming, true), (:hann, true))
             p = reconstruction_plan(pipeline, changed(; n_part=5, protocol_kspace_window=window))
             @test (p.kspace_window, p.kspace_window_source) == (window, field)
@@ -251,15 +251,15 @@ end
     end
     field = MRSI.STATED_WINDOW_SOURCE
 
-    card = record(reconstruct_like_ICE, read_scan_info(datfile))
+    card = record(reconstruct_online, read_scan_info(datfile))
     @test occursin("\"Hamming filter in plane on", card) && !occursin(field, card)
-    hann = record(reconstruct_like_ICE, changed(; protocol_kspace_window=:hann))
+    hann = record(reconstruct_online, changed(; protocol_kspace_window=:hann))
     @test occursin("\"Hann ($field) filter in plane on", hann)
-    @test occursin("\"Hann (kspace_window=:hann) filter in plane on", record(reconstruct_like_ICE, read_scan_info(datfile); kspace_window=:hann))
-    off = record(reconstruct_like_ICE, changed(; protocol_kspace_window=:none))
+    @test occursin("\"Hann (kspace_window=:hann) filter in plane on", record(reconstruct_online, read_scan_info(datfile); kspace_window=:hann))
+    off = record(reconstruct_online, changed(; protocol_kspace_window=:none))
     @test !occursin("filter in plane", off)
     @test occursin("\"Reason\": \"k-space window off ($field)\"", off)
-    @test occursin("k-space window off (kspace_window=:none)", record(reconstruct_like_ICE, read_scan_info(datfile); kspace_window=:none))
+    @test occursin("k-space window off (kspace_window=:none)", record(reconstruct_online, read_scan_info(datfile); kspace_window=:none))
 
     weighted = record(reconstruct_deuterium, changed(; protocol_n_circles=9, protocol_kspace_window=:hann))
     @test occursin("the protocol states a window, Hann ($field), applied on top of it in plane and not along z", weighted)

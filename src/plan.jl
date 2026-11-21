@@ -23,7 +23,7 @@ compensation. Needs the mode to ask for it *and* a slab to apply it to: on a
 single-partition acquisition there is no z to filter.
 """
 applies_z_apodization(do_hamming_filter_z, n_part) =
-    (do_hamming_filter_z === true || do_hamming_filter_z === :ice) && n_part > 1
+    (do_hamming_filter_z === true || do_hamming_filter_z === :online) && n_part > 1
 
 """
     applies_matlab_z_apodization(do_hamming_filter_z, n_part)
@@ -37,10 +37,10 @@ applies_matlab_z_apodization(do_hamming_filter_z, n_part) =
 """
     coil_weight_source(combine, has_weights, has_refscan, coil_reference, prescan_problem, n_channels)
 
-Where the coil-combine weights come from, in ICE's order: `:supplied` by the caller, the
-`:refscan` (the PATREFSCAN), the `:prescan` brought onto the MRSI grid, or for a single channel
+Where the coil-combine weights come from, in the online reconstruction's order: `:supplied` by the caller, the
+`:refscan` (the reference scan), the `:prescan` brought onto the MRSI grid, or for a single channel
 that needs none `:single_channel`, passed on unchanged. `:unavailable` for several channels
-without any of these, which ICE does not reconstruct. `nothing` when the channels are not combined.
+without any of these, which the online reconstruction does not reconstruct. `nothing` when the channels are not combined.
 
 `coil_reference` is `:auto` for that order, or `:refscan` or `:prescan` to insist on one.
 `prescan_problem` is `prescan_choice_problem` of the measurement, `nothing` when the prescan may be the
@@ -57,21 +57,21 @@ end
 
 function coil_weight_source(scan_info::MeasurementInfo, combine, has_weights, coil_reference, n_channels)
     check_coil_reference(coil_reference)
-    has_refscan = haskey(scan_info, :PATREFSCAN)
+    has_refscan = haskey(scan_info, :reference)
     prescan_problem = combine && !has_weights && !has_refscan ? prescan_choice_problem(scan_info, n_channels) : nothing
     source = coil_weight_source(combine, has_weights, has_refscan, coil_reference, prescan_problem, n_channels)
-    check_reference_source(source, haskey(scan_info, :PATREFANDIMASCAN), has_refscan)
+    check_reference_source(source, haskey(scan_info, :prescan), has_refscan)
     return source
 end
 
-"""The error for several channels that have no coil reference: ICE drops such a measurement with a warning."""
+"""The error for several channels that have no coil reference: the online reconstruction drops such a measurement with a warning."""
 function no_coil_reference_error(scan_info::MeasurementInfo, n_channels)
-    return ArgumentError("the measurement has no PATREFSCAN and the prescan is no replacement " *
+    return ArgumentError("the measurement has no reference scan and the prescan is no replacement " *
                          "($(prescan_choice_problem(scan_info, n_channels))), so the $n_channels channels have no coil reference. " *
                          "Pass combine=false to keep the channels, or coil_weights derived from another scan")
 end
 
-"""The coil reference is `:auto`, the PATREFSCAN (`:refscan`) or the PATREFANDIMASCAN (`:prescan`)."""
+"""The coil reference is `:auto`, the reference scan (`:refscan`) or the prescan (`:prescan`)."""
 function check_coil_reference(coil_reference)
     coil_reference in (:auto, :refscan, :prescan) ||
         throw(ArgumentError("coil_reference must be :auto, :refscan or :prescan, got $(repr(coil_reference))"))
@@ -81,9 +81,9 @@ end
 """A `:refscan` or `:prescan` source needs its scan."""
 function check_reference_source(weight_source, has_prescan, has_refscan)
     weight_source === :refscan && !has_refscan &&
-        throw(ArgumentError("coil_reference=:refscan needs a PATREFSCAN, and the measurement has none"))
+        throw(ArgumentError("coil_reference=:refscan needs a reference scan, and the measurement has none"))
     weight_source === :prescan && !has_prescan &&
-        throw(ArgumentError("coil_reference=:prescan needs a PATREFANDIMASCAN, and the measurement has none"))
+        throw(ArgumentError("coil_reference=:prescan needs a prescan, and the measurement has none"))
     return nothing
 end
 
@@ -102,7 +102,7 @@ end
 """
     coil_combination_requested(; proton, uncombined_images, mode, patref_expected, n_channels)
 
-Whether the protocol asks for the channels to be combined, as ICE decides it: not for another nucleus
+Whether the protocol asks for the channels to be combined, as the online reconstruction decides it: not for another nucleus
 than 1H, not when uncombined images are requested or the mode is 2, and otherwise when a patref is
 expected. Without one (MUSICAL off) the prescan is the expected reference, except for a single channel
 in auto mode, which needs none and is passed on.
@@ -123,27 +123,27 @@ points, or when the measurement has one.
 """
 function protocol_combines_channels(scan_info::MeasurementInfo)
     setting(key, default) = haskey(scan_info, key) ? scan_info[key] : default
-    online = scan_info[:ONLINE]
+    online = scan_info[:mrsi]
     proton = abs(gyromagnetic_ratio(online) - GYRO_MAGNETIC_RATIO_OVER_TWO_PI) < 0.05
     proton || return false # the combination mode is not read for another nucleus
     return coil_combination_requested(;
         proton,
         uncombined_images=setting(:uncombined_images, false),
         mode=coil_combine_mode(setting(:coil_combine_setting, 0)),
-        patref_expected=haskey(scan_info, :PATREFSCAN) || setting(:protocol_n_fid_patref, 0) > 0,
+        patref_expected=haskey(scan_info, :reference) || setting(:protocol_n_fid_patref, 0) > 0,
         n_channels=online[:n_channels])
 end
 
 """
     no_combination_cause(scan_info)
 
-Why the protocol asks for the channels to stay uncombined, as ICE logs it: uncombined images are requested,
+Why the protocol asks for the channels to stay uncombined, as the online reconstruction logs it: uncombined images are requested,
 or the combination mode 2 for 1H (another nucleus is never combined). `nothing` otherwise.
 """
 function no_combination_cause(scan_info::MeasurementInfo)
     setting(key, default) = haskey(scan_info, key) ? scan_info[key] : default
     setting(:uncombined_images, false) && return "uncombined images are requested"
-    proton = abs(gyromagnetic_ratio(scan_info[:ONLINE]) - GYRO_MAGNETIC_RATIO_OVER_TWO_PI) < 0.05
+    proton = abs(gyromagnetic_ratio(scan_info[:mrsi]) - GYRO_MAGNETIC_RATIO_OVER_TWO_PI) < 0.05
     proton && setting(:coil_combine_setting, 0) == 2 && return "the protocol's combination mode 2 asks for no combination"
     return nothing
 end
@@ -159,7 +159,7 @@ end
 """
     default_combine(scan_info; coil_weights=nothing, coil_reference=:auto, ...)
 
-The `combine` of `reconstruct_like_ICE` when the caller gives none: what the protocol asks, except that
+The `combine` of `reconstruct_online` when the caller gives none: what the protocol asks, except that
 supplied weights or a named reference are a request to combine.
 """
 function default_combine(scan_info::MeasurementInfo; coil_weights=nothing, coil_reference=:auto, _...)
@@ -167,20 +167,20 @@ function default_combine(scan_info::MeasurementInfo; coil_weights=nothing, coil_
     return protocol_combines_channels(scan_info)
 end
 
-# The channels `reconstruct_like_ICE` will reconstruct, before `handle_prescans` has made the channel mixing matrix: those
+# The channels `reconstruct_online` will reconstruct, before `handle_prescans` has made the channel mixing matrix: those
 # of a given matrix, all acquired for `I`, else all acquired or the compression's
 function data_channels(scan_info::MeasurementInfo; channel_mixing_matrix=nothing, n_compressed_coils=:from_dat, _...)
     channel_mixing_matrix isa AbstractMatrix && return size(channel_mixing_matrix, 2)
-    n_channels = scan_info[:ONLINE][:n_channels]
+    n_channels = scan_info[:mrsi][:n_channels]
     channel_mixing_matrix isa UniformScaling && return n_channels
     n_compressed = n_compressed_coils isa Number ? n_compressed_coils : scan_info[:n_compressed_coils]
     return 0 < n_compressed < n_channels ? n_compressed : n_channels
 end
 
-"""B0 correction estimates its field map on the PATREFSCAN, so it needs one."""
+"""B0 correction estimates its field map on the reference scan, so it needs one."""
 function check_B0_reference(do_B0_correction, has_refscan)
     do_B0_correction && !has_refscan &&
-        throw(ArgumentError("do_B0_correction=true needs a PATREFSCAN, and the measurement has none"))
+        throw(ArgumentError("do_B0_correction=true needs a reference scan, and the measurement has none"))
     return nothing
 end
 
@@ -192,23 +192,23 @@ function check_fov_shift_rotation(fov_shift_rotation)
 end
 
 """
-    applies_noise_decorrelation(do_noise_decorrelation, has_noisadjscan)
+    applies_noise_decorrelation(do_noise_decorrelation, has_noise)
 
-Whether noise decorrelation runs. The NOISADJSCAN is optional, so `:auto` decorrelates
+Whether noise decorrelation runs. The noise scan is optional, so `:auto` decorrelates
 when the measurement has one; `true` insists on it and is an error without one.
 """
-function applies_noise_decorrelation(do_noise_decorrelation, has_noisadjscan)
-    do_noise_decorrelation === :auto && return has_noisadjscan
-    do_noise_decorrelation && !has_noisadjscan &&
-        throw(ArgumentError("do_noise_decorrelation=true needs a NOISADJSCAN, and the measurement has none"))
+function applies_noise_decorrelation(do_noise_decorrelation, has_noise)
+    do_noise_decorrelation === :auto && return has_noise
+    do_noise_decorrelation && !has_noise &&
+        throw(ArgumentError("do_noise_decorrelation=true needs a noise scan, and the measurement has none"))
     return do_noise_decorrelation
 end
 
 """The entry point a plan belongs to, named as the record and the docs name it."""
 function pipeline_name(pipeline::Symbol)
     pipeline === :deuterium && return "reconstruct_deuterium"
-    pipeline === :ice && return "reconstruct_like_ICE"
-    throw(ArgumentError("unknown pipeline $(repr(pipeline)), expected :deuterium or :ice"))
+    pipeline === :online && return "reconstruct_online"
+    throw(ArgumentError("unknown pipeline $(repr(pipeline)), expected :deuterium or :online"))
 end
 
 """
@@ -218,7 +218,7 @@ Resolve `options` against what `scan_info` actually contains, and complain now
 about combinations that cannot work, rather than part way through a
 reconstruction.
 
-`pipeline` is `:deuterium` or `:ice`. The result is inert: building it reads
+`pipeline` is `:deuterium` or `:online`. The result is inert: building it reads
 headers and protocol only, so it is cheap and can be inspected before committing
 to a reconstruction.
 """
@@ -232,12 +232,12 @@ Base.@kwdef struct ReconstructionPlan
     vec_size::Int
     density_weighted::Bool
     old_headers_applied::Vector{String}
-    has_phascor::Bool
-    has_patrefscan::Bool
+    has_drift::Bool
+    has_reference::Bool
     has_prescan::Bool
-    has_noisadjscan::Bool
+    has_noise::Bool
     # what will be done to it
-    ice::Bool
+    online::Bool
     do_fov_shift::Bool
     fov_shift_rotation::Symbol
     gradient_delay::Vector{ComplexF64}
@@ -275,7 +275,7 @@ end
 # Mirrors the keyword defaults of `reconstruct(c::Circle)` and
 # `reconstruct_repetition`. Kept here because the plan is now the one place that
 # has to know them; covered by a test that reconstructs with and without them.
-const RECON_DEFAULTS = (; ice=false, do_fov_shift=true, fov_shift_rotation=:siemens, do_freq_cor=true, do_dens_comp=true,
+const RECON_DEFAULTS = (; online=false, do_fov_shift=true, fov_shift_rotation=:siemens, do_freq_cor=true, do_dens_comp=true,
     do_hamming_filter=true, do_hamming_filter_z=true, kspace_window=:hamming, effective_area=true,
     conj_in_beginning=true, frequency_offset_correction_fill_factor=2, unalias_lipids=true)
 
@@ -287,34 +287,36 @@ const DENSITY_SELECTION_SOURCE = "density selection"
 default_kspace_window(scan_info) = something(protocol_kspace_window(scan_info), RECON_DEFAULTS.kspace_window)
 
 function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoise=false, kw...)
-    scan = scan_info[:ONLINE]
+    pipeline = renamed_pipeline(pipeline)
+    kw = renamed_options(kw)
+    scan = scan_info[:mrsi]
     opt(key, default) = get(kw, key, default)
 
     n_part = scan[:n_part]
     density_weighted = haskey(kw, :density_weighted) ? kw[:density_weighted] : is_density_weighted(scan)
     deuterium = pipeline === :deuterium   # single nucleus, and bypasses the prescan path
 
-    # reconstruct_like_ICE takes its defaults from the protocol's correction switches, as
-    # ICE does. Resolving that here rather than in the entry point is the point of the
+    # reconstruct_online takes its defaults from the protocol's correction switches.
+    # Resolving that here rather than in the entry point is the point of the
     # plan: one place decides, everything else reads.
     protocol(key) = !deuterium && haskey(scan_info, key) && scan_info[key]
-    ice_default(key, on, off) = deuterium ? off : (protocol(key) ? on : off)
+    online_default(key, on, off) = deuterium ? off : (protocol(key) ? on : off)
     # the gradient delay switch holds for both pipelines
     grad_delay_switch_on = haskey(scan_info, :protocol_do_grad_delay_correction) &&
         scan_info[:protocol_do_grad_delay_correction]
 
-    mode_z = opt(:do_hamming_filter_z, deuterium ? RECON_DEFAULTS.do_hamming_filter_z : :ice)
+    mode_z = opt(:do_hamming_filter_z, deuterium ? RECON_DEFAULTS.do_hamming_filter_z : :online)
     combine = deuterium ? false : haskey(kw, :combine) ? kw[:combine] : default_combine(scan_info; kw...)
     external_weights = !deuterium && !isnothing(opt(:coil_weights, nothing))
     coil_reference = opt(:coil_reference, :auto)
     n_data_channels = opt(:data_channels, data_channels(scan_info))
     coil_source = coil_weight_source(scan_info, combine, external_weights, coil_reference, n_data_channels)
     coil_source === :unavailable && throw(no_coil_reference_error(scan_info, n_data_channels))
-    has_phascor = haskey(scan_info, :PHASCOR)
-    # needs both a navigator to fit and a protocol that asked for the correction
-    drift_correction = has_phascor ?
+    has_drift = haskey(scan_info, :drift)
+    # needs both a drift readout to fit and a protocol that asked for the correction
+    drift_correction = has_drift ?
                        opt(:frequency_drift_correction,
-                           ice_default(:protocol_do_freq_drift_correction, FREQUENCY_DRIFT_DEFAULTS.correction, nothing)) :
+                           online_default(:protocol_do_freq_drift_correction, FREQUENCY_DRIFT_DEFAULTS.correction, nothing)) :
                        nothing
     fill_factor = opt(:frequency_offset_correction_fill_factor,
         RECON_DEFAULTS.frequency_offset_correction_fill_factor)
@@ -329,12 +331,12 @@ function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoi
         vec_size=scan[:vec_size],
         density_weighted,
         old_headers_applied=old_headers_applied(scan),
-        has_phascor,
-        has_patrefscan=haskey(scan_info, :PATREFSCAN),
-        has_prescan=haskey(scan_info, :PATREFANDIMASCAN),
-        has_noisadjscan=haskey(scan_info, :NOISADJSCAN),
+        has_drift,
+        has_reference=haskey(scan_info, :reference),
+        has_prescan=haskey(scan_info, :prescan),
+        has_noise=haskey(scan_info, :noise),
 
-        ice=opt(:ice, deuterium ? true : RECON_DEFAULTS.ice),
+        online=opt(:online, deuterium ? true : RECON_DEFAULTS.online),
         do_fov_shift=opt(:do_fov_shift, RECON_DEFAULTS.do_fov_shift),
         fov_shift_rotation=opt(:fov_shift_rotation, RECON_DEFAULTS.fov_shift_rotation),
         gradient_delay=ComplexF64.(opt(:gradient_delay_us,
@@ -365,7 +367,7 @@ function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoi
 
         n_compressed_coils=deuterium ? scan[:n_channels] : scan_info[:n_compressed_coils],
         do_noise_decorrelation=!deuterium && applies_noise_decorrelation(opt(:do_noise_decorrelation, :auto),
-                                                                         haskey(scan_info, :NOISADJSCAN)),
+                                                                         haskey(scan_info, :noise)),
         frequency_drift_correction=drift_correction,
         frequency_drift_estimator=isnothing(drift_correction) ? nothing :
                                   opt(:frequency_drift_estimator, FREQUENCY_DRIFT_DEFAULTS.estimator),
@@ -389,12 +391,12 @@ function validate(plan::ReconstructionPlan)
     plan.combine_method in (:musical, :phase_only) ||
         throw(ArgumentError("combine_method must be :musical or :phase_only, got $(repr(plan.combine_method))"))
     check_fov_shift_rotation(plan.fov_shift_rotation)
-    plan.do_hamming_filter_z in (true, false, :ice, :matlab) ||
-        throw(ArgumentError("do_hamming_filter_z must be true, false, :ice or :matlab, got $(repr(plan.do_hamming_filter_z))"))
+    plan.do_hamming_filter_z in (true, false, :online, :matlab) ||
+        throw(ArgumentError("do_hamming_filter_z must be true, false, :online or :matlab, got $(repr(plan.do_hamming_filter_z))"))
     check_kspace_window(plan.kspace_window)
     isnothing(plan.lipid_decon) || plan.lipid_decon in (:L1, :L2) ||
         throw(ArgumentError("lipid_decon must be nothing, :L1 or :L2, got $(repr(plan.lipid_decon))"))
-    check_B0_reference(plan.do_B0_correction, plan.has_patrefscan)
+    check_B0_reference(plan.do_B0_correction, plan.has_reference)
     isnothing(plan.frequency_drift_correction) ||
         check_frequency_drift_options(; correction=plan.frequency_drift_correction,
             estimator=plan.frequency_drift_estimator, reference=plan.frequency_drift_reference)

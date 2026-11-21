@@ -50,7 +50,7 @@ end
     header_larmor = MRSITwix.read_scan_info(file)[:larmor_frequency]
 
     path = tempname() * ".json"
-    reconstruct_like_ICE(file; provenance=path)
+    reconstruct_online(file; provenance=path)
     native = read(path, String)
     rm(path)
     @test !occursin("rolled at their true frequency", native)
@@ -59,7 +59,7 @@ end
 
     hacked = header_larmor * 10.5 / 7
     path = tempname() * ".json"
-    reconstruct_like_ICE(file; larmor_frequency=hacked, provenance=path)
+    reconstruct_online(file; larmor_frequency=hacked, provenance=path)
     overridden = read(path, String)
     rm(path)
     @test occursin("rolled at their true frequency", overridden)

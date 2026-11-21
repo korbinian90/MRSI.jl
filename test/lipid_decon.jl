@@ -182,12 +182,12 @@ end
     @test reconstruct(file; lipid_decon=:L2, L2_beta=0) ≈ plain
 end
 
-@testitem "reconstruct_like_ICE with lipid_decon=:L2" begin
+@testitem "reconstruct_online with lipid_decon=:L2" begin
     using MRSITwix
     using LinearAlgebra
     file = "$(@__DIR__)/data/test.dat"
-    plain = reconstruct_like_ICE(file)[:ONLINE][1]
-    image = reconstruct_like_ICE(file; lipid_decon=:L2, L2_beta=0.2f0)[:ONLINE][1]
+    plain = reconstruct_online(file)[:mrsi][1]
+    image = reconstruct_online(file; lipid_decon=:L2, L2_beta=0.2f0)[:mrsi][1]
     @test size(image) == size(plain)
     @test all(isfinite, image)
     @test norm(image - plain) > 0.1 * norm(plain)

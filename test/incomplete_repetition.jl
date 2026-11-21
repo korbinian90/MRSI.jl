@@ -35,13 +35,13 @@ end
 @testitem "incomplete repetition: zero-filled after a regular end, dropped after a stop" setup = [IncompleteRepetitionData] begin
     for gamma in (6.536, 42.57747892) # the same for 2H and 1H
         info = scan_info(vcat(repetition(1), repetition(2), partial); gamma)
-        text = "ONLINE repetition 3 ends with 5 of the 8 circles of the protocol's spherical layout, the missing circles reconstruct as zeros"
+        text = "mrsi repetition 3 ends with 5 of the 8 circles of the protocol's spherical layout, the missing circles reconstruct as zeros"
         done = @test_logs (:warn, text) MRSI.apply_incomplete_repetition!(info)
         @test reps(info) == [1, 2, 3] && length(info[:headers]) == 42
         @test done == ["repetition 3 zero-filled: 5 of the 8 circles of the protocol's spherical layout were complete"]
 
         info = scan_info(vcat(repetition(1), repetition(2), partial); gamma, ended=false)
-        text = "ONLINE repetition 3 is incomplete and dropped: 5 of the 8 circles of the protocol's spherical layout were complete, " *
+        text = "mrsi repetition 3 is incomplete and dropped: 5 of the 8 circles of the protocol's spherical layout were complete, " *
                "the measurement did not end regularly (stopped, failed or cut)"
         done = @test_logs (:warn, text) MRSI.apply_incomplete_repetition!(info)
         @test reps(info) == [1, 2] && length(info[:headers]) == 32
@@ -156,9 +156,9 @@ end
     using MRSI, Logging
     file = "$(@__DIR__)/data/test.dat"
     headers, ended = MRSITwix.read_scan_headers_with_end(file)
-    online = headers[:ONLINE]
+    online = headers[:mrsi]
     @test ended
-    @test length(MRSITwix.read_scan_headers(file)[:ONLINE]) == length(online)
+    @test length(MRSITwix.read_scan_headers(file)[:mrsi]) == length(online)
     @test read_scan_info(file)[:ended_regularly]
 
     # where each scan starts, up to and including the ACQEND scan
@@ -181,7 +181,7 @@ end
     write(cut, read(file, acqend))
     @test !MRSITwix.read_scan_headers_with_end(cut)[2]
     info = @test_logs (:warn, r"did not end regularly.*after repetition 1 held all 8 circles") match_mode = :any read_scan_info(cut)
-    @test !info[:ended_regularly] && length(info[:ONLINE][:headers]) == length(online)
+    @test !info[:ended_regularly] && length(info[:mrsi][:headers]) == length(online)
 
     # an ACQEND whose scan counter does not follow on from the last scan (a cut file that kept
     # the original one) is no regular end either
@@ -204,12 +204,12 @@ end
     @test !MRSITwix.read_scan_headers_with_end(cut)[2]
     write(cut, read(file, online[10].data_position[1] - 192 + 160))
     cut_headers, cut_ended = MRSITwix.read_scan_headers_with_end(cut)
-    @test !cut_ended && length(cut_headers[:ONLINE]) == 9
+    @test !cut_ended && length(cut_headers[:mrsi]) == 9
 
     # cut inside the data of the 10th imaging scan: that scan was never acquired completely
     write(cut, read(file, online[10].data_position[1] + 100))
     cut_headers, cut_ended = MRSITwix.read_scan_headers_with_end(cut)
-    @test !cut_ended && length(cut_headers[:ONLINE]) == 9
+    @test !cut_ended && length(cut_headers[:mrsi]) == 9
 
     # the last imaging scan missing, regular ACQEND: the outermost circle is incomplete but keeps its radius
     @test online[end][:circle] == 8
@@ -220,6 +220,6 @@ end
     set_counter!(bytes, last_start, maximum(counter(start) for start in starts if start < last_start) + 1)
     write(cut, bytes)
     info = @test_logs (:warn, r"leaves out 1 incomplete circles") (:warn, r"repetition 1 ends with 7 of the 8 circles") read_scan_info(cut)
-    @test info[:ended_regularly] && length(info[:ONLINE][:radii]) == 8
-    @test length(info[:ONLINE][:headers]) == length(online) - 12
+    @test info[:ended_regularly] && length(info[:mrsi][:radii]) == 8
+    @test length(info[:mrsi][:headers]) == length(online) - 12
 end

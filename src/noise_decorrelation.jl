@@ -3,25 +3,25 @@ function coil_compression_and_noise_decorrelation(scan_info, n_compressed_coils=
         scan_info[:n_compressed_coils] = n_compressed_coils
     end
 
-    channel_mixing_matrix = if 0 < scan_info[:n_compressed_coils] < scan_info[:ONLINE][:n_channels]
-        haskey(scan_info, :PATREFANDIMASCAN) || error("Coil compression needs a PATREFANDIMASCAN, and the measurement has none")
-        calculate_coil_compression_matrix(scan_info[:PATREFANDIMASCAN])
+    channel_mixing_matrix = if 0 < scan_info[:n_compressed_coils] < scan_info[:mrsi][:n_channels]
+        haskey(scan_info, :prescan) || error("Coil compression needs a prescan, and the measurement has none")
+        calculate_coil_compression_matrix(scan_info[:prescan])
     else
-        I(scan_info[:ONLINE][:n_channels])
+        I(scan_info[:mrsi][:n_channels])
     end
 
-    if applies_noise_decorrelation(do_noise_decorrelation, haskey(scan_info, :NOISADJSCAN))
+    if applies_noise_decorrelation(do_noise_decorrelation, haskey(scan_info, :noise))
         noise_matrix_cholesky = noise_decorrelation(scan_info, channel_mixing_matrix)
         channel_mixing_matrix /= noise_matrix_cholesky
     elseif do_noise_decorrelation === :auto
-        @warn "No NOISADJSCAN in this measurement: skipping the noise decorrelation"
+        @warn "No noise scan in this measurement: skipping the noise decorrelation"
     end
 
     return channel_mixing_matrix
 end
 
 function noise_decorrelation(scan_info, channel_mixing_matrix)
-    noise = read_flat(scan_info[:NOISADJSCAN]) * channel_mixing_matrix
+    noise = read_flat(scan_info[:noise]) * channel_mixing_matrix
 
     noise_correlation = calculate_noise_correlation(noise)
 
@@ -47,14 +47,14 @@ function noise_scaling_factor(scan_info)
     # noise_dwelltime = 10000 # currently hard-coded since it is not written in sequence
     # n_TI = max(header[:n_TI], 1) # workaround: n_TI is not set in header for old sequences
     
-    # online_dwelltime = scan_info[:ONLINE][:dwelltime]
-    # points = get_n_points_on_circle(header, scan_info[:ONLINE][:oversampling_factor])    
+    # online_dwelltime = scan_info[:mrsi][:dwelltime]
+    # points = get_n_points_on_circle(header, scan_info[:mrsi][:oversampling_factor])    
 
     # return  noise_dwelltime / (online_dwelltime * n_TI / points)
 end
 
 function header_first_circle(scan_info)
-    for head in scan_info[:ONLINE][:headers]
+    for head in scan_info[:mrsi][:headers]
         if head[:circle] == 1
             return head
         end

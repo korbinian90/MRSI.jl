@@ -43,7 +43,7 @@ read_one_TI(io, headers, info) = sum(read_all_adcs.(io, headers)) ./ length(head
 
 """
 Drift in Hz that the ADCs of average `ave` of one TI are corrected by. `head` is the first
-head of that average, `allHeads` is [TI][average][adc]. The `mode` picks the navigator value:
+head of that average, `allHeads` is [TI][average][adc]. The `mode` picks the drift value:
 - `:per_circle`: that of the first TI of the same average, for every TI of it, so the TIs of one acquisition share a frequency
 - `:per_TI`: that of the TI itself
 - `:per_circle_mean`: the mean over all TIs and averages of the circle

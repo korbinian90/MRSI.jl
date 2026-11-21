@@ -6,7 +6,7 @@ using TestItemRunner
     file = "$(@__DIR__)/data/test.dat"
     # the measurement information without its source: the file name and the sample handles
     function contents(info)
-        general = Dict(k => v for (k, v) in info[:ONLINE].general if k !== :filename)
+        general = Dict(k => v for (k, v) in info[:mrsi].general if k !== :filename)
         without_data(h) = MRSI.Readout(; (f => getfield(h, f) for f in fieldnames(MRSI.Readout) if f !== :data)...)
         scans = Dict(type => Dict(k => k === :headers ? without_data.(v) : v for (k, v) in scan.individual)
                      for (type, scan) in info.scanInfos)
@@ -39,16 +39,16 @@ end
     mrd = MRSITwix.convert_to_mrd(file, joinpath(mktempdir(), "test.mrd"))
     stream = MRSI.read_mrd(mrd)
     @test contents(stream) == contents(raw)
-    @test all(h -> h.data isa MRSI.StreamData, stream[:ONLINE][:headers])
+    @test all(h -> h.data isa MRSI.StreamData, stream[:mrsi][:headers])
     for type in keys(raw.scanInfos)
         @test samples(stream, type) == samples(raw, type)
     end
-    @test reconstruct_like_ICE(stream) == reconstruct_like_ICE(raw)
+    @test reconstruct_online(stream) == reconstruct_online(raw)
     @test reconstruct(stream) == reconstruct(raw)
     # from an IO the samples are read into memory
     memory = open(MRSI.read_mrd, mrd)
     @test isnothing(memory[:filename]) && contents(memory) == contents(MRSITwix.read_scan_info(file))
-    @test memory[:ONLINE][:headers][1].data == samples(raw, :ONLINE)[1]
+    @test memory[:mrsi][:headers][1].data == samples(raw, :mrsi)[1]
 end
 
 @testitem "MRD stream: the header parameters, optional and required" setup = [MRDStream] begin
@@ -56,7 +56,7 @@ end
     parameters, _ = MRSITwix.read_measurement(file)
     parameters[:protocol_n_circles] = nothing
     parameters[:sequence_file_name] = "a <name> & 'quotes'"
-    parameters[:corrections] = Dict(:ONLINE => ["one: with a colon", "two"], :PATREFANDIMASCAN => ["three"])
+    parameters[:corrections] = Dict(:mrsi => ["one: with a colon", "two"], :prescan => ["three"])
     xml = MRSI.header_xml(parameters)
     @test !occursin("mrsi_circles", xml)
     read_back = MRSI.header_parameters(xml)
@@ -126,8 +126,8 @@ end
 
 @testitem "MRD stream: the scan type by the flags" begin
     using MRSI
-    @test MRSI.scan_type(UInt64(0)) === :ONLINE
-    @test MRSI.scan_type(UInt64(1) << 24) === :ONLINE # last in measurement
+    @test MRSI.scan_type(UInt64(0)) === :mrsi
+    @test MRSI.scan_type(UInt64(1) << 24) === :mrsi # last in measurement
     for (type, bit) in MRSI.SCAN_FLAGS
         @test MRSI.scan_type(MRSI.type_flags(type)) === type
         @test MRSI.scan_type(UInt64(1) << (bit - 1)) === type

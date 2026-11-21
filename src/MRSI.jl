@@ -36,8 +36,9 @@ include("mrd/schema.jl")
 include("mrd/stream.jl")
 include("mrd/header.jl")
 include("mrd/read_write.jl")
+include("deprecated.jl")
 
-export reconstruct, reconstruct_uncombined, reconstruct_like_ICE, reconstruct_deuterium, reconstruct_like_MATLAB_full,
+export reconstruct, reconstruct_uncombined, reconstruct_online, reconstruct_deuterium, reconstruct_like_MATLAB_full,
     reconstruct_density_weighted, denoise_tmppca,
     write_provenance, reconstruction_plan,
     read_mrd, reconstruction_gain,

@@ -10,7 +10,7 @@ The normalisation belongs to applying the weights, not to deriving them, so what
 comes back is the plain `conj(refscan_pt)`. That is the same array
 `MRSI_Reconstruction.m` stores as `weights.Data` in `WaterReference.mat`, so the
 two pipelines can read and write each other's weights. Note it uses FID point 4
-(`ref_point_for_combine=4`), while the default here is the ICE point 5.
+(`ref_point_for_combine=4`), while the default here is the online reconstruction's point 5.
 
 `combine_method`:
 - `:musical` (default): sensitivity-corrected MUSICAL, `data * conj(refscan_pt) / sum_c |refscan_pt|^2`.
@@ -21,7 +21,7 @@ two pipelines can read and write each other's weights. Note it uses FID point 4
 """
 function coil_combine_weights(refscan; ref_point_for_combine=5, combine_method=:musical)
     n = size(refscan, 4)
-    pt = clamp(ref_point_for_combine, 1, n) # ICE clamps the same way
+    pt = clamp(ref_point_for_combine, 1, n) # the online reconstruction clamps the same way
     pt == ref_point_for_combine ||
         @warn "Coil-combine reference point $ref_point_for_combine is outside the $n FID points of the reference scan, using point $pt"
     coil_weight = conj(refscan[:, :, :, [pt], :])
@@ -37,14 +37,14 @@ end
 """
     coil_combine_weights(scan_info::MeasurementInfo; ref_point_for_combine=5, combine_method=:musical, kw...)
 
-The weights a reconstruction of the measurement would derive, from its PATREFSCAN and with
-the same prescan handling; an error when it has no PATREFSCAN. Hands the weights
+The weights a reconstruction of the measurement would derive, from its reference scan and with
+the same prescan handling; an error when it has no reference scan. Hands the weights
 of a water reference to a metabolite scan measured without one.
 """
 function coil_combine_weights(scan_info::MeasurementInfo; ref_point_for_combine=5, combine_method=:musical, kw...)
-    haskey(scan_info, :PATREFSCAN) || error("$(scan_info[:filename]) has no PATREFSCAN to derive coil weights from")
+    haskey(scan_info, :reference) || error("$(scan_info[:filename]) has no reference scan to derive coil weights from")
     kw = handle_prescans(scan_info; kw...)
-    refscan = reconstruct(scan_info[:PATREFSCAN]; kw...)
+    refscan = reconstruct(scan_info[:reference]; kw...)
     return coil_combine_weights(refscan; ref_point_for_combine, combine_method)
 end
 
@@ -91,17 +91,17 @@ function combine_patrefscan(data)
     return sqrt.(sum(abs.(data) .^ 2; dims=5))
 end
 
-# As ICE: the prescan's first FID point is not used
+# As the online reconstruction: the prescan's first FID point is not used
 const PRESCAN_REFERENCE_POINT = 2
 
 """
     prescan_coil_reference(scan_info; kw...)
 
-The PATREFANDIMASCAN as a coil reference on the MRSI's grid, `(n, n, n_part, n_fid, n_channels)`,
+The prescan as a coil reference on the MRSI's grid, `(n, n, n_part, n_fid, n_channels)`,
 to combine at FID point `PRESCAN_REFERENCE_POINT`. `kw` are the MRSI's reconstruction keywords.
 
 The prescan is reconstructed without filters on its own grid and brought onto the MRSI grid
-over the same field of view as ICE does, whether the grids differ or not: along z the central
+over the same field of view as the online reconstruction does, whether the grids differ or not: along z the central
 partitions the MRSI grid holds, in plane a Fourier interpolation onto the MRSI's pixels. Both
 are weighted with the MRSI's windows (`kspace_window`) where the MRSI data get them (along z its own
 window by partition, in plane separable, approximating the circles' radial window), and the
@@ -111,12 +111,14 @@ reconstructed, straight onto the MRSI grid. An error where `prescan_reference_pr
 """
 function prescan_coil_reference(scan_info::MeasurementInfo; datatype=ComplexF32, mmap=:auto, do_dens_comp=true,
                                 do_hamming_filter=true, do_hamming_filter_z=true, kspace_window=default_kspace_window(scan_info), kw...)
-    prescan, mrsi = scan_info[:PATREFANDIMASCAN], scan_info[:ONLINE]
+    kw = renamed_options(kw)
+    do_hamming_filter_z = renamed_mode(do_hamming_filter_z)
+    prescan, mrsi = scan_info[:prescan], scan_info[:mrsi]
     n_in, p_in = prescan[:n_frequency], prescan[:n_part]
     n_out, p_out = mrsi[:n_frequency], mrsi[:n_part]
     problem = prescan_reference_problem(prescan, mrsi)
     isnothing(problem) || throw(ArgumentError("the prescan cannot be the coil reference: $problem"))
-    # acquired before the first navigator, so there is no drift to correct
+    # acquired before the first drift readout, so there is no drift to correct
     kw = (; kw..., datatype, do_dens_comp, frequency_drift=nothing)
 
     window_xy(s, n) = do_dens_comp && do_hamming_filter ? kspace_window_filter(kspace_window, s / n) : 1.0
@@ -146,7 +148,7 @@ end
 """
     prescan_reference_problem(prescan, mrsi)
 
-Why the prescan cannot be brought onto the MRSI's grid as a coil reference, or `nothing`. As ICE:
+Why the prescan cannot be brought onto the MRSI's grid as a coil reference, or `nothing`. As the online reconstruction:
 a point 2 has to exist, the MRSI needs an odd number of partitions (the z window and crop are
 exact only for those), and the prescan grid must be at least the MRSI's.
 """
@@ -165,13 +167,13 @@ end
 """
     prescan_choice_problem(scan_info, n_channels)
 
-Why the prescan is not the coil reference of a measurement without a PATREFSCAN, or `nothing` when it
-is. On top of `prescan_reference_problem`, ICE takes it only on the MRSI's own grid or, for several
+Why the prescan is not the coil reference of a measurement without a reference scan, or `nothing` when it
+is. On top of `prescan_reference_problem`, the online reconstruction takes it only on the MRSI's own grid or, for several
 channels, resampled from a finer one.
 """
 function prescan_choice_problem(scan_info::MeasurementInfo, n_channels)
-    haskey(scan_info, :PATREFANDIMASCAN) || return "the measurement has no PATREFANDIMASCAN"
-    prescan, mrsi = scan_info[:PATREFANDIMASCAN], scan_info[:ONLINE]
+    haskey(scan_info, :prescan) || return "the measurement has no prescan"
+    prescan, mrsi = scan_info[:prescan], scan_info[:mrsi]
     problem = prescan_reference_problem(prescan, mrsi)
     isnothing(problem) || return problem
     on_grid = (prescan[:n_frequency], prescan[:n_part]) == (mrsi[:n_frequency], mrsi[:n_part])

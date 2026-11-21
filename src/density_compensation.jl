@@ -1,14 +1,14 @@
 density_compensation!(data, info; kw...) = data .*= density_compensation_factor(info; kw...)
 
 """The scalar `density_compensation!` multiplies a circle's samples with."""
-function density_compensation_factor(info; do_hamming_filter=true, do_hamming_filter_z=true, kspace_window=:hamming, ice=false, effective_area=true)
-    dcf = number_of_points_correction(info; ice)
+function density_compensation_factor(info; do_hamming_filter=true, do_hamming_filter_z=true, kspace_window=:hamming, online=false, effective_area=true)
+    dcf = number_of_points_correction(info; online)
 
     # A density-weighted acquisition varies the radial sample density on purpose,
     # so compensating it (and then re-applying a filter) would undo the intended
     # apodization -- see density_weighted.jl.
     if effective_area
-        dcf *= calculate_effective_area_per_circle(get_radii(info; ice))[info[:circle]]
+        dcf *= calculate_effective_area_per_circle(get_radii(info; online))[info[:circle]]
     end
 
     if do_hamming_filter
@@ -23,7 +23,7 @@ function density_compensation_factor(info; do_hamming_filter=true, do_hamming_fi
 end
 
 """
-    inplane_gain(scan, k_edge; do_dens_comp=true, ice=false, effective_area=true)
+    inplane_gain(scan, k_edge; do_dens_comp=true, online=false, effective_area=true)
 
 The image amplitude a reconstruction of `scan` gives an object that is smooth on the scale
 of `1 / k_edge`: the in-plane density compensation of its circles inside the radius
@@ -31,11 +31,12 @@ of `1 / k_edge`: the in-plane density compensation of its circles inside the rad
 field of view with the same gain give the same amplitude. An error unless it is finite
 and positive.
 """
-function inplane_gain(scan, k_edge; do_dens_comp=true, ice=false, effective_area=true, _...)
+function inplane_gain(scan, k_edge; do_dens_comp=true, online=false, effective_area=true, kw...)
+    online, _ = renamed_options(online, kw)
     total = 0.0
     for c in circles_by_index(scan)
         circle_radius(c) < k_edge || continue
-        dcf = do_dens_comp ? density_compensation_factor(c; do_hamming_filter=false, do_hamming_filter_z=false, ice, effective_area) : 1.0
+        dcf = do_dens_comp ? density_compensation_factor(c; do_hamming_filter=false, do_hamming_filter_z=false, online, effective_area) : 1.0
         total += c[:n_points_on_circle] * dcf
     end
     gain = total / (pi * k_edge^2)
@@ -71,16 +72,16 @@ function points_on_circle_ratio(c::Circle)
     return c[:max_n_points_on_circle] ./ c[:n_points_on_circle]
 end
 
-function get_radii(info; ice=false)
-    if ice
+function get_radii(info; online=false)
+    if online
         collect(range(1; step=2, length=max_n_circles(info)))
     else
         info[:radii]
     end
 end
 
-function number_of_points_correction(info; ice=false)
-    if ice
+function number_of_points_correction(info; online=false)
+    if online
         1 / info[:n_points_on_circle]
     else
         points_on_circle_ratio(info)
@@ -88,19 +89,21 @@ function number_of_points_correction(info; ice=false)
 end
 
 """
-    reconstruction_gain(info::ScanInfo; ice=false, do_hamming_filter_z=true, kspace_window=default_kspace_window(info))
+    reconstruction_gain(info::ScanInfo; online=false, do_hamming_filter_z=true, kspace_window=default_kspace_window(info))
 
 The factor `reconstruct` scales a spin density by before coil combination, with the keywords
-and defaults of `reconstruct` (`reconstruct_like_ICE` uses `ice=true`). In plane `1 / k_max^2`,
-`k_max` the outermost radius in 1/mm (the nominal one with `ice=true`), times the largest number
-of points on a circle with `ice=false`; along z the partition FOV and the z window at kz = 0.
+and defaults of `reconstruct` (`reconstruct_online` uses `online=true`). In plane `1 / k_max^2`,
+`k_max` the outermost radius in 1/mm (the nominal one with `online=true`), times the largest number
+of points on a circle with `online=false`; along z the partition FOV and the z window at kz = 0.
 Only the ratio of two scans with the same in-plane FOV is meaningful, since the raw data also
 carry the receive gain. Not for density-weighted acquisitions.
 """
-function reconstruction_gain(info::ScanInfo; ice=false, do_hamming_filter_z=true, kspace_window=default_kspace_window(info))
-    # the outermost radius `get_radii` normalises to: nominal, (2n - 1) / 2 cycles per FOV, with ice=true
-    k_max = (ice ? (2max_n_circles(info) - 1) / 2 : maximum(info[:radii]) * info[:n_frequency]) / info[:fov_readout]
-    points = ice ? 1 : info[:max_n_points_on_circle]
+function reconstruction_gain(info::ScanInfo; online=false, do_hamming_filter_z=true, kspace_window=default_kspace_window(info), kw...)
+    online = renamed_online(online, kw)
+    do_hamming_filter_z = renamed_mode(do_hamming_filter_z)
+    # the outermost radius `get_radii` normalises to: nominal, (2n - 1) / 2 cycles per FOV, with online=true
+    k_max = (online ? (2max_n_circles(info) - 1) / 2 : maximum(info[:radii]) * info[:n_frequency]) / info[:fov_readout]
+    points = online ? 1 : info[:max_n_points_on_circle]
     n_part = info[:n_part]
     z_window = applies_z_apodization(do_hamming_filter_z, n_part) || applies_matlab_z_apodization(do_hamming_filter_z, n_part)
     window_at_kz0 = z_window ? kspace_window_kernel_z(kspace_window, n_part)[n_part ÷ 2 + 1] : 1.0

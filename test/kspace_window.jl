@@ -60,24 +60,24 @@ end
     using MRSITwix
     info = read_scan_info(datfile)
     for bad in (:blackman, :Hann, "hann", nothing)
-        @test_throws ArgumentError reconstruction_plan(:ice, info; kspace_window=bad)
+        @test_throws ArgumentError reconstruction_plan(:online, info; kspace_window=bad)
         @test_throws ArgumentError reconstruction_plan(:deuterium, info; kspace_window=bad)
         @test_throws ArgumentError reconstruct(datfile; kspace_window=bad)
         @test_throws ArgumentError MRSI.kspace_window_filter(bad, 0.1)
         @test_throws ArgumentError MRSI.kspace_window_kernel_z(bad, 5)
     end
-    @test_throws r"kspace_window must be :hamming, :hann or :none" reconstruction_plan(:ice, info; kspace_window=:blackman)
+    @test_throws r"kspace_window must be :hamming, :hann or :none" reconstruction_plan(:online, info; kspace_window=:blackman)
 
-    @test reconstruction_plan(:ice, info).kspace_window == :hamming
+    @test reconstruction_plan(:online, info).kspace_window == :hamming
     for window in (:hamming, :hann, :none)
-        @test reconstruction_plan(:ice, info; kspace_window=window).kspace_window == window
+        @test reconstruction_plan(:online, info; kspace_window=window).kspace_window == window
     end
 end
 
 @testitem "kspace window: Hamming is the default, bit for bit" setup = [PlanData] begin
     using MRSITwix
     @test reconstruct(datfile) == reconstruct(datfile; kspace_window=:hamming)
-    @test reconstruct_like_ICE(datfile)[:ONLINE] == reconstruct_like_ICE(datfile; kspace_window=:hamming)[:ONLINE]
+    @test reconstruct_online(datfile)[:mrsi] == reconstruct_online(datfile; kspace_window=:hamming)[:mrsi]
 
     hann = reconstruct(datfile; kspace_window=:hann)
     @test hann != reconstruct(datfile)
@@ -99,8 +99,8 @@ end
         @test maximum(radii) < 0.5   # the outer circle of this layout sits inside the zero of the Hann window
         @test 0 < MRSI.hann_filter(maximum(radii)) < 0.01
 
-        for ice in (false, true), c in circles
-            factor(; kw...) = MRSI.density_compensation_factor(c; ice, kw...)
+        for online in (false, true), c in circles
+            factor(; kw...) = MRSI.density_compensation_factor(c; online, kw...)
             base = factor(do_hamming_filter=false, do_hamming_filter_z=false)
             r, z = MRSI.radius_normalized(c), hamming_z(c[:part], n_part)
             @test factor(kspace_window=:hann) ≈ base * hann(r) * z rtol = 1e-13
@@ -117,33 +117,33 @@ end
     # a 5-partition slab: 0.08 on the outer partitions, the centre unweighted along z
     _, circles = crt_layout(NEW_POINTS; n_part=5)
     c = first(filter(c -> c[:circle] == 1, circles))
-    factor(; kw...) = MRSI.density_compensation_factor(c; ice=true, kw...)
+    factor(; kw...) = MRSI.density_compensation_factor(c; online=true, kw...)
     @test factor(kspace_window=:hann) / factor(do_hamming_filter=false, do_hamming_filter_z=false) ≈ 0.08 * hann(MRSI.radius_normalized(c))
 
     # density weighted, as reconstruct_density_weighted calls it: Hann in plane only
     _, circles = crt_layout(NEW_POINTS; n_part=21)
     for c in circles
-        factor(; kw...) = MRSI.density_compensation_factor(c; ice=true, effective_area=false, do_hamming_filter_z=false, kw...)
+        factor(; kw...) = MRSI.density_compensation_factor(c; online=true, effective_area=false, do_hamming_filter_z=false, kw...)
         @test factor(kspace_window=:hann) ≈ hann(MRSI.radius_normalized(c)) / c[:n_points_on_circle] rtol = 1e-13
     end
 end
 
 @testitem "kspace window: the prescan coil reference is weighted with the chosen window" setup = [PlanData] begin
     using MRSITwix
-    online = read_scan_info(datfile)[:ONLINE]
+    online = read_scan_info(datfile)[:mrsi]
     n = online[:n_frequency]
     window_matrix(window) = MRSI.resample_matrix(n, n, MRSI.position_in_plane, (s, m) -> MRSI.kspace_window_filter(window, s / m))
-    on_grid = MRSI.MeasurementInfo(Dict(:ONLINE => online, :PATREFANDIMASCAN => online))
-    native = reconstruct(online; ice=true, do_hamming_filter=false, do_hamming_filter_z=false)
+    on_grid = MRSI.MeasurementInfo(Dict(:mrsi => online, :prescan => online))
+    native = reconstruct(online; online=true, do_hamming_filter=false, do_hamming_filter_z=false)
 
     for window in (:none, :hamming, :hann)
-        reference = MRSI.prescan_coil_reference(on_grid; ice=true, kspace_window=window)
+        reference = MRSI.prescan_coil_reference(on_grid; online=true, kspace_window=window)
         for t in (1, 2, 50)
             @test reference[:, :, 1, t, 1] ≈ window_matrix(window) * native[:, :, 1, t, 1] * transpose(window_matrix(window)) rtol = 1e-4
         end
     end
-    @test MRSI.prescan_coil_reference(on_grid; ice=true, kspace_window=:hamming) == MRSI.prescan_coil_reference(on_grid; ice=true)
-    @test MRSI.prescan_coil_reference(on_grid; ice=true, kspace_window=:hann) != MRSI.prescan_coil_reference(on_grid; ice=true)
+    @test MRSI.prescan_coil_reference(on_grid; online=true, kspace_window=:hamming) == MRSI.prescan_coil_reference(on_grid; online=true)
+    @test MRSI.prescan_coil_reference(on_grid; online=true, kspace_window=:hann) != MRSI.prescan_coil_reference(on_grid; online=true)
 
     # along z the crop of a finer prescan weights partition kz = s with the Hamming kernel, for Hann too
     for p_out in (5, 31, 35)

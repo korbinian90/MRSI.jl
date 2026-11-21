@@ -15,7 +15,7 @@ One acquired readout, as the reconstruction consumes it whatever file or stream 
 - `data`: the samples `[n_samples, n_channels]`, or a handle `read_samples` resolves
 """
 Base.@kwdef struct Readout
-    type::Symbol = :ONLINE
+    type::Symbol = :mrsi
     order::Int = 0
     circle::Int = 1
     partition::Int = 0
@@ -33,7 +33,7 @@ Base.@kwdef struct Readout
 end
 
 # The scans a measurement consists of
-const SCAN_TYPES = (:ONLINE, :PATREFSCAN, :PATREFANDIMASCAN, :NOISADJSCAN, :PHASCOR)
+const SCAN_TYPES = (:mrsi, :reference, :prescan, :noise, :drift)
 
 function Base.getindex(h::Readout, s::Symbol)
     s === :circle && return h.circle

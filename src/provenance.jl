@@ -251,7 +251,7 @@ function kspace_steps(o)
     steps, skipped = Step[], Skipped[]
 
     push!(steps, Step("Raw data reading",
-        "Concentric ring trajectory; circle radii $(o.ice ? "calculated analytically" : "read from the readout headers") (ice=$(o.ice)). $(o.n_fid) FID points, $(o.n_rep) repetition(s), $(o.n_channels) channel(s). Header fixes: $(isempty(o.old_headers_applied) ? "none" : join(o.old_headers_applied, "; ")).",
+        "Concentric ring trajectory; circle radii $(o.online ? "calculated analytically" : "read from the readout headers") (online=$(o.online)). $(o.n_fid) FID points, $(o.n_rep) repetition(s), $(o.n_channels) channel(s). Header fixes: $(isempty(o.old_headers_applied) ? "none" : join(o.old_headers_applied, "; ")).",
         ["crt"]))
 
     if o.do_fov_shift
@@ -265,7 +265,7 @@ function kspace_steps(o)
 
     if o.conj_in_beginning
         push!(steps, Step("Conjugation",
-            "k-space data conjugated before gridding, matching the ICE spectral convention."))
+            "k-space data conjugated before gridding, matching the online reconstruction's spectral convention."))
     else
         push!(skipped, Skipped("Conjugation", "conj_in_beginning=false"))
     end
@@ -296,7 +296,7 @@ function kspace_steps(o)
     elseif o.do_dens_comp
         push!(steps, Step("Density compensation",
             "Sample-density compensation by the number of points per circle" *
-            (o.effective_area ? ", weighted by the effective area per circle" : "") * " (ice=$(o.ice)).",
+            (o.effective_area ? ", weighted by the effective area per circle" : "") * " (online=$(o.online)).",
             ["crt"]))
         # the z filter rides along with the density compensation, but only in k-space
         # mode and only when there is a z to filter; :matlab is a separate stage
@@ -330,7 +330,7 @@ function deuterium_steps(o)
     single_channel = o.n_channels == 1 ? "single 2H channel, nothing to combine" :
                      "the 2H path does not coil-combine ($(o.n_channels) channels kept separate)"
     push!(skipped, Skipped("Frequency drift correction",
-        o.has_phascor ? "prescan path bypassed on the 2H route" : "no PHASCOR prescan in this measurement"))
+        o.has_drift ? "prescan path bypassed on the 2H route" : "no drift readouts in this measurement"))
     push!(skipped, Skipped("RF coil combination", single_channel))
     push!(skipped, Skipped("Noise decorrelation and coil compression",
         "prescan path bypassed on the 2H route"))
@@ -342,34 +342,34 @@ function deuterium_steps(o)
     return steps, skipped
 end
 
-"""Steps `reconstruct_like_ICE` performs, in order."""
-function ice_steps(o)
+"""Steps `reconstruct_online` performs, in order."""
+function online_steps(o)
     steps, skipped = kspace_steps(o)
 
-    # the plan resolved whether the optional NOISADJSCAN allows it
+    # the plan resolved whether the optional noise scan allows it
     decorrelated = o.do_noise_decorrelation
     compressed = o.n_compressed_coils < o.n_channels
     if decorrelated || compressed
         push!(steps, Step("Noise decorrelation and coil compression",
-            "Noise decorrelation $(onoff(decorrelated))$(decorrelated ? " from the NOISADJSCAN" : ""); $(o.n_channels) channels compressed to $(o.n_compressed_coils)."))
+            "Noise decorrelation $(onoff(decorrelated))$(decorrelated ? " from the noise scan" : ""); $(o.n_channels) channels compressed to $(o.n_compressed_coils)."))
     end
     if !decorrelated
         push!(skipped, Skipped("Noise decorrelation",
-            o.has_noisadjscan ? "do_noise_decorrelation=false" : "no NOISADJSCAN in the measurement"))
+            o.has_noise ? "do_noise_decorrelation=false" : "no noise scan in the measurement"))
     end
     compressed || push!(skipped, Skipped("Coil compression", "no compression requested"))
 
     if isnothing(o.frequency_drift_correction)
         push!(skipped, Skipped("Frequency drift correction",
-            o.has_phascor ? "frequency_drift_correction=nothing" : "no PHASCOR prescan"))
+            o.has_drift ? "frequency_drift_correction=nothing" : "no drift readouts"))
     else
         estimator = o.frequency_drift_estimator === :summed_power ?
                     "the peak of the channel-summed power spectrum, refined by a power centroid" :
                     "the per-channel spectral peaks, trimmed mean over the channels"
-        reference = o.frequency_drift_reference === :first_navigators ?
-                    "relative to the mean of the first $DRIFT_REFERENCE_NAVIGATORS navigators" : "as absolute frequency"
+        reference = o.frequency_drift_reference === :first_drift_readouts ?
+                    "relative to the mean of the first $DRIFT_REFERENCE_READOUTS drift readouts" : "as absolute frequency"
         push!(steps, Step("Frequency and phase correction",
-            "Frequency drift correction, mode $(o.frequency_drift_correction), fitted on the PHASCOR navigator: $estimator, $reference.",
+            "Frequency drift correction, mode $(o.frequency_drift_correction), fitted on the drift readouts: $estimator, $reference.",
             ["keywords"]))
     end
 
@@ -396,8 +396,8 @@ function ice_steps(o)
         push!(skipped, Skipped("RF coil combination", "single channel passed on unchanged, it needs no coil reference"))
     else
         description = source === :supplied ? "weights supplied by the caller, derived from another scan" :
-                      source === :refscan ? "$method from the PATREFSCAN at FID point $(o.ref_point_for_combine)" :
-                      "$method from the PATREFANDIMASCAN at FID point $PRESCAN_REFERENCE_POINT, on the MRSI grid"
+                      source === :refscan ? "$method from the reference scan at FID point $(o.ref_point_for_combine)" :
+                      "$method from the prescan at FID point $PRESCAN_REFERENCE_POINT, on the MRSI grid"
         push!(steps, Step("RF coil combination", uppercasefirst(description) * ".", ["musical"]))
     end
 
@@ -567,16 +567,16 @@ deuterium_provenance(plan, scan_info, csi_list; call=nothing, hash_input=false) 
     pipeline_provenance(deuterium_steps, plan, scan_info, csi_list, call, hash_input)
 
 """
-    ice_provenance(plan, scan_info, csi_list; call, hash_input)
+    online_provenance(plan, scan_info, csi_list; call, hash_input)
 
-Provenance record for a `reconstruct_like_ICE` run.
+Provenance record for a `reconstruct_online` run.
 """
-ice_provenance(plan, scan_info, csi_list; call=nothing, hash_input=false) =
-    pipeline_provenance(ice_steps, plan, scan_info, csi_list, call, hash_input)
+online_provenance(plan, scan_info, csi_list; call=nothing, hash_input=false) =
+    pipeline_provenance(online_steps, plan, scan_info, csi_list, call, hash_input)
 
 function pipeline_provenance(build_steps, plan, scan_info, csi_list, call, hash_input)
     steps, skipped = build_steps(plan)
-    return provenance_record(plan.pipeline, scan_info, scan_info[:ONLINE], steps, skipped;
+    return provenance_record(plan.pipeline, scan_info, scan_info[:mrsi], steps, skipped;
         options=call, output=output_info(csi_list), hash_input,
         density_weighted=plan.density_weighted, n_fid=plan.n_fid)
 end

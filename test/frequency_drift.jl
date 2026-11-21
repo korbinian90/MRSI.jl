@@ -1,7 +1,7 @@
 using TestItemRunner
 
-@testitem "frequency drift: navigator dwell" begin
-    # a navigator FID 40 Hz off resonance, sampled at the navigator dwell
+@testitem "frequency drift: drift readout dwell" begin
+    # a drift readout FID 40 Hz off resonance, sampled at the drift readout dwell
     t = (0:49) .* 90_000 ./ 1e9
     fid = cis.(2pi * 40 .* t)
     @test MRSI.spec_max_freq(fid; larmor_frequency=297.2e6, dwelltime=90_000) ≈ -40 atol = 1
@@ -9,22 +9,22 @@ using TestItemRunner
     @test !isapprox(MRSI.spec_max_freq(fid; larmor_frequency=297.2e6, dwelltime=45_000), -40; atol=1)
 end
 
-@testsnippet DriftNavigators begin
+@testsnippet DriftReadouts begin
     using MRSI
 
     larmor_3T = 123.23e6
     larmor_7T = 297.22e6
-    nav_dwell = 90_000
-    dt = nav_dwell / 1e9
+    drift_dwell = 90_000
+    dt = drift_dwell / 1e9
 
     # pseudo-random numbers in [0, 1) in closed form: the data depend neither on an RNG nor on the Julia version
     hsh(i, c, k) = mod(sin(12.9898i + 78.233c + 37.719k) * 43758.5453, 1)
 
-    # One navigator [50 samples, channels]. The `strong` channels hold water at f_water Hz (plus up to +-spread per
+    # One drift readout [50 samples, channels]. The `strong` channels hold water at f_water Hz (plus up to +-spread per
     # channel) and the CH2 lipid line 3.4 ppm below it; `lipid` is the power of the lipid peak over the water peak of
     # the summed spectrum. Then `weak` channels with only water at weak_freq, at weak_power of a strong channel, and
     # `dry` channels with only lipid (a coil that sees the scalp but no brain).
-    function navigator(larmor; strong, dry=0, weak=0, f_water=0.0, spread=0.0, lipid=0.0, weak_freq=0.0, weak_power=1e-3, noise=0.01, seed=1)
+    function drift_readout(larmor; strong, dry=0, weak=0, f_water=0.0, spread=0.0, lipid=0.0, weak_freq=0.0, weak_power=1e-3, noise=0.01, seed=1)
         nch = strong + weak + dry
         t = (0:49) .* dt
         a = [0.5 + hsh(seed, c, 1) for c in 1:nch]
@@ -49,16 +49,16 @@ end
     end
 
     # drift (Hz) of the summed power estimator and of the per-channel peak estimator, at 32768-point zero filling
-    summed(A, larmor) = MRSI.spec_summed_power_freq(A; larmor_frequency=larmor, dwelltime=nav_dwell, len=32768)
-    channel_peaks(A, larmor) = MRSI.spec_max_freq(A; larmor_frequency=larmor, dwelltime=nav_dwell, len=32768)
+    summed(A, larmor) = MRSI.spec_summed_power_freq(A; larmor_frequency=larmor, dwelltime=drift_dwell, len=32768)
+    channel_peaks(A, larmor) = MRSI.spec_max_freq(A; larmor_frequency=larmor, dwelltime=drift_dwell, len=32768)
 
-    # PHASCOR scan of a measurement whose readouts hold their samples, one navigator per entry
-    function phascor_info(navigators, larmor)
-        heads = [MRSI.Readout(; type=:PHASCOR, order, n_samples=size(A, 1), n_channels=size(A, 2), data=A)
-                 for (order, A) in enumerate(navigators)]
-        general = Dict{Symbol,Any}(:larmor_frequency => larmor, :navigator_dwelltime => nav_dwell, :filename => nothing)
-        phascor = MRSI.ScanInfo(general, Dict{Symbol,Any}(:headers => heads))
-        return MRSI.MeasurementInfo(Dict(:PHASCOR => phascor, :ONLINE => MRSI.ScanInfo(general, Dict{Symbol,Any}())))
+    # the drift scan of a measurement whose readouts hold their samples, one drift readout per entry
+    function drift_info(readouts, larmor)
+        heads = [MRSI.Readout(; type=:drift, order, n_samples=size(A, 1), n_channels=size(A, 2), data=A)
+                 for (order, A) in enumerate(readouts)]
+        general = Dict{Symbol,Any}(:larmor_frequency => larmor, :drift_dwelltime => drift_dwell, :filename => nothing)
+        drift_scan = MRSI.ScanInfo(general, Dict{Symbol,Any}(:headers => heads))
+        return MRSI.MeasurementInfo(Dict(:drift => drift_scan, :mrsi => MRSI.ScanInfo(general, Dict{Symbol,Any}())))
     end
 end
 
@@ -67,22 +67,22 @@ end
 
     hsh(i, c, k) = mod(sin(12.9898i + 78.233c + 37.719k) * 43758.5453, 1)
 
-    # Two repetitions (one circle each) of 2 TIs x 2 averages, one ADC per TI and average, with a navigator before every
+    # Two repetitions (one circle each) of 2 TIs x 2 averages, one ADC per TI and average, with a drift readout before every
     # ADC but the very first (nothing to correct that one with). One channel, 4 samples. The ADC dwell is stretched so
     # that these few samples carry a visible phase.
     adc_order = [(1, 1, 1), (1, 2, 1), (1, 1, 2), (1, 2, 2), (2, 1, 1), (2, 2, 1), (2, 1, 2), (2, 2, 2)]   # (repetition, TI, average)
-    navigator_drift = [-30.0, 20.0, -10.0, 45.0, 15.0, -25.0, 60.0]   # Hz, the navigator before ADC 2 to 8
+    readout_drift = [-30.0, 20.0, -10.0, 45.0, 15.0, -25.0, 60.0]   # Hz, the drift readout before ADC 2 to 8
     info = Dict{Symbol,Any}(:oversampling_factor => 1, :dwelltime => 16_000_000, :n_channels => 1)
 
-    # the drift with the place of each navigator in the acquisition order, and the headers circles[repetition][TI][average][ADC]
+    # the drift with the place of each drift readout in the acquisition order, and the headers circles[repetition][TI][average][ADC]
     function drift_correction_inputs()
         circles = [[[Any[] for _ in 1:2] for _ in 1:2] for _ in 1:2]
         for (a, (rep, ti, ave)) in enumerate(adc_order)
             samples = ComplexF32[complex(hsh(a, n, 1) - 0.5, hsh(a, n, 2) - 0.5) for n in 5:8, _ in 1:1]
-            # 8 points on the circle, 2 TIs; navigator a - 1 comes just before
+            # 8 points on the circle, 2 TIs; drift readout a - 1 comes just before
             push!(circles[rep][ti][ave], MRSI.Readout(; order=2a - 1, n_samples=4, n_TI=2, points_per_revolution=8, data=samples))
         end
-        return MRSI.FrequencyDrift([2a - 2 for a in 2:length(adc_order)], navigator_drift), circles
+        return MRSI.FrequencyDrift([2a - 2 for a in 2:length(adc_order)], readout_drift), circles
     end
 
     # the samples of both TIs of one circle, averaged over its averages, as the reconstruction reads them
@@ -90,29 +90,29 @@ end
         [vec(MRSI.read_one_TI_with_frequency_drift_correction(nothing, circle[ti], info, (mode, drift), circle)) for ti in 1:2]
 end
 
-@testitem "frequency drift: summed power finds the line of a navigator" setup = [DriftNavigators] begin
+@testitem "frequency drift: summed power finds the line of a drift readout" setup = [DriftReadouts] begin
     fid = cis.(2pi * 40 .* (0:49) .* dt)
-    @test MRSI.spec_summed_power_freq(fid; larmor_frequency=297.2e6, dwelltime=nav_dwell) ≈ -40 atol = 0.5
-    @test MRSI.spec_summed_power_freq(reshape(fid, :, 1); larmor_frequency=297.2e6, dwelltime=nav_dwell) ==
-          MRSI.spec_summed_power_freq(fid; larmor_frequency=297.2e6, dwelltime=nav_dwell)
+    @test MRSI.spec_summed_power_freq(fid; larmor_frequency=297.2e6, dwelltime=drift_dwell) ≈ -40 atol = 0.5
+    @test MRSI.spec_summed_power_freq(reshape(fid, :, 1); larmor_frequency=297.2e6, dwelltime=drift_dwell) ==
+          MRSI.spec_summed_power_freq(fid; larmor_frequency=297.2e6, dwelltime=drift_dwell)
     # the same samples read at another dwell give another frequency
     @test !isapprox(MRSI.spec_summed_power_freq(fid; larmor_frequency=297.2e6, dwelltime=45_000), -40; atol=1)
-    @test summed(navigator(larmor_3T; strong=26, f_water=40.0), larmor_3T) ≈ -40 atol = 0.5
+    @test summed(drift_readout(larmor_3T; strong=26, f_water=40.0), larmor_3T) ≈ -40 atol = 0.5
     # the sign: a line at -30 Hz is a drift of +30 Hz
-    @test summed(navigator(larmor_7T; strong=32, f_water=-30.0), larmor_7T) ≈ 30 atol = 0.5
+    @test summed(drift_readout(larmor_7T; strong=32, f_water=-30.0), larmor_7T) ≈ 30 atol = 0.5
     # single and double precision data give the same value
-    A = navigator(larmor_3T; strong=26, f_water=40.0)
+    A = drift_readout(larmor_3T; strong=26, f_water=40.0)
     @test summed(ComplexF64.(A), larmor_3T) == summed(A, larmor_3T)
-    @test_throws ErrorException MRSI.spec_summed_power_freq(zeros(ComplexF32, 50, 4); larmor_frequency=larmor_3T, dwelltime=nav_dwell)
+    @test_throws ErrorException MRSI.spec_summed_power_freq(zeros(ComplexF32, 50, 4); larmor_frequency=larmor_3T, dwelltime=drift_dwell)
 end
 
-@testitem "frequency drift: channels pinned at the window edge move the per-channel estimate, not the summed power" setup = [DriftNavigators] begin
+@testitem "frequency drift: channels pinned at the window edge move the per-channel estimate, not the summed power" setup = [DriftReadouts] begin
     # 3T: coils that see scalp lipid but no brain have no water. Their strongest bin in the search window is its first bin,
     # a drift of +209.6 Hz. The 20 % trimmed mean over 26 channels drops 5 per tail, so the sixth pinned channel counts.
     legacy = Float64[]
     new = Float64[]
     for dry in 4:7
-        A = navigator(larmor_3T; strong=26 - dry, dry, f_water=40.0, lipid=0.5)
+        A = drift_readout(larmor_3T; strong=26 - dry, dry, f_water=40.0, lipid=0.5)
         @test channel_peaks(A[:, end], larmor_3T) ≈ 209.6 atol = 0.1
         push!(legacy, channel_peaks(A, larmor_3T))
         push!(new, summed(A, larmor_3T))
@@ -123,13 +123,13 @@ end
     @test maximum(new) - minimum(new) < 1.5
 end
 
-@testitem "frequency drift: weak channels at the trim boundary move the per-channel estimate, not the summed power" setup = [DriftNavigators] begin
+@testitem "frequency drift: weak channels at the trim boundary move the per-channel estimate, not the summed power" setup = [DriftReadouts] begin
     # 7T: each coil sees its own region, so the per-channel peaks spread, and a channel with 0.25 % of the power of the
     # others has the same weight in the trimmed mean. Six per tail are trimmed from 32 to 33 channels.
     legacy = Float64[]
     new = Float64[]
     for weak in (6, 7)
-        A = navigator(larmor_7T; strong=26, weak, f_water=7.0, spread=10.0, weak_freq=190.0, weak_power=2.5e-3, noise=0.002)
+        A = drift_readout(larmor_7T; strong=26, weak, f_water=7.0, spread=10.0, weak_freq=190.0, weak_power=2.5e-3, noise=0.002)
         push!(legacy, channel_peaks(A, larmor_7T))
         push!(new, summed(A, larmor_7T))
     end
@@ -138,9 +138,9 @@ end
     @test abs(new[2] - new[1]) < 0.05
 end
 
-@testitem "frequency drift: relative to the first navigators, causal" begin
+@testitem "frequency drift: relative to the first drift readouts, causal" begin
     x = [10.0, 12.0, 11.0, 13.0, 14.0, 20.0, 30.0]
-    # value i minus the mean of the first min(i, 5) values: a running mean until 5 navigators exist, then fixed
+    # value i minus the mean of the first min(i, 5) values: a running mean until 5 drift readouts exist, then fixed
     ref = [10.0, 11.0, 11.0, 11.5, 12.0, 12.0, 12.0]
     @test MRSI.drift_relative_to_first(x) ≈ x .- ref
     @test MRSI.drift_relative_to_first(x)[1] == 0
@@ -155,35 +155,35 @@ end
     @test MRSI.drift_relative_to_first(x .+ 41.0) ≈ MRSI.drift_relative_to_first(x)
 end
 
-@testitem "frequency drift: options of the navigator fit on a measurement" setup = [DriftNavigators] begin
+@testitem "frequency drift: options of the drift readout fit on a measurement" setup = [DriftReadouts] begin
     using MRSITwix
     f_water = [40.0, 42.0, 41.0, 43.0, 44.0, 50.0, 60.0, 70.0]
-    navigators = [navigator(larmor_3T; strong=26, f_water=f, lipid=0.5, seed=1) for f in f_water]
+    readouts = [drift_readout(larmor_3T; strong=26, f_water=f, lipid=0.5, seed=1) for f in f_water]
     let
-        info = phascor_info(navigators, larmor_3T)
+        info = drift_info(readouts, larmor_3T)
         default = MRSI.get_frequency_drift_with_positions(info)
         absolute = MRSI.get_frequency_drift_with_positions(info; frequency_drift_reference=:absolute)
         legacy = MRSI.get_frequency_drift_with_positions(info; frequency_drift_estimator=:channel_peaks, frequency_drift_reference=:absolute)
 
-        # the defaults: summed power, relative to the first navigators
-        @test MRSI.FREQUENCY_DRIFT_DEFAULTS == (; correction=:per_circle, estimator=:summed_power, reference=:first_navigators)
+        # the defaults: summed power, relative to the first drift readouts
+        @test MRSI.FREQUENCY_DRIFT_DEFAULTS == (; correction=:per_circle, estimator=:summed_power, reference=:first_drift_readouts)
         @test maximum(abs, absolute.drift .+ f_water) < 3     # the lipid pulls all values by the same 1.9 Hz
         @test default.drift ≈ MRSI.drift_relative_to_first(absolute.drift)
         @test default.drift[1] == 0
         @test default.positions == absolute.positions == legacy.positions
         @test length(unique(default.positions)) == length(f_water)
         @test default.drift ≈ MRSI.drift_relative_to_first(-f_water) atol = 0.5
-        # the earlier estimator, as origin/main computes it for these navigators (single precision FFT: a flipped bin
+        # the earlier estimator, as origin/main computes it for these drift readouts (single precision FFT: a flipped bin
         # of one channel moves it by 0.017 Hz)
         main_series = [-42.0252, -43.9750, -43.0213, -44.9922, -46.0095, -51.9858, -62.0100, -71.9918]
         @test maximum(abs, legacy.drift .- main_series) < 0.1
-        # and relative to the first navigators, written out
+        # and relative to the first drift readouts, written out
         relative = MRSI.get_frequency_drift_with_positions(info; frequency_drift_estimator=:channel_peaks)
         @test maximum(abs, relative.drift .- [x - sum(main_series[1:min(i, 5)]) / min(i, 5) for (i, x) in enumerate(main_series)]) < 0.1
 
-        # causal: the first values do not change when later navigators do
-        changed = [navigators[1:5]; [navigator(larmor_3T; strong=26, f_water=-80.0, lipid=0.5) for _ in 6:8]]
-        later = MRSI.get_frequency_drift_with_positions(phascor_info(changed, larmor_3T))
+        # causal: the first values do not change when later drift readouts do
+        changed = [readouts[1:5]; [drift_readout(larmor_3T; strong=26, f_water=-80.0, lipid=0.5) for _ in 6:8]]
+        later = MRSI.get_frequency_drift_with_positions(drift_info(changed, larmor_3T))
         @test later.drift[1:5] == default.drift[1:5]
         @test all(later.drift[6:8] .> 100)
     end
@@ -193,7 +193,7 @@ end
     @test_throws ArgumentError MRSI.check_frequency_drift_options(; correction=nothing, estimator=:summed_power, reference=:relative)
     @test_nowarn MRSI.check_frequency_drift_options(; correction=nothing, estimator=:channel_peaks, reference=:absolute)
     for correction in MRSI.FREQUENCY_DRIFT_CORRECTIONS
-        @test_nowarn MRSI.check_frequency_drift_options(; correction, estimator=:summed_power, reference=:first_navigators)
+        @test_nowarn MRSI.check_frequency_drift_options(; correction, estimator=:summed_power, reference=:first_drift_readouts)
     end
     # refused before the data are touched
     info = MRSITwix.read_scan_info("$(@__DIR__)/data/test.dat")
@@ -208,7 +208,7 @@ end
     drifts = MRSI.FrequencyDrift([100, 200, 300, 400], [1.0, 2.0, 3.0, 4.0])
     drift(mode, h, all, ave) = MRSI.frequency_drift_for_average(mode, drifts, h, all, ave)
 
-    # two TIs, one average: a navigator before each TI (positions 100 and 200)
+    # two TIs, one average: a drift readout before each TI (positions 100 and 200)
     two_TI = [[[head(150)]], [[head(250)]]]
     @test drift(:per_TI, two_TI[1][1][1], two_TI, 1) == 1
     @test drift(:per_TI, two_TI[2][1][1], two_TI, 1) == 2
@@ -234,9 +234,9 @@ end
 @testitem "frequency drift: corrected samples of the TIs, averages and repetitions" setup = [DriftCorrectionInputs] begin
     # Samples (4 per entry; repetition 1 TI 1, repetition 1 TI 2, repetition 2 TI 1, repetition 2 TI 2) that origin/main
     # produces from these inputs for :per_TI and :per_circle_mean. For :per_circle, the first TI of the same average for
-    # every TI of it, they are origin/main's :per_TI with each TI-2 navigator replaced by that of the first TI of the same
+    # every TI of it, they are origin/main's :per_TI with each TI-2 drift readout replaced by that of the first TI of the same
     # average (origin/main's own :per_circle takes the first TI of the first average for the whole circle, which for
-    # several averages is what this replaces). The first ADC has no navigator before it (drift 0).
+    # several averages is what this replaces). The first ADC has no drift readout before it (drift 0).
     expected = Dict(
         :per_TI => [
             [0.1973103+0.1460274im, -0.2217495-0.1285537im, -0.01013333+0.3769166im, -0.07957313+0.1512005im],
@@ -255,7 +255,7 @@ end
             [0.09340656-0.3254713im, -0.03702014-0.3234875im, -0.3188999-0.2585266im, -0.1933795+0.2959518im]],
     )
     drift, circles = drift_correction_inputs()
-    with_logger(NullLogger()) do   # the first ADC has no navigator: that warns
+    with_logger(NullLogger()) do   # the first ADC has no drift readout: that warns
         for (mode, golden) in expected
             got = [corrected(drift, circles[rep], mode)[ti] for rep in 1:2 for ti in 1:2]
             for (g, e) in zip(got, golden)
@@ -265,24 +265,24 @@ end
     end
 end
 
-@testitem "frequency drift: scalp lipid leaking into the search window (3T)" setup = [DriftNavigators] begin
-    # At 3T the lipid line (-3.4 ppm, -419 Hz from water) lies only about one main lobe of the 4.5 ms navigator
+@testitem "frequency drift: scalp lipid leaking into the search window (3T)" setup = [DriftReadouts] begin
+    # At 3T the lipid line (-3.4 ppm, -419 Hz from water) lies only about one main lobe of the 4.5 ms drift readout
     # (+-222 Hz) beyond the window edge at -1.7 ppm (-209.6 Hz), so its tail reaches into the window.
     f_water = 40.0
 
     # The lipid pulls the value by a constant, which the relative reference removes; a common shift of water and lipid is
     # measured one to one, also with lipid as strong as the water peak.
     for lipid in (0.0, 0.5, 1.0, 2.0)
-        lo = summed(navigator(larmor_3T; strong=26, f_water=f_water - 20, lipid), larmor_3T)
-        hi = summed(navigator(larmor_3T; strong=26, f_water=f_water + 20, lipid), larmor_3T)
+        lo = summed(drift_readout(larmor_3T; strong=26, f_water=f_water - 20, lipid), larmor_3T)
+        hi = summed(drift_readout(larmor_3T; strong=26, f_water=f_water + 20, lipid), larmor_3T)
         @test hi - lo ≈ -40 atol = 0.3
         @test (lo + hi) / 2 ≈ -f_water atol = 3
     end
 
     # A change of the lipid content during the scan (motion) moves the value, by a few Hz for a threefold change
     jumps = map(1:12) do seed
-        before = summed(navigator(larmor_3T; strong=26, f_water, lipid=0.5, seed), larmor_3T)
-        after = summed(navigator(larmor_3T; strong=26, f_water, lipid=1.5, seed), larmor_3T)
+        before = summed(drift_readout(larmor_3T; strong=26, f_water, lipid=0.5, seed), larmor_3T)
+        after = summed(drift_readout(larmor_3T; strong=26, f_water, lipid=1.5, seed), larmor_3T)
         after - before
     end
     @test 1 < maximum(abs, jumps) < 6
@@ -290,28 +290,28 @@ end
     # Lipid as strong as the water at the window edge: the peak is a line below the window and not water. That is
     # flagged; the drift is some 270 Hz off (the centroid around the window edge).
     for lipid in (0.3, 2.0)
-        peak = MRSI.summed_power_peak(navigator(larmor_3T; strong=26, f_water=100.0, lipid); larmor_frequency=larmor_3T, dwelltime=nav_dwell, len=32768)
+        peak = MRSI.summed_power_peak(drift_readout(larmor_3T; strong=26, f_water=100.0, lipid); larmor_frequency=larmor_3T, dwelltime=drift_dwell, len=32768)
         @test !peak.at_window_start
         @test peak.drift ≈ -100 atol = 3
     end
-    A = navigator(larmor_3T; strong=26, f_water=100.0, lipid=20.0)
-    peak = MRSI.summed_power_peak(A; larmor_frequency=larmor_3T, dwelltime=nav_dwell, len=32768)
+    A = drift_readout(larmor_3T; strong=26, f_water=100.0, lipid=20.0)
+    peak = MRSI.summed_power_peak(A; larmor_frequency=larmor_3T, dwelltime=drift_dwell, len=32768)
     @test peak.at_window_start
     @test peak.drift - (-100) > 200
-    info = phascor_info([A, A], larmor_3T)
-    @test_logs (:warn, r"2 of 2 navigators have their strongest line at the lower edge of the search window") MRSI.get_frequency_drift_with_positions(info)
+    info = drift_info([A, A], larmor_3T)
+    @test_logs (:warn, r"2 of 2 drift readouts have their strongest line at the lower edge of the search window") MRSI.get_frequency_drift_with_positions(info)
 end
 
-@testitem "frequency drift: water within the window is found exactly" setup = [DriftNavigators] begin
+@testitem "frequency drift: water within the window is found exactly" setup = [DriftReadouts] begin
     # The +-150 Hz of the centroid fit between the window edge (-209.6 Hz at 3T) and the line for water from -60 Hz
     # upwards; closer to the edge the centroid is cut by the window and pulled away from it (about 9 Hz at -100 Hz).
     for f_water in (-50.0, 0.0, 50.0, 100.0, 150.0)
-        @test summed(navigator(larmor_3T; strong=26, f_water), larmor_3T) ≈ -f_water atol = 0.5
+        @test summed(drift_readout(larmor_3T; strong=26, f_water), larmor_3T) ≈ -f_water atol = 0.5
     end
-    @test summed(navigator(larmor_3T; strong=26, f_water=-40.0), larmor_3T) - summed(navigator(larmor_3T; strong=26, f_water=-10.0), larmor_3T) ≈ 30 atol = 0.5
+    @test summed(drift_readout(larmor_3T; strong=26, f_water=-40.0), larmor_3T) - summed(drift_readout(larmor_3T; strong=26, f_water=-10.0), larmor_3T) ≈ 30 atol = 0.5
 end
 
-@testitem "frequency drift: the centroid takes the power within +-150 Hz of the strongest bin" setup = [DriftNavigators] begin
+@testitem "frequency drift: the centroid takes the power within +-150 Hz of the strongest bin" setup = [DriftReadouts] begin
     # A line at 0 Hz in channel 1 and one at +220 Hz with 98 % of its power in channel 2: the strongest bin is at 0 Hz and
     # the line at 220 Hz reaches into the +-150 Hz around it only with its flank. A centroid whose bounds follow its own
     # result would creep towards that line (to a drift of -40 Hz instead of -16 Hz). Expected from the summed power
@@ -326,17 +326,17 @@ end
     inside = abs.(bins .- peak) .<= round(Int, 150 / df)
     centroid = sum(bins[inside] .* power[inside]) / sum(power[inside]) * df     # Hz
     @test centroid ≈ 16.3 atol = 0.2
-    @test MRSI.spec_summed_power_freq(x; larmor_frequency=larmor_7T, dwelltime=nav_dwell) ≈ -centroid atol = 1e-6
+    @test MRSI.spec_summed_power_freq(x; larmor_frequency=larmor_7T, dwelltime=drift_dwell) ≈ -centroid atol = 1e-6
     # the same with the channels swapped, and with the weak line at -220 Hz
-    @test MRSI.spec_summed_power_freq(x[:, [2, 1]]; larmor_frequency=larmor_7T, dwelltime=nav_dwell) ≈ -centroid atol = 1e-6
-    @test MRSI.spec_summed_power_freq(conj.(x); larmor_frequency=larmor_7T, dwelltime=nav_dwell) ≈ centroid atol = 1e-6
+    @test MRSI.spec_summed_power_freq(x[:, [2, 1]]; larmor_frequency=larmor_7T, dwelltime=drift_dwell) ≈ -centroid atol = 1e-6
+    @test MRSI.spec_summed_power_freq(conj.(x); larmor_frequency=larmor_7T, dwelltime=drift_dwell) ≈ centroid atol = 1e-6
 end
 
-@testitem "frequency drift: lipid is far outside the search window at 7T" setup = [DriftNavigators] begin
+@testitem "frequency drift: lipid is far outside the search window at 7T" setup = [DriftReadouts] begin
     # -3.4 ppm is -1010 Hz from water, 505 Hz beyond the window edge: even a lipid peak ten times the water changes the
     # value by less than 1 Hz
-    clean = summed(navigator(larmor_7T; strong=32, f_water=7.0), larmor_7T)
-    fat = summed(navigator(larmor_7T; strong=32, f_water=7.0, lipid=10.0), larmor_7T)
+    clean = summed(drift_readout(larmor_7T; strong=32, f_water=7.0), larmor_7T)
+    fat = summed(drift_readout(larmor_7T; strong=32, f_water=7.0, lipid=10.0), larmor_7T)
     @test clean ≈ -7 atol = 0.5
     @test abs(fat - clean) < 1
 end

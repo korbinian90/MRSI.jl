@@ -2,7 +2,7 @@ using TestItemRunner
 @testitem "read_headers" begin
     using MRSITwix
     file = "$(@__DIR__)/data/test.dat"
-    info = read_scan_info(file)[:ONLINE]
+    info = read_scan_info(file)[:mrsi]
     headers = info[:headers]
 
 
@@ -17,8 +17,8 @@ end
 @testitem "old header layout detection" begin
     using MRSITwix
     file = "$(@__DIR__)/data/test.dat"
-    info = read_scan_info(file)[:ONLINE]
-    headers = MRSITwix.read_scan_headers(file)[:ONLINE]
+    info = read_scan_info(file)[:mrsi]
+    headers = MRSITwix.read_scan_headers(file)[:mrsi]
 
     # The bundled dat uses the newer layout, so :auto must leave it alone.
     @test MRSITwix.uses_old_headers(:auto, headers, info) == false
@@ -42,8 +42,8 @@ end
 @testitem "old header layout: what the counter alone gets wrong" begin
     using MRSITwix
     file = "$(@__DIR__)/data/test.dat"
-    base = read_scan_info(file)[:ONLINE]
-    raw = MRSITwix.read_scan_headers(file)[:ONLINE]
+    base = read_scan_info(file)[:mrsi]
+    raw = MRSITwix.read_scan_headers(file)[:mrsi]
 
     # variants of the same headers, so only the property under test differs
     function variant(; n_part, over_bound=true, seg_constant=true)
@@ -62,7 +62,7 @@ end
     @test MRSITwix.uses_old_headers(:auto, hs, info) == true
 
     # a scan whose circle count simply is not the nominal one still writes SEG.
-    # This is the density-weighted acquisition and the 3D PATREFANDIMASCAN.
+    # This is the density-weighted acquisition and the 3D prescan.
     hs, info = variant(n_part=13, seg_constant=false)
     @test MRSITwix.uses_old_headers(:auto, hs, info) == false
 
@@ -87,13 +87,13 @@ end
 
     # reconstruct_deuterium used to drop its keywords before read_scan_info, so
     # old_headers was accepted and silently ignored
-    @test isempty(read_scan_info(file; old_headers=false)[:ONLINE][:old_headers_applied])
-    @test length(read_scan_info(file; old_headers=true)[:ONLINE][:old_headers_applied]) == 1
-    @test isempty(read_scan_info(file)[:ONLINE][:old_headers_applied])
+    @test isempty(read_scan_info(file; old_headers=false)[:mrsi][:old_headers_applied])
+    @test length(read_scan_info(file; old_headers=true)[:mrsi][:old_headers_applied]) == 1
+    @test isempty(read_scan_info(file)[:mrsi][:old_headers_applied])
 
-    # the NOISADJSCAN is left alone whatever the setting
+    # the noise scan is left alone whatever the setting
     info = read_scan_info(file; old_headers=true)
-    haskey(info, :NOISADJSCAN) && @test isempty(info[:NOISADJSCAN][:old_headers_applied])
+    haskey(info, :noise) && @test isempty(info[:noise][:old_headers_applied])
 end
 
 @testsnippet OldBuildHeaders begin
@@ -101,7 +101,7 @@ end
     using MRSI
     # One 2D scan carrying only the header and protocol values the build fixes read:
     # `n_circles` circles of `n_adcs` ADCs of `samples` samples each. Dwell times in ns.
-    function old_build_scan(; type=:ONLINE, n_circles=2, n_adcs=20, samples=3780, points=90, idc=0,
+    function old_build_scan(; type=:mrsi, n_circles=2, n_adcs=20, samples=3780, points=90, idc=0,
             os=1.0, n_fid=840, dwelltime=360_000.0, adc_dwell=4000, acquisition_ms=302,
             sequence="%CustomerSeq%\\csi_fid_ViennaCrt")
         headers = MRSITwix.ScanHeaderVD[]
@@ -114,9 +114,9 @@ end
             dims[Int(MRSITwix.IDA)] = adc
             dims[Int(MRSITwix.IDB)] = 1
             dims[Int(MRSITwix.IDC)] = idc + 1
-            ice = zeros(Int16, 24)
-            ice[6] = points
-            push!(headers, MRSITwix.ScanHeaderVD(0, type, dims, ice, (0, 0)))
+            online = zeros(Int16, 24)
+            online[6] = points
+            push!(headers, MRSITwix.ScanHeaderVD(0, type, dims, online, (0, 0)))
         end
         general = Dict{Symbol,Any}(:oversampling_factor => os, :wipMemBlock_alFree_59 => adc_dwell,
             :wipMemBlock_alFree_2 => acquisition_ms, :sequence_file_name => sequence,
@@ -173,7 +173,7 @@ end
     @test all(==(180), points(headers))
 
     # scans that are not sampled on circles have neither
-    headers, info = old_build_scan(type=:PHASCOR, points=0, idc=0)
+    headers, info = old_build_scan(type=:drift, points=0, idc=0)
     @test isempty(MRSITwix.fix_old_headers!(headers, info))
 end
 
@@ -203,7 +203,7 @@ end
     @test all(==(45), points(headers))
 
     # an unset prescan has no protocol dwell, so there is nothing to scale from
-    headers, info = comm1818(type=:PATREFANDIMASCAN, dwelltime=0.0, adc_dwell=12000)
+    headers, info = comm1818(type=:prescan, dwelltime=0.0, adc_dwell=12000)
     @test isnothing(MRSITwix.fix_comm1818_points_on_circle!(headers, info))
     @test all(==(45), points(headers))
 
@@ -224,7 +224,7 @@ end
     @test info[:dwelltime] == 4.0e6
 
     # the acquisition time belongs to the imaging scan, so a reference scan cannot confirm it
-    headers, info = dmi(type=:PATREFSCAN)
+    headers, info = dmi(type=:reference)
     MRSITwix.fix_old_headers!(headers, info)
     @test info[:dwelltime] == 3.28e6
 
@@ -249,7 +249,7 @@ end
 @testitem "old builds: unset coil-compression prescan" setup = [OldBuildHeaders] begin
     using MRSITwix
     function prescan(; points=90, kw...)
-        headers, info = old_build_scan(; type=:PATREFANDIMASCAN, n_circles=4, n_adcs=1, samples=480, points,
+        headers, info = old_build_scan(; type=:prescan, n_circles=4, n_adcs=1, samples=480, points,
             n_fid=0, dwelltime=0.0, kw...)
         info[:n_frequency] = 0
         info[:n_part] = 0
@@ -277,7 +277,7 @@ end
     @test (info[:n_fid], info[:n_frequency], info[:n_part]) == (5, 8, 3)
 
     # a protocol that sets them is left alone
-    headers, info = old_build_scan(type=:PATREFANDIMASCAN, n_circles=4, n_adcs=1, samples=440, points=110,
+    headers, info = old_build_scan(type=:prescan, n_circles=4, n_adcs=1, samples=440, points=110,
         n_fid=4, dwelltime=1.43e6)
     @test isempty(MRSITwix.fix_old_headers!(headers, info))
 
@@ -331,7 +331,7 @@ end
     # a selection is left alone, and so are the other scans
     headers, info = old_build_scan(n_circles=2)
     @test isempty(MRSITwix.fix_old_headers!(headers, info))
-    headers, info = old_build_scan(type=:PATREFSCAN, n_circles=2)
+    headers, info = old_build_scan(type=:reference, n_circles=2)
     info[:density_selection] = 20
     @test isempty(MRSITwix.fix_old_headers!(headers, info))
 

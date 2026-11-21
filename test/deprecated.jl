@@ -1,0 +1,33 @@
+using TestItemRunner
+
+@testitem "deprecated names still work" begin
+    using MRSITwix
+    file = "$(@__DIR__)/data/test.dat"
+    current = MRSI.reconstruct_online(MRSITwix.read_scan_info(file))
+
+    # reconstruct_like_ICE returns the former keys
+    old = @test_deprecated MRSI.reconstruct_like_ICE(MRSITwix.read_scan_info(file))
+    @test sort(collect(keys(old))) == [:ONLINE, :PATREFSCAN, :PATREFSCAN_UNCOMBINED]
+    @test old[:ONLINE] == current[:mrsi]
+    @test old[:PATREFSCAN] == current[:reference]
+    @test old[:PATREFSCAN_UNCOMBINED] == current[:reference_uncombined]
+    @test (@test_deprecated MRSI.reconstruct_like_ICE(file))[:ONLINE] == current[:mrsi]
+
+    # the former scan symbols index a measurement and build one
+    info = MRSITwix.read_scan_info(file)
+    @test (@test_deprecated info[:ONLINE]) === info[:mrsi]
+    @test (@test_deprecated haskey(info, :PATREFSCAN))
+    @test !(@test_deprecated haskey(info, :PHASCOR))
+    renamed = @test_deprecated MRSI.MeasurementInfo(Dict(:ONLINE => info[:mrsi], :PATREFSCAN => info[:reference]))
+    @test sort(collect(keys(renamed.scanInfos))) == [:mrsi, :reference]
+    uncombined = @test_deprecated MRSI.reconstruct_uncombined(info; scans=[:ONLINE])
+    @test collect(keys(uncombined)) == [:ONLINE]
+
+    # the former keyword and option values
+    @test (@test_deprecated MRSI.reconstruct(info; ice=true)) == MRSI.reconstruct(info; online=true)
+    @test (@test_deprecated MRSI.reconstruct(info; do_hamming_filter_z=:ice)) == MRSI.reconstruct(info; do_hamming_filter_z=:online)
+    @test (@test_deprecated MRSI.reconstruction_gain(info[:mrsi]; ice=true)) == MRSI.reconstruction_gain(info[:mrsi]; online=true)
+    @test (@test_deprecated MRSI.reconstruct_like_ICE(info; ice=false))[:ONLINE] == MRSI.reconstruct_online(info; online=false)[:mrsi]
+    plan = @test_deprecated MRSI.reconstruction_plan(:ice, info; ice=false)
+    @test plan.pipeline == "reconstruct_online" && !plan.online
+end

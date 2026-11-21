@@ -13,3 +13,14 @@ using TestItemRunner
             if occursin(name, line)]
     @test isempty(hits)
 end
+
+@testitem "core: the former names only appear in the deprecated aliases" begin
+    using MRSI
+    names = [r"reconstruct_like_ICE", r"ONLINE", r"PATREFSCAN", r"PATREFANDIMASCAN", r"NOISADJSCAN", r"PHASCOR",
+             r"\bice\b", r"[Nn]avigator"]
+    src = joinpath(pkgdir(MRSI), "src")
+    hits = [(relpath(file, src), i, name) for (root, _, files) in walkdir(src) for f in files
+            if endswith(f, ".jl") && f != "deprecated.jl" for file in (joinpath(root, f),)
+            for (i, line) in enumerate(eachline(file)) for name in names if occursin(name, line)]
+    @test isempty(hits)
+end

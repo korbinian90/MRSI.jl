@@ -4,7 +4,7 @@ reconstruct(file::AbstractString; old_headers=:auto, kw...) = reconstruct(read_s
 
 reconstruct_uncombined(f::AbstractString; kw...) = reconstruct_uncombined(read_scan_info(f; kw...); kw...)
 
-reconstruct_like_ICE(f::AbstractString; kw...) = reconstruct_like_ICE(read_scan_info(f; kw...); kw...)
+reconstruct_online(f::AbstractString; kw...) = reconstruct_online(read_scan_info(f; kw...); kw...)
 
 reconstruct_deuterium(f::AbstractString; old_headers=:auto, gyromagnetic_ratio=:auto, density_weighted=:auto, strict=false, kw...) =
     reconstruct_deuterium(read_scan_info(f; old_headers, strict, gyromagnetic_ratio=(gyromagnetic_ratio === :auto ? nothing : gyromagnetic_ratio));

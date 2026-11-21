@@ -3,7 +3,7 @@
 Getting started guide for reconstructing 2H CRT-MRSI data, written for someone who
 has never used Julia. Everything below takes about 15 minutes the first time.
 
-This is the same reconstruction the ICE pipeline runs on the scanner. The two are
+This is the same reconstruction the online pipeline runs on the scanner. The two are
 verified against each other on both 7T DMI datasets (equidistant and density
 weighted) and agree to within numerical precision.
 
@@ -70,7 +70,7 @@ Either call the function directly:
 
 ```julia-repl
 julia> using MRSI, MRSITwix
-julia> csi_list = reconstruct_deuterium("/path/to/meas.dat")[:ONLINE]
+julia> csi_list = reconstruct_deuterium("/path/to/meas.dat")[:mrsi]
 ```
 
 or run the example script that ships with the package, which also prints the
@@ -152,7 +152,7 @@ with the settings from your `MRSI_Reconstruction.m` (an `nx/4` cubic patch,
 tensor modes `{t, rep, xy, z}`):
 
 ```julia
-csi_list = reconstruct_deuterium(dat; denoise=true)[:ONLINE]
+csi_list = reconstruct_deuterium(dat; denoise=true)[:mrsi]
 ```
 
 All repetitions are denoised together as one `(x, y, z, FID, rep)` array, exactly
@@ -164,7 +164,7 @@ the single-repetition density-weighted volume it removes about 9 % of the norm a
 median estimated SNR gain of 1.5, and takes about 10 seconds on 16 cores. A series
 with more repetitions costs more: your 8-repetition set takes about a minute.
 
-It is **off by default** on purpose, so the Julia and ICE reconstructions stay
+It is **off by default** on purpose, so the Julia and online reconstructions stay
 bit-comparable. Turn it on when you want denoised output.
 
 Denoising is threaded, so start julia with `--threads=auto`. Reconstruction is
@@ -184,7 +184,7 @@ To change the patch size or the mode grouping, pass a named tuple instead of
 `true`:
 
 ```julia
-csi_list = reconstruct_deuterium(dat; denoise=(; window=(3, 3, 3)))[:ONLINE]
+csi_list = reconstruct_deuterium(dat; denoise=(; window=(3, 3, 3)))[:mrsi]
 ```
 
 
@@ -193,7 +193,7 @@ csi_list = reconstruct_deuterium(dat; denoise=(; window=(3, 3, 3)))[:ONLINE]
 Every run can write a JSON sidecar naming what it did:
 
 ```julia
-csi_list = reconstruct_deuterium(dat; denoise=true, provenance="reco_provenance.json")[:ONLINE]
+csi_list = reconstruct_deuterium(dat; denoise=true, provenance="reco_provenance.json")[:mrsi]
 ```
 
 `reconstruct_dmi.jl` writes one next to the `.mat` automatically. It holds the
@@ -233,7 +233,7 @@ using MRSI, MRSITwix
 dat = "/path/to/meas.dat"
 
 info = read_scan_info(dat)          # protocol and geometry
-csi_list = reconstruct_deuterium(dat)[:ONLINE]   # one volume per repetition
+csi_list = reconstruct_deuterium(dat)[:mrsi]   # one volume per repetition
 csi = csi_list[1]
 
 ?reconstruct_deuterium               # help, lists every option
@@ -252,8 +252,8 @@ https://code.visualstudio.com/docs/languages/julia
   what you acquired, and that `FID points` is what you expect. That number comes
   from `alICEProgramPara[7]` (`YAPS.alICEProgramPara[6]` in xbuilder) and falls
   back to deriving it from the ADC data when the protocol leaves it at 0.
-- **Only one repetition in the output** - `[:ONLINE]` is a list with one volume
-  per repetition; `[:ONLINE][1]` takes only the first. The script stacks them all.
+- **Only one repetition in the output** - `[:mrsi]` is a list with one volume
+  per repetition; `[:mrsi][1]` takes only the first. The script stacks them all.
 - **Out of memory on a large dataset** - pass `mmap=true` to
   `reconstruct_deuterium` to keep the volume on disk instead of in RAM.
 

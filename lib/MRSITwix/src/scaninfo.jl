@@ -2,7 +2,7 @@
 # `measurement_info` takes, after the corrections older sequence builds need.
 
 # Dwells in ns the sequence fixes and no header carries
-const NAVIGATOR_DWELLTIME_NS = 90_000
+const DRIFT_DWELLTIME_NS = 90_000
 const NOISE_DWELLTIME_NS = 10_000   # lPrescansNoise_ADC_dwelltime
 
 """
@@ -33,7 +33,7 @@ function read_measurement(filename; old_headers=:auto)
     for (type, heads) in headers
         scan = get!(() -> ScanInfo(general, create_individual_dict_from_twix(twix, type)), scans, type)
         scan.individual[:headers] = heads
-        corrections[type] = type == :NOISADJSCAN ? String[] : fix_old_headers!(heads, scan, old_headers)
+        corrections[type] = type == :noise ? String[] : fix_old_headers!(heads, scan, old_headers)
         if haskey(scan.individual, :left_out)
             @warn "$type left out, the reconstruction continues without it: $(scan.individual[:left_out])"
             continue
@@ -125,9 +125,9 @@ function coil_combine_setting(twix)
     return dmi_family ? 2 : setting
 end
 
-# The k-space window a sequence states in alICEProgramPara, counted from 0 as ICE reads it: 1 off, 2 Hamming, 3 Hann.
+# The k-space window a sequence states in alICEProgramPara, counted from 0 as the online reconstruction reads it: 1 off, 2 Hamming, 3 Hann.
 # Where it is 0 or absent the card's Density selection decides, see `is_density_weighted`: no window when density
-# weighted, Hamming when equidistant. ICE reads it by the same rule.
+# weighted, Hamming when equidistant. The online reconstruction reads it by the same rule.
 const KSPACE_WINDOW_SLOT = 23
 const KSPACE_WINDOW_FIELD = "alICEProgramPara[$KSPACE_WINDOW_SLOT]"
 
@@ -182,7 +182,7 @@ function create_general_dict_from_twix(twix)
         :protocol_do_freq_offset_correction => twix["Meas"]["alICEProgramPara"][13] == 0,
         :protocol_do_freq_drift_correction  => twix["Meas"]["alICEProgramPara"][14] == 0,
         :protocol_do_grad_delay_correction  => twix["Meas"]["alICEProgramPara"][15] == 0,
-        :navigator_dwelltime => NAVIGATOR_DWELLTIME_NS,
+        :drift_dwelltime => DRIFT_DWELLTIME_NS,
         :noise_dwelltime => NOISE_DWELLTIME_NS,
     )
 end
@@ -191,14 +191,14 @@ end
 round_to_raster(dwell_ns) = round(dwell_ns / 1e4, RoundNearestTiesUp) * 1e4
 
 function create_individual_dict_from_twix(twix, type)
-    if type == :PATREFSCAN
+    if type == :reference
         return Dict{Symbol, Any}(
             :n_fid => twix["Meas"]["alICEProgramPara"][8], # a patref is expected when it is not 0
             :n_frequency => twix["MeasYaps"]["sKSpace"]["lBaseResolution"],
             :n_part => twix["MeasYaps"]["sKSpace"]["lPartitions"],
             :dwelltime => round_to_raster(twix["MeasYaps"]["sRXSPEC"]["alDwellTime"][1] * twix["Dicom"]["flReadoutOSFactor"]), # in ns
         )
-    elseif type == :PATREFANDIMASCAN
+    elseif type == :prescan
         # all 0 in builds that predate them, see fix_unset_prescan!
         return Dict{Symbol, Any}(
             :n_fid => twix["Meas"]["alICEProgramPara"][19],
@@ -366,7 +366,7 @@ const PRESCAN_REVOLUTION_NS = Dict(110 => 1_430_000, 90 => 1_080_000)
 # MDH gives its grid and FID length, the points per circle its ADC table and so the
 # dwell. Where the headers do not fit that, the prescan is left out.
 function fix_unset_prescan!(headers, info)
-    (isempty(headers) || first(headers).type != :PATREFANDIMASCAN) && return nothing
+    (isempty(headers) || first(headers).type != :prescan) && return nothing
     function leave_out(reason)
         info.individual[:left_out] = reason
         return "prescan left out: $reason"
@@ -399,7 +399,7 @@ end
 # leave alICEProgramPara empty. The ADCs of the first circle then say how long the FID is.
 function fix_unset_n_fid!(headers, info)
     # the prescan has fix_unset_prescan!
-    (isempty(headers) || first(headers).type ∉ (:ONLINE, :PATREFSCAN) || info[:n_fid] > 0) && return nothing
+    (isempty(headers) || first(headers).type ∉ (:mrsi, :reference) || info[:n_fid] > 0) && return nothing
     n_fid = calculate_n_fid(info)
     n_fid > 0 || error("n_fid is unset in the protocol, and the first circle does not hold a single FID point")
     info[:n_fid] = n_fid
@@ -411,7 +411,7 @@ end
 # alFree[1] (ms) of the imaging scan decides. Builds that use alFree[58] for
 # something else match the protocol there.
 function fix_protocol_dwelltime!(headers, info)
-    (isempty(headers) || first(headers).type != :ONLINE) && return nothing
+    (isempty(headers) || first(headers).type != :mrsi) && return nothing
     adc = adc_dwelltime(headers, info)
     isnothing(adc) && return nothing
     adc = round_to_raster(adc)
@@ -433,7 +433,7 @@ end
 # Older builds use alFree[4] byte 0 for something else. There the circle count decides:
 # an equidistant protocol sets alFree[0] to half the grid.
 function fix_density_selection!(headers, info)
-    (isempty(headers) || first(headers).type != :ONLINE) && return nothing
+    (isempty(headers) || first(headers).type != :mrsi) && return nothing
     isnothing(protocol_kspace_window(info)) || return nothing   # the selection is not read
     selection = info[:density_selection]
     selection in (0, 1) && return nothing

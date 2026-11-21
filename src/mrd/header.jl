@@ -19,7 +19,7 @@ encode(::Type{Float64}, value) = [("Double", "", repr(Float64(value)))]
 encode(::Type{Vector{Float64}}, value) = [("Double", "_$i", repr(Float64(x))) for (i, x) in enumerate(value)]
 encode(::Type{String}, value) = [("String", "", xml_escape(value))]
 function encode(::Type{Dict{Symbol,Vector{String}}}, corrections)
-    lines = ["$name: $line" for (type, name) in SCAN_NAMES for line in get(corrections, type, String[])]
+    lines = ["$type: $line" for type in SCAN_TYPES for line in get(corrections, type, String[])]
     return isempty(lines) ? [] : [("String", "", xml_escape(join(lines, '\n')))]
 end
 
@@ -35,7 +35,7 @@ decode(::Type{Vector{Float64}}, get_value) = [parse(Float64, strip(get_value("_$
 decode(::Type{String}, get_value) = String(get_value(""))
 function decode(::Type{Dict{Symbol,Vector{String}}}, get_value)
     corrections = Dict{Symbol,Vector{String}}()
-    types = Dict(name => type for (type, name) in SCAN_NAMES)
+    types = Dict(string(type) => type for type in SCAN_TYPES)
     for line in split(get_value(""), '\n')
         name, description = split(line, ": "; limit=2)
         push!(get!(corrections, types[name], String[]), description)

@@ -71,8 +71,8 @@ const SCHEMA_PARAMETERS = (
      required=true, meaning="the protocol asks for the frequency drift correction"),
     (key=:protocol_do_grad_delay_correction, name="mrsi_gradient_delay_correction", type=Bool, unit="",
      required=true, meaning="the protocol asks for the gradient delay correction"),
-    (key=:navigator_dwelltime, name="mrsi_navigator_dwell_ns", type=Int, unit="ns", required=false,
-     meaning="dwell of the drift navigator readouts; needed for the drift correction"),
+    (key=:drift_dwelltime, name="mrsi_drift_dwell_ns", type=Int, unit="ns", required=false,
+     meaning="dwell of the drift readouts; needed for the drift correction"),
     (key=:noise_dwelltime, name="mrsi_noise_dwell_ns", type=Int, unit="ns", required=false,
      meaning="dwell of the noise readouts; needed for the noise spectrum axis"),
     (key=:sequence_file_name, name="mrsi_sequence_name", type=String, unit="", required=false,
@@ -82,14 +82,10 @@ const SCHEMA_PARAMETERS = (
 )
 
 # The scan types by their flag in the acquisition header; a readout with none of them is an MRSI readout
-const SCAN_FLAGS = (:NOISADJSCAN => 19, :PATREFANDIMASCAN => 21, :PATREFSCAN => 20, :PHASCOR => 24)
+const SCAN_FLAGS = (:noise => 19, :prescan => 21, :reference => 20, :drift => 24)
 const LAST_IN_MEASUREMENT = 25
 # readouts flagged as one of these are not part of the measurement
 const IGNORED_FLAGS = (23, 26, 27, 28, 29, 30, 31)
-
-# Scan names in `mrsi_corrections`
-const SCAN_NAMES = (:ONLINE => "mrsi", :PATREFSCAN => "reference", :PATREFANDIMASCAN => "prescan",
-                    :NOISADJSCAN => "noise", :PHASCOR => "navigator")
 
 """
     readout_counters(r::Readout)
@@ -107,7 +103,7 @@ readout_counters(r::Readout) = (
     user_float=(r.n_TI, r.kz..., 0, 0, 0, 0),
 )
 
-type_flags(type) = type === :ONLINE ? UInt64(0) : UInt64(1) << (Dict(SCAN_FLAGS)[type] - 1)
+type_flags(type) = type === :mrsi ? UInt64(0) : UInt64(1) << (Dict(SCAN_FLAGS)[type] - 1)
 flag_set(flags, bit) = flags & (UInt64(1) << (bit - 1)) != 0
 
 # The scan type of an acquisition header, `nothing` for a readout outside the measurement
@@ -116,7 +112,7 @@ function scan_type(flags)
     for (type, bit) in SCAN_FLAGS
         flag_set(flags, bit) && return type
     end
-    return :ONLINE
+    return :mrsi
 end
 
 """

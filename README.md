@@ -6,16 +6,16 @@ Package for CRT MRSI reconstruction with low RAM requirement.
 
 - Reading MRD streams of the [acquisition schema](docs/acquisition_schema.md) (core) and Siemens DAT files (the
   adapter package MRSITwix in `lib/MRSITwix`)
-- Coil Compression with reference prescan (PATREFANDIMASCAN)
-- Noise Decorrelation (NOISADJSCAN)
+- Coil Compression with reference prescan (prescan)
+- Noise Decorrelation (noise scan)
 - FOV Shift
 - Frequency Offset Correction
 - Density Compensation
 - Discrete Fourier Transform (from circles to cartesian)
 - Slice FFT
-- Coil combination with iMUSICAL scan (PATREFSCAN)
+- Coil combination with iMUSICAL scan (reference scan)
 - Regularization (L1 and L2)
-- Frequency drift correction (PHASCOR)
+- Frequency drift correction
 - B0 spectral correction (using B0 map estimated from iMUSICAL scan)
 
 ## Install this package
@@ -52,7 +52,7 @@ There are no releases yet, so this tracks the `main` branch. `pkg> update MRSI` 
 It is recommended to use [Julia with VS Code](https://code.visualstudio.com/docs/languages/julia#_getting-started).
 
 ```julia
-using MRSI, MRSITwix # MRSITwix adds the DAT file methods of reconstruct, reconstruct_like_ICE, ...
+using MRSI, MRSITwix # MRSITwix adds the DAT file methods of reconstruct, reconstruct_online, ...
 dat_file = "path-to-dat-file/file.dat"
 image = reconstruct(dat_file)
 
@@ -60,7 +60,7 @@ image = reconstruct(dat_file; old_headers=true) # for old sequences with non-sta
 
 # examples to extract info and headers from the scan
 info = read_scan_info(dat_file)
-info[:ONLINE][:dwelltime]
+info[:mrsi][:dwelltime]
 twix = read_twix_protocol(dat_file)
 twix["MeasYaps"]["sKSpace"]["lBaseResolution"]
 twix["Meas"]["alICEProgramPara"][20] # 1-based indexing in julia, corresponds to entry 19 in xbuilder
@@ -103,7 +103,7 @@ detected from the protocol, density-weighted 3D acquisitions are dispatched to a
 non-uniform DFT along z automatically, and `denoise=true` adds tensor MP-PCA.
 
 ```julia
-csi = reconstruct_deuterium(dat_file)[:ONLINE][1]  # (x, y, z, FID, coil)
+csi = reconstruct_deuterium(dat_file)[:mrsi][1]  # (x, y, z, FID, coil)
 ```
 
 [examples/dmi/README.md](examples/dmi/README.md) is a step-by-step guide for new
@@ -112,23 +112,23 @@ a minimal runnable script.
 
 ## Coil combination
 
-`reconstruct_like_ICE` combines the channels as ICE does. The protocol decides whether they are combined
+`reconstruct_online` combines the channels as the online reconstruction does. The protocol decides whether they are combined
 at all (alFree[5], the console's uncombined-images request, and whether a patref is expected);
 `combine=true` or `combine=false` overrides it. The coil reference is the first of
 
-1. the PATREFSCAN,
-2. the PATREFANDIMASCAN (prescan) at FID point 2: on the MRSI grid, or for several channels from a finer
+1. the reference scan,
+2. the prescan (prescan) at FID point 2: on the MRSI grid, or for several channels from a finer
    grid over the same field of view, cropped and Fourier interpolated onto it (the MRSI needs an odd number
    of partitions),
 3. a single channel, which needs none and is passed on unchanged.
 
-Several channels without any of these are an error, as ICE reconstructs no MRSI for them. Pass
+Several channels without any of these are an error, as the online reconstruction reconstructs no MRSI for them. Pass
 `coil_reference=:refscan` or `:prescan` to insist on one, or `coil_weights` derived from another scan.
 
 ## k-space window
 
 A sequence states the k-space window in one ICE program slot, `alICEProgramPara[KSPACE_WINDOW_SLOT]`
-(counted from 0; the constant is in `lib/MRSITwix/src/scaninfo.jl`), and ICE reads it by the same rule:
+(counted from 0; the constant is in `lib/MRSITwix/src/scaninfo.jl`), and the online reconstruction reads it by the same rule:
 
 | value | window |
 |---|---|
@@ -140,33 +140,33 @@ A sequence states the k-space window in one ICE program slot, `alICEProgramPara[
 Any other value is an error. With a stated window the circle count `alFree[0]` alone decides the layout:
 equidistant at half the grid, density weighted otherwise; the Density selection is not read. Hamming and Hann
 are meant for equidistant sampling: with another circle count `read_scan_info` warns and the scan is
-reconstructed density weighted with the window in plane, or raises with `strict=true` (a release build of ICE
-refuses it). Every entry point takes the stated window unless `kspace_window` (`:hamming`, `:hann`, `:none`) is
+reconstructed density weighted with the window in plane, or raises with `strict=true` (a release build of the online
+reconstruction refuses it). Every entry point takes the stated window unless `kspace_window` (`:hamming`, `:hann`, `:none`) is
 given; `reconstruct_like_MATLAB_full` keeps Hamming, as Part1 does. The plan and the provenance record name where
 the window came from.
 
 ## Frequency drift correction
 
-With a PHASCOR navigator, and a protocol that asks for it in `reconstruct_like_ICE`, the frequency of each
-excitation is measured on its navigator and removed from the data. Three keywords choose how:
+With drift readouts, and a protocol that asks for it in `reconstruct_online`, the frequency of each
+excitation is measured on its drift readout and removed from the data. Three keywords choose how:
 
 | keyword | default | alternatives |
 |---|---|---|
 | `frequency_drift_estimator` | `:summed_power`: the peak of the spectral power summed over the channels, searched from -1.7 ppm up, refined by the power centroid within +-150 Hz of the peak | `:channel_peaks`: the peak of each channel, 20 % trimmed mean over the channels |
-| `frequency_drift_reference` | `:first_navigators`: relative to the mean of the first 5 navigators (the mean of those that exist until then, so a value never depends on a later navigator) | `:absolute` |
-| `frequency_drift_correction` | `:per_circle`: every TI of an average uses the drift of its first TI | `:per_TI` (the drift of each TI's own navigator), `:per_circle_mean`, `nothing` (off) |
+| `frequency_drift_reference` | `:first_drift_readouts`: relative to the mean of the first 5 drift readouts (the mean of those that exist until then, so a value never depends on a later drift readout) | `:absolute` |
+| `frequency_drift_correction` | `:per_circle`: every TI of an average uses the drift of its first TI | `:per_TI` (the drift of each TI's own drift readout), `:per_circle_mean`, `nothing` (off) |
 
 The behaviour before these defaults is `frequency_drift_estimator=:channel_peaks, frequency_drift_reference=:absolute,
 frequency_drift_correction=:per_TI`.
 
-The absolute navigator frequency depends on the estimator and on what else lies in the search window (at 3T scalp
+The absolute drift frequency depends on the estimator and on what else lies in the search window (at 3T scalp
 lipid does, 3.4 ppm below water), the change since the start does not, hence the relative reference. If lipid is
 stronger than the water at the lower edge of the search window, the strongest line is that edge and the
-reconstruction warns; the correction then has no valid value for those navigators.
+reconstruction warns; the correction then has no valid value for those drift readouts.
 
 ## Noise spectrum
 
-`MRSI.noise_spectrum(read_scan_info(dat_file))` is the mean spectrum of the raw noise readouts (NOISADJSCAN), at
+`MRSI.noise_spectrum(read_scan_info(dat_file))` is the mean spectrum of the raw noise readouts (noise scan), at
 the protocol vector size; `MRSI.noise_spectrum_frequencies(n, scan_info)` gives its axis in Hz from the carrier. Each readout
 of every channel is cut into consecutive segments of that length (rectangular window, no overlap, the remainder
 dropped), and the spectrum is the square root of the mean `abs2` of their centred FFTs, in raw ADC units. The noise
@@ -180,11 +180,11 @@ Reconstruction and `denoise_tmppca` both spread their inner loop over
 duration and restored afterwards, since these SVDs are small and run slower
 multithreaded. Circles and patches are summed in a fixed order, so the
 result is the same whatever the thread count, which is what keeps the
-reconstruction comparable with ICE.
+reconstruction comparable with the online reconstruction.
 
 ## Provenance
 
-`reconstruct_like_ICE` and `reconstruct_deuterium` take a `provenance` path and
+`reconstruct_online` and `reconstruct_deuterium` take a `provenance` path and
 write a JSON sidecar next to the output describing the run:
 
 ```julia
@@ -221,8 +221,8 @@ dat_fn = "path-to-file/meas.dat"
 scan_info = read_scan_info(dat_fn)
 
 # this function takes the same arguments as reconstruct does
-reconstructed = reconstruct_uncombined(scan_info; scans=[:ONLINE, :PATREFSCAN, :PATREFANDIMASCAN])
-online = reconstructed[:ONLINE]
+reconstructed = reconstruct_uncombined(scan_info; scans=[:mrsi, :reference, :prescan])
+online = reconstructed[:mrsi]
 ```
 
 or
@@ -232,9 +232,9 @@ dat_fn = "path-to-file/meas.dat"
 scan_info = read_scan_info(dat_fn)
 
 # this is direct reconstruction without noise decorrelation, coil compression, frequency drift correction
-mrsi = reconstruct(scan_info[:ONLINE])
-imusical = reconstruct(scan_info[:PATREFSCAN])
-prescan = reconstruct(scan_info[:PATREFANDIMASCAN])
+mrsi = reconstruct(scan_info[:mrsi])
+imusical = reconstruct(scan_info[:reference])
+prescan = reconstruct(scan_info[:prescan])
 ```
 
 
