@@ -54,6 +54,13 @@ end
     info = scan_info(vcat(repetition(1), repetition(2), partial); ended=false)
     @test_logs (:warn, r"dropped") MRSI.apply_incomplete_repetition!(info; strict=true)
     @test reps(info) == [1, 2]
+    # also where the stop cut a circle short; an incomplete circle of an earlier repetition still raises
+    cut = repetition(3; skip=[(2, 4), (3, 1), (3, 2)], short=[(2, 3)])
+    info = scan_info(vcat(repetition(1), repetition(2), cut); ended=false)
+    @test_logs (:warn, r"repetition 3 leaves out 1 incomplete circles") (:warn, r"dropped") MRSI.apply_incomplete_repetition!(info; strict=true)
+    @test reps(info) == [1, 2]
+    info = scan_info(vcat(repetition(1), repetition(2; short=[(2, 2)]), cut); ended=false)
+    @test_throws r"repetition 2 leaves out 1 incomplete circles" MRSI.apply_incomplete_repetition!(info; strict=true)
 
     # nothing to zero-fill: a last repetition without a complete circle goes, raises when strict
     only_short = repetition(3; short=[(s, c) for s in 1:3 for c in 1:layout[s]])

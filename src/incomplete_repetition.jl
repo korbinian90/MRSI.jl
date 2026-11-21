@@ -21,7 +21,7 @@ dropped when the measurement did not end regularly (`info[:ended_regularly]`), a
 so that its missing circles reconstruct
 as zeros. A circle that no earlier repetition completed does not count as missing. All of it
 is warned about, with the number of complete circles; `strict=true` raises instead of
-leaving circles out or zero-filling.
+leaving circles out or zero-filling, except for the last repetition after a stop.
 Returns what was done, for the provenance record.
 """
 function apply_incomplete_repetition!(info::ScanInfo; strict=false)
@@ -62,14 +62,16 @@ function apply_incomplete_repetition!(info::ScanInfo; strict=false)
     descriptions = String[]
     label(k) = "$(k[2] - n_slots ÷ 2 - 1)/$(k[3]) ($(minimum(adcs[k][1:n_TI(k), :]))/$(needed(k)) ADCs)"
     left_out = sort!([k for k in keys(adcs) if !complete(k)])
+    last_rep = headers[end][:REP]
     for rep in unique(first.(left_out))
         circles = filter(k -> k[1] == rep, left_out)
         listed = join(label.(circles[1:min(end, 10)]), ", ") * (length(circles) > 10 ? ", ..." : "")
         push!(descriptions, "repetition $rep: $(length(circles)) incomplete circles left out")
-        report("$type repetition $rep leaves out $(length(circles)) incomplete circles, as SEG/circle (ADCs present/needed): $listed")
+        message = "$type repetition $rep leaves out $(length(circles)) incomplete circles, as SEG/circle (ADCs present/needed): $listed"
+        # the circles a stop cut short are no missing data
+        !ended && rep == last_rep ? @warn(message) : report(message)
     end
 
-    last_rep = headers[end][:REP]
     done = Set(k for k in keys(adcs) if complete(k))
     earlier = Set(k[2:3] for k in done if k[1] < last_rep)
     in_layout = [(slot, circle) for slot in 1:n_slots for circle in 1:layout[slot]]
