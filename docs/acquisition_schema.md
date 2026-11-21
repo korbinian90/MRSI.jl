@@ -29,7 +29,7 @@ Counters are 0-based in the stream. Fields not listed are not read.
 | repetition | `idx.repetition` | |
 | readout index within one circle, temporal interleave and average | `idx.user[0]` | |
 | temporal interleave | `idx.user[1]` | |
-| start point of the circle, x and y | `user_int[0..3]` | x integer part, x fraction in 1e-4, y integer part, y fraction in 1e-4 |
+| start point of the circle, x and y | `user_int[0..3]` | x integer part, x fraction in 1e-4, y integer part, y fraction in 1e-4; signed 16 bit, read from the low 16 bits (a scanner stream carries them unsigned) |
 | points per revolution | `user_int[5]` | before readout oversampling |
 | temporal interleaves of the circle | `user_float[0]` | integer valued |
 | kz of a density-weighted circle | `user_float[1..3]` | sign (1 negative), integer part, fraction in 1e-4, in partitions; integer valued |

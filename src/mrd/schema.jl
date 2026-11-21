@@ -124,9 +124,10 @@ function acquisition_readout(h, order, data)
     type = scan_type(h.flags)
     isnothing(type) && return nothing
     integer(x) = (isinteger(x) || error("acquisition $order: user value $x is no integer"); Int(x))
+    signed16(x) = Int(reinterpret(Int16, UInt16(x & 0xffff))) # a scanner stream carries them unsigned
     return Readout(; type, order, circle=h.kspace_encode_step_1 + 1, partition=Int(reinterpret(Int16, h.segment)),
                    average=h.set + 1, repetition=h.repetition + 1, adc=h.idx_user[1] + 1, TI=h.idx_user[2] + 1,
                    n_samples=h.number_of_samples, n_channels=h.active_channels, n_TI=integer(h.user_float[1]),
-                   points_per_revolution=h.user_int[6], kstart=Tuple(Int.(h.user_int[1:4])),
+                   points_per_revolution=h.user_int[6], kstart=Tuple(signed16.(h.user_int[1:4])),
                    kz=Tuple(integer.(h.user_float[2:4])), data)
 end

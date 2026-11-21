@@ -134,6 +134,13 @@ end
     end
     @test isnothing(MRSI.scan_type(UInt64(1) << 22)) # navigation data
     @test isnothing(MRSI.acquisition_readout((; flags=UInt64(1) << 27), 1, nothing)) # real-time feedback
+
+    # the start point is signed 16 bit, whether the stream carries it signed or unsigned
+    header = (; flags=UInt64(0), kspace_encode_step_1=0x0000, segment=0x0000, set=0x0000, repetition=0x0000, idx_user=zeros(UInt16, 8),
+              number_of_samples=0x0000, active_channels=0x0000, user_float=zeros(Float32, 8))
+    for user_int in (Int32[53, 3518, 0, -5909, 0, 100, 0, 0], Int32[53, 3518, 0, 59627, 0, 100, 0, 0])
+        @test MRSI.acquisition_readout((; header..., user_int), 1, nothing).kstart == (53, 3518, 0, -5909)
+    end
 end
 
 @testitem "MRD stream: the schema document lists the parameters of the code" begin
