@@ -251,6 +251,8 @@ unfiltered_prescan_kw(kw) = merge(kw, Dict{Symbol,Any}(:do_hamming_filter => fal
 function reconstruct_online(scan_info::MeasurementInfo; online=true, prescan=true,
         provenance=nothing, hash_input=false, larmor_frequency=nothing, kw...)
     online, kw = renamed_options(online, kw)
+    is_density_weighted(scan_info[:mrsi]) &&
+        error("This scan is density weighted: `reconstruct_online` transforms equidistant partitions only")
     override_larmor_frequency!(scan_info, larmor_frequency)
     # The protocol's correction switches are the defaults, where the caller
     # does not choose: frequency offset, frequency drift and gradient delay.

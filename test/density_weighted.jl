@@ -157,3 +157,8 @@ end
     # test.dat is not density weighted, but the check runs first
     @test_throws ArgumentError MRSI.reconstruct_density_weighted(info; fov_shift_rotation=:bogus)
 end
+
+@testitem "density weighted: reconstruct_online refuses the scan" setup = [KSpaceWindowSlot] begin
+    weighted = changed(; protocol_n_circles=9, density_selection=0)
+    @test_throws r"density weighted" reconstruct_online(weighted)
+end
