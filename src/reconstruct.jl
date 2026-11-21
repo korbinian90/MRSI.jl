@@ -68,7 +68,7 @@ function handle_prescans(scan_info::MeasurementInfo; frequency_drift_correction=
         estimator=get(kw, :frequency_drift_estimator, FREQUENCY_DRIFT_DEFAULTS.estimator),
         reference=get(kw, :frequency_drift_reference, FREQUENCY_DRIFT_DEFAULTS.reference))
 
-    if haskey(scan_info, :drift) && !isnothing(frequency_drift_correction)
+    if haskey(scan_info, :freqdrift) && !isnothing(frequency_drift_correction)
         @info "Using frequency drift correction: $frequency_drift_correction"
         kw[:frequency_drift] = (frequency_drift_correction, get_frequency_drift_with_positions(scan_info; kw...))
     else
@@ -259,7 +259,7 @@ function reconstruct_online(scan_info::MeasurementInfo; online=true, prescan=tru
         kw[:frequency_drift_correction] = nothing
     end
     # requested by the protocol, or by the caller, without a drift readout to fit
-    !isnothing(get(kw, :frequency_drift_correction, :protocol)) && !haskey(scan_info, :drift) &&
+    !isnothing(get(kw, :frequency_drift_correction, :protocol)) && !haskey(scan_info, :freqdrift) &&
         @warn "Frequency drift correction requested, but no drift readouts arrived: no drift correction"
     if !haskey(kw, :do_freq_cor) && !scan_info[:protocol_do_freq_offset_correction]
         kw[:do_freq_cor] = false

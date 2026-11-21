@@ -71,8 +71,8 @@ const SCHEMA_PARAMETERS = (
      required=true, meaning="the protocol asks for the frequency drift correction"),
     (key=:protocol_do_grad_delay_correction, name="mrsi_gradient_delay_correction", type=Bool, unit="",
      required=true, meaning="the protocol asks for the gradient delay correction"),
-    (key=:drift_dwelltime, name="mrsi_drift_dwell_ns", type=Int, unit="ns", required=false,
-     meaning="dwell of the drift readouts; needed for the drift correction"),
+    (key=:freqdrift_dwelltime, name="mrsi_freqdrift_dwell_ns", type=Int, unit="ns", required=false,
+     meaning="dwell of the frequency-drift readouts; needed for the drift correction"),
     (key=:noise_dwelltime, name="mrsi_noise_dwell_ns", type=Int, unit="ns", required=false,
      meaning="dwell of the noise readouts; needed for the noise spectrum axis"),
     (key=:sequence_file_name, name="mrsi_sequence_name", type=String, unit="", required=false,
@@ -82,7 +82,7 @@ const SCHEMA_PARAMETERS = (
 )
 
 # The scan types by their flag in the acquisition header; a readout with none of them is an MRSI readout
-const SCAN_FLAGS = (:noise => 19, :prescan => 21, :reference => 20, :drift => 24)
+const SCAN_FLAGS = (:noise => 19, :prescan => 21, :reference => 20, :freqdrift => 24)
 const LAST_IN_MEASUREMENT = 25
 # readouts flagged as one of these are not part of the measurement
 const IGNORED_FLAGS = (23, 26, 27, 28, 29, 30, 31)

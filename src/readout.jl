@@ -33,7 +33,7 @@ Base.@kwdef struct Readout
 end
 
 # The scans a measurement consists of
-const SCAN_TYPES = (:mrsi, :reference, :prescan, :noise, :drift)
+const SCAN_TYPES = (:mrsi, :reference, :prescan, :noise, :freqdrift)
 
 function Base.getindex(h::Readout, s::Symbol)
     s === :circle && return h.circle

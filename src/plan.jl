@@ -232,7 +232,7 @@ Base.@kwdef struct ReconstructionPlan
     vec_size::Int
     density_weighted::Bool
     old_headers_applied::Vector{String}
-    has_drift::Bool
+    has_freqdrift::Bool
     has_reference::Bool
     has_prescan::Bool
     has_noise::Bool
@@ -312,9 +312,9 @@ function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoi
     n_data_channels = opt(:data_channels, data_channels(scan_info))
     coil_source = coil_weight_source(scan_info, combine, external_weights, coil_reference, n_data_channels)
     coil_source === :unavailable && throw(no_coil_reference_error(scan_info, n_data_channels))
-    has_drift = haskey(scan_info, :drift)
+    has_freqdrift = haskey(scan_info, :freqdrift)
     # needs both a drift readout to fit and a protocol that asked for the correction
-    drift_correction = has_drift ?
+    drift_correction = has_freqdrift ?
                        opt(:frequency_drift_correction,
                            online_default(:protocol_do_freq_drift_correction, FREQUENCY_DRIFT_DEFAULTS.correction, nothing)) :
                        nothing
@@ -331,7 +331,7 @@ function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoi
         vec_size=scan[:vec_size],
         density_weighted,
         old_headers_applied=old_headers_applied(scan),
-        has_drift,
+        has_freqdrift,
         has_reference=haskey(scan_info, :reference),
         has_prescan=haskey(scan_info, :prescan),
         has_noise=haskey(scan_info, :noise),

@@ -2,7 +2,7 @@
 # `measurement_info` takes, after the corrections older sequence builds need.
 
 # Dwells in ns the sequence fixes and no header carries
-const DRIFT_DWELLTIME_NS = 90_000
+const FREQDRIFT_DWELLTIME_NS = 90_000
 const NOISE_DWELLTIME_NS = 10_000   # lPrescansNoise_ADC_dwelltime
 
 """
@@ -182,7 +182,7 @@ function create_general_dict_from_twix(twix)
         :protocol_do_freq_offset_correction => twix["Meas"]["alICEProgramPara"][13] == 0,
         :protocol_do_freq_drift_correction  => twix["Meas"]["alICEProgramPara"][14] == 0,
         :protocol_do_grad_delay_correction  => twix["Meas"]["alICEProgramPara"][15] == 0,
-        :drift_dwelltime => DRIFT_DWELLTIME_NS,
+        :freqdrift_dwelltime => FREQDRIFT_DWELLTIME_NS,
         :noise_dwelltime => NOISE_DWELLTIME_NS,
     )
 end

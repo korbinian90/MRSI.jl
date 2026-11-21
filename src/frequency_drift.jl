@@ -1,11 +1,11 @@
 # Options of the frequency drift correction. The first of each list is the default.
-const FREQUENCY_DRIFT_DEFAULTS = (; correction=:per_circle, estimator=:summed_power, reference=:first_drift_readouts)
+const FREQUENCY_DRIFT_DEFAULTS = (; correction=:per_circle, estimator=:summed_power, reference=:first_freqdrift_readouts)
 const FREQUENCY_DRIFT_CORRECTIONS = (:per_circle, :per_TI, :per_circle_mean)
 const FREQUENCY_DRIFT_ESTIMATORS = (:summed_power, :channel_peaks)
-const FREQUENCY_DRIFT_REFERENCES = (:first_drift_readouts, :absolute)
+const FREQUENCY_DRIFT_REFERENCES = (:first_freqdrift_readouts, :absolute)
 
-# Drift readouts whose mean is the zero of `:first_drift_readouts`
-const DRIFT_REFERENCE_READOUTS = 5
+# Drift readouts whose mean is the zero of `:first_freqdrift_readouts`
+const FREQDRIFT_REFERENCE_READOUTS = 5
 # `:summed_power` refines the peak by the power centroid within this distance of it
 const DRIFT_CENTROID_HALFWIDTH_HZ = 150
 # The first bin of the search window at this fraction of the peak: the peak is a line cut by the window, not water
@@ -18,7 +18,7 @@ end
 
 """
     get_frequency_drift_with_positions(scan_info; frequency_drift_estimator=:summed_power,
-                                       frequency_drift_reference=:first_drift_readouts)
+                                       frequency_drift_reference=:first_freqdrift_readouts)
 
 Drift in Hz of every drift readout, with the place of each in the acquisition order.
 
@@ -30,7 +30,7 @@ Drift in Hz of every drift readout, with the place of each in the acquisition or
 - `:channel_peaks`: the spectral peak of each channel, 20 % trimmed mean over the channels.
 
 `frequency_drift_reference`:
-- `:first_drift_readouts`: the estimate minus the mean of the first 5 drift readouts; while fewer
+- `:first_freqdrift_readouts`: the estimate minus the mean of the first 5 drift readouts; while fewer
   than 5 exist, the mean of those that do, so a value never depends on a later drift readout.
   The estimate itself is not a physical quantity (it depends on the estimator and on what
   else lies in the search window), the change since the start is.
@@ -41,18 +41,18 @@ function get_frequency_drift_with_positions(scan_info::MeasurementInfo; freq_dri
         frequency_drift_reference=FREQUENCY_DRIFT_DEFAULTS.reference, kw...)
     check_frequency_drift_option(:frequency_drift_reference, frequency_drift_reference, FREQUENCY_DRIFT_REFERENCES)
     drift = freq_fit_Hz(scan_info; freq_drift_precision, frequency_drift_estimator)
-    if frequency_drift_reference === :first_drift_readouts
+    if frequency_drift_reference === :first_freqdrift_readouts
         drift = drift_relative_to_first(drift)
     end
-    positions = [h.order for h in scan_info[:drift][:headers]]
+    positions = [h.order for h in scan_info[:freqdrift][:headers]]
     return FrequencyDrift(positions, drift)
 end
 
 function freq_fit_Hz(scan_info::MeasurementInfo; freq_drift_precision=2*16384, frequency_drift_estimator=FREQUENCY_DRIFT_DEFAULTS.estimator)
     check_frequency_drift_option(:frequency_drift_estimator, frequency_drift_estimator, FREQUENCY_DRIFT_ESTIMATORS)
-    data = MRSI.read_direct(scan_info[:drift])
+    data = MRSI.read_direct(scan_info[:freqdrift])
     larmor_frequency = scan_info[:larmor_frequency]
-    dwelltime = sequence_dwelltime(scan_info, :drift_dwelltime, "drift readout")
+    dwelltime = sequence_dwelltime(scan_info, :freqdrift_dwelltime, "drift readout")
     if frequency_drift_estimator === :channel_peaks
         return spec_max_freq.(data; larmor_frequency, dwelltime, len=freq_drift_precision)
     end
@@ -77,7 +77,7 @@ function check_frequency_drift_options(; correction, estimator, reference)
 end
 
 # Each value minus the mean of the first `n` values, or of all before it while fewer than `n` exist.
-drift_relative_to_first(drift, n=DRIFT_REFERENCE_READOUTS) =
+drift_relative_to_first(drift, n=FREQDRIFT_REFERENCE_READOUTS) =
     [d - mean(@view drift[1:min(i, n)]) for (i, d) in pairs(drift)]
 
 function zerofilling(d, len=16384)

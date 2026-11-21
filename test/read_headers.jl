@@ -173,7 +173,7 @@ end
     @test all(==(180), points(headers))
 
     # scans that are not sampled on circles have neither
-    headers, info = old_build_scan(type=:drift, points=0, idc=0)
+    headers, info = old_build_scan(type=:freqdrift, points=0, idc=0)
     @test isempty(MRSITwix.fix_old_headers!(headers, info))
 end
 

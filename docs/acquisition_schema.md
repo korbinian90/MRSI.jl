@@ -77,10 +77,10 @@ Doubles are written so that they read back to the same value.
 | `mrsi_frequency_offset_correction` | long | | the protocol asks for the frequency offset correction |
 | `mrsi_frequency_drift_correction` | long | | the protocol asks for the frequency drift correction |
 | `mrsi_gradient_delay_correction` | long | | the protocol asks for the gradient delay correction |
-| `mrsi_drift_dwell_ns` | long | ns | optional: dwell of the drift readouts; needed for the drift correction |
+| `mrsi_freqdrift_dwell_ns` | long | ns | optional: dwell of the frequency-drift readouts; needed for the drift correction |
 | `mrsi_noise_dwell_ns` | long | ns | optional: dwell of the noise readouts; needed for the noise spectrum axis |
 | `mrsi_sequence_name` | string | | optional: sequence name, informational |
-| `mrsi_corrections` | string | | optional: corrections the converter applied, one line `<scan>: <description>` each; scans `mrsi`, `reference`, `prescan`, `noise`, `drift` |
+| `mrsi_corrections` | string | | optional: corrections the converter applied, one line `<scan>: <description>` each; scans `mrsi`, `reference`, `prescan`, `noise`, `freqdrift` |
 
 The header around the user parameters is the smallest one the MRD schema allows: the proton resonance frequency of
 the nominal field, one encoding with the grid and field of view, trajectory `other`.

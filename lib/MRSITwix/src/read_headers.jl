@@ -82,7 +82,7 @@ function scan_info(mask)
     elseif mask[23]
         return :reference
     elseif mask[22]
-        return :drift
+        return :freqdrift
     elseif mask[6]
         return :SYNCDATA
     elseif mask[2]

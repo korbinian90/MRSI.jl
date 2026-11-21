@@ -35,7 +35,7 @@ end
     @test plan.n_fid == info[:mrsi][:n_fid]
     @test plan.has_reference == haskey(info, :reference)
     @test plan.has_noise == haskey(info, :noise)
-    @test plan.has_drift == haskey(info, :drift)
+    @test plan.has_freqdrift == haskey(info, :freqdrift)
     @test plan.old_headers_applied == info[:mrsi][:old_headers_applied]
 
     # test.dat is 2D, so no z filter can run whatever the mode asks for
@@ -43,7 +43,7 @@ end
     @test reconstruction_plan(:online, info; do_hamming_filter_z=:matlab).matlab_z_apodization == false
 
     # test.dat carries no drift readout, so no drift correction can be fitted
-    @test plan.has_drift == false
+    @test plan.has_freqdrift == false
     @test isnothing(plan.frequency_drift_correction)
 end
 

@@ -269,8 +269,8 @@ end
 @testitem "coil compression needs the prescan, not the drift readouts, as in the online reconstruction" begin
     # a protocol with the drift correction off has no drift readouts
     @test MRSI.compressed_coil_count(10, 32, (:noise, :mrsi, :prescan)) == 10
-    @test MRSI.compressed_coil_count(10, 32, (:noise, :mrsi, :reference, :prescan, :drift)) == 10
-    @test (@test_logs (:warn, r"no prescan: keeping all 32") MRSI.compressed_coil_count(10, 32, (:mrsi, :drift))) == 32
+    @test MRSI.compressed_coil_count(10, 32, (:noise, :mrsi, :reference, :prescan, :freqdrift)) == 10
+    @test (@test_logs (:warn, r"no prescan: keeping all 32") MRSI.compressed_coil_count(10, 32, (:mrsi, :freqdrift))) == 32
     # no compression asked for, or not to fewer channels
     for n in (0, 32, 40)
         @test (@test_logs MRSI.compressed_coil_count(n, 32, (:mrsi, :prescan))) == 32

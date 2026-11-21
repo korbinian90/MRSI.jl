@@ -3,7 +3,7 @@
 export reconstruct_like_ICE
 
 const OLD_SCAN_TYPES = Dict(:ONLINE => :mrsi, :PATREFSCAN => :reference, :PATREFANDIMASCAN => :prescan,
-                            :NOISADJSCAN => :noise, :PHASCOR => :drift)
+                            :NOISADJSCAN => :noise, :PHASCOR => :freqdrift)
 const OLD_RESULT_KEYS = Dict(:mrsi => :ONLINE, :reference => :PATREFSCAN, :reference_uncombined => :PATREFSCAN_UNCOMBINED,
                              :prescan => :PATREFANDIMASCAN)
 
@@ -42,8 +42,8 @@ function renamed_options(kw)
     end
     haskey(options, :do_hamming_filter_z) && (options[:do_hamming_filter_z] = renamed_mode(options[:do_hamming_filter_z]))
     if old_reference
-        Base.depwarn("frequency_drift_reference=:first_navigators is deprecated, use :first_drift_readouts", :renamed_options)
-        options[:frequency_drift_reference] = :first_drift_readouts
+        Base.depwarn("frequency_drift_reference=:first_navigators is deprecated, use :first_freqdrift_readouts", :renamed_options)
+        options[:frequency_drift_reference] = :first_freqdrift_readouts
     end
     return (; options...)
 end

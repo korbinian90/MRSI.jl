@@ -14,8 +14,8 @@ end
 
     larmor_3T = 123.23e6
     larmor_7T = 297.22e6
-    drift_dwell = 90_000
-    dt = drift_dwell / 1e9
+    freqdrift_dwell = 90_000
+    dt = freqdrift_dwell / 1e9
 
     # pseudo-random numbers in [0, 1) in closed form: the data depend neither on an RNG nor on the Julia version
     hsh(i, c, k) = mod(sin(12.9898i + 78.233c + 37.719k) * 43758.5453, 1)
@@ -49,16 +49,16 @@ end
     end
 
     # drift (Hz) of the summed power estimator and of the per-channel peak estimator, at 32768-point zero filling
-    summed(A, larmor) = MRSI.spec_summed_power_freq(A; larmor_frequency=larmor, dwelltime=drift_dwell, len=32768)
-    channel_peaks(A, larmor) = MRSI.spec_max_freq(A; larmor_frequency=larmor, dwelltime=drift_dwell, len=32768)
+    summed(A, larmor) = MRSI.spec_summed_power_freq(A; larmor_frequency=larmor, dwelltime=freqdrift_dwell, len=32768)
+    channel_peaks(A, larmor) = MRSI.spec_max_freq(A; larmor_frequency=larmor, dwelltime=freqdrift_dwell, len=32768)
 
     # the drift scan of a measurement whose readouts hold their samples, one drift readout per entry
     function drift_info(readouts, larmor)
-        heads = [MRSI.Readout(; type=:drift, order, n_samples=size(A, 1), n_channels=size(A, 2), data=A)
+        heads = [MRSI.Readout(; type=:freqdrift, order, n_samples=size(A, 1), n_channels=size(A, 2), data=A)
                  for (order, A) in enumerate(readouts)]
-        general = Dict{Symbol,Any}(:larmor_frequency => larmor, :drift_dwelltime => drift_dwell, :filename => nothing)
+        general = Dict{Symbol,Any}(:larmor_frequency => larmor, :freqdrift_dwelltime => freqdrift_dwell, :filename => nothing)
         drift_scan = MRSI.ScanInfo(general, Dict{Symbol,Any}(:headers => heads))
-        return MRSI.MeasurementInfo(Dict(:drift => drift_scan, :mrsi => MRSI.ScanInfo(general, Dict{Symbol,Any}())))
+        return MRSI.MeasurementInfo(Dict(:freqdrift => drift_scan, :mrsi => MRSI.ScanInfo(general, Dict{Symbol,Any}())))
     end
 end
 
@@ -92,9 +92,9 @@ end
 
 @testitem "frequency drift: summed power finds the line of a drift readout" setup = [DriftReadouts] begin
     fid = cis.(2pi * 40 .* (0:49) .* dt)
-    @test MRSI.spec_summed_power_freq(fid; larmor_frequency=297.2e6, dwelltime=drift_dwell) ≈ -40 atol = 0.5
-    @test MRSI.spec_summed_power_freq(reshape(fid, :, 1); larmor_frequency=297.2e6, dwelltime=drift_dwell) ==
-          MRSI.spec_summed_power_freq(fid; larmor_frequency=297.2e6, dwelltime=drift_dwell)
+    @test MRSI.spec_summed_power_freq(fid; larmor_frequency=297.2e6, dwelltime=freqdrift_dwell) ≈ -40 atol = 0.5
+    @test MRSI.spec_summed_power_freq(reshape(fid, :, 1); larmor_frequency=297.2e6, dwelltime=freqdrift_dwell) ==
+          MRSI.spec_summed_power_freq(fid; larmor_frequency=297.2e6, dwelltime=freqdrift_dwell)
     # the same samples read at another dwell give another frequency
     @test !isapprox(MRSI.spec_summed_power_freq(fid; larmor_frequency=297.2e6, dwelltime=45_000), -40; atol=1)
     @test summed(drift_readout(larmor_3T; strong=26, f_water=40.0), larmor_3T) ≈ -40 atol = 0.5
@@ -103,7 +103,7 @@ end
     # single and double precision data give the same value
     A = drift_readout(larmor_3T; strong=26, f_water=40.0)
     @test summed(ComplexF64.(A), larmor_3T) == summed(A, larmor_3T)
-    @test_throws ErrorException MRSI.spec_summed_power_freq(zeros(ComplexF32, 50, 4); larmor_frequency=larmor_3T, dwelltime=drift_dwell)
+    @test_throws ErrorException MRSI.spec_summed_power_freq(zeros(ComplexF32, 50, 4); larmor_frequency=larmor_3T, dwelltime=freqdrift_dwell)
 end
 
 @testitem "frequency drift: channels pinned at the window edge move the per-channel estimate, not the summed power" setup = [DriftReadouts] begin
@@ -166,7 +166,7 @@ end
         legacy = MRSI.get_frequency_drift_with_positions(info; frequency_drift_estimator=:channel_peaks, frequency_drift_reference=:absolute)
 
         # the defaults: summed power, relative to the first drift readouts
-        @test MRSI.FREQUENCY_DRIFT_DEFAULTS == (; correction=:per_circle, estimator=:summed_power, reference=:first_drift_readouts)
+        @test MRSI.FREQUENCY_DRIFT_DEFAULTS == (; correction=:per_circle, estimator=:summed_power, reference=:first_freqdrift_readouts)
         @test maximum(abs, absolute.drift .+ f_water) < 3     # the lipid pulls all values by the same 1.9 Hz
         @test default.drift ≈ MRSI.drift_relative_to_first(absolute.drift)
         @test default.drift[1] == 0
@@ -193,7 +193,7 @@ end
     @test_throws ArgumentError MRSI.check_frequency_drift_options(; correction=nothing, estimator=:summed_power, reference=:relative)
     @test_nowarn MRSI.check_frequency_drift_options(; correction=nothing, estimator=:channel_peaks, reference=:absolute)
     for correction in MRSI.FREQUENCY_DRIFT_CORRECTIONS
-        @test_nowarn MRSI.check_frequency_drift_options(; correction, estimator=:summed_power, reference=:first_drift_readouts)
+        @test_nowarn MRSI.check_frequency_drift_options(; correction, estimator=:summed_power, reference=:first_freqdrift_readouts)
     end
     # refused before the data are touched
     info = MRSITwix.read_scan_info("$(@__DIR__)/data/test.dat")
@@ -290,12 +290,12 @@ end
     # Lipid as strong as the water at the window edge: the peak is a line below the window and not water. That is
     # flagged; the drift is some 270 Hz off (the centroid around the window edge).
     for lipid in (0.3, 2.0)
-        peak = MRSI.summed_power_peak(drift_readout(larmor_3T; strong=26, f_water=100.0, lipid); larmor_frequency=larmor_3T, dwelltime=drift_dwell, len=32768)
+        peak = MRSI.summed_power_peak(drift_readout(larmor_3T; strong=26, f_water=100.0, lipid); larmor_frequency=larmor_3T, dwelltime=freqdrift_dwell, len=32768)
         @test !peak.at_window_start
         @test peak.drift ≈ -100 atol = 3
     end
     A = drift_readout(larmor_3T; strong=26, f_water=100.0, lipid=20.0)
-    peak = MRSI.summed_power_peak(A; larmor_frequency=larmor_3T, dwelltime=drift_dwell, len=32768)
+    peak = MRSI.summed_power_peak(A; larmor_frequency=larmor_3T, dwelltime=freqdrift_dwell, len=32768)
     @test peak.at_window_start
     @test peak.drift - (-100) > 200
     info = drift_info([A, A], larmor_3T)
@@ -326,10 +326,10 @@ end
     inside = abs.(bins .- peak) .<= round(Int, 150 / df)
     centroid = sum(bins[inside] .* power[inside]) / sum(power[inside]) * df     # Hz
     @test centroid ≈ 16.3 atol = 0.2
-    @test MRSI.spec_summed_power_freq(x; larmor_frequency=larmor_7T, dwelltime=drift_dwell) ≈ -centroid atol = 1e-6
+    @test MRSI.spec_summed_power_freq(x; larmor_frequency=larmor_7T, dwelltime=freqdrift_dwell) ≈ -centroid atol = 1e-6
     # the same with the channels swapped, and with the weak line at -220 Hz
-    @test MRSI.spec_summed_power_freq(x[:, [2, 1]]; larmor_frequency=larmor_7T, dwelltime=drift_dwell) ≈ -centroid atol = 1e-6
-    @test MRSI.spec_summed_power_freq(conj.(x); larmor_frequency=larmor_7T, dwelltime=drift_dwell) ≈ centroid atol = 1e-6
+    @test MRSI.spec_summed_power_freq(x[:, [2, 1]]; larmor_frequency=larmor_7T, dwelltime=freqdrift_dwell) ≈ -centroid atol = 1e-6
+    @test MRSI.spec_summed_power_freq(conj.(x); larmor_frequency=larmor_7T, dwelltime=freqdrift_dwell) ≈ centroid atol = 1e-6
 end
 
 @testitem "frequency drift: lipid is far outside the search window at 7T" setup = [DriftReadouts] begin
