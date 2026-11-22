@@ -103,10 +103,11 @@ csi_list = reconstruct_deuterium(dat_file; denoise=true)[:mrsi]
 
 `reconstruct_online` combines the channels as the online reconstruction does. The protocol decides whether they are combined
 at all (alFree[5], the console's uncombined-images request, and whether a patref is expected);
-`combine=true` or `combine=false` overrides it. The coil reference is the first of
+`combine=true` or `combine=false` overrides it. One channel with no patref expected is combined when the
+prescan can be its reference. The coil reference is the first of
 
 1. the reference scan,
-2. the prescan at FID point 2: on the MRSI grid, or for several channels from a finer
+2. the prescan at FID point 2: on the MRSI grid, or from a finer
    grid over the same field of view, cropped and Fourier interpolated onto it (the MRSI needs an odd number
    of partitions),
 3. a single channel, which needs none and is passed on unchanged.

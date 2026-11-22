@@ -108,27 +108,23 @@ end
     @test MRSI.protocol_combines_channels(measurement(; scans=(:mrsi, :reference), general=off))
 end
 
-@testitem "the prescan is the coil reference on the MRSI grid, or for several channels resampled from a finer one" setup = [CoilReferenceData] begin
+@testitem "the prescan is the coil reference on the MRSI grid or resampled from a finer one" setup = [CoilReferenceData] begin
     using MRSITwix
     online = read_scan_info(datfile)[:mrsi]
     n = online[:n_frequency]
-    problem(prescan, mrsi=online; n_channels=1) = MRSI.prescan_choice_problem(
-        MRSI.MeasurementInfo(Dict(:mrsi => mrsi, :prescan => prescan)), n_channels)
+    problem(prescan, mrsi=online) = MRSI.prescan_choice_problem(MRSI.MeasurementInfo(Dict(:mrsi => mrsi, :prescan => prescan)))
 
     @test isnothing(problem(online))
-    @test isnothing(problem(online; n_channels=4))
-    @test isnothing(problem(regridded(online; n_frequency=2n), online; n_channels=4))
-    @test isnothing(problem(regridded(online; n_frequency=2n, n_part=3), online; n_channels=4))
+    @test isnothing(problem(regridded(online; n_frequency=2n)))
+    @test isnothing(problem(regridded(online; n_part=3)))
+    @test isnothing(problem(regridded(online; n_frequency=2n, n_part=3)))
 
-    # a single channel is only taken on the MRSI grid
-    @test occursin("single channel is not resampled", problem(regridded(online; n_frequency=2n)))
-    @test occursin("single channel is not resampled", problem(regridded(online; n_part=3)))
     # a finer MRSI than prescan, an even number of MRSI partitions, a prescan without point 2
-    @test occursin("coarser", problem(regridded(online; n_frequency=n ÷ 2); n_channels=4))
-    @test occursin("even number of partitions (2)", problem(regridded(online; n_part=2), regridded(online; n_part=2); n_channels=4))
-    @test occursin("1 FID points", problem(regridded(online; n_fid=1); n_channels=4))
+    @test occursin("coarser", problem(regridded(online; n_frequency=n ÷ 2)))
+    @test occursin("even number of partitions (2)", problem(regridded(online; n_part=2), regridded(online; n_part=2)))
+    @test occursin("1 FID points", problem(regridded(online; n_fid=1)))
     # no prescan at all
-    @test occursin("no prescan", MRSI.prescan_choice_problem(MRSI.MeasurementInfo(Dict(:mrsi => online)), 4))
+    @test occursin("no prescan", MRSI.prescan_choice_problem(MRSI.MeasurementInfo(Dict(:mrsi => online))))
 end
 
 @testitem "no coil reference: the single channel passes on, several channels are refused" setup = [CoilReferenceData] begin
@@ -159,7 +155,7 @@ end
     @test combined == MRSI.reconstruct_online(with_prescan; kw..., two_channels..., coil_reference=:prescan)[:mrsi][1]
 end
 
-@testitem "one channel without a reference scan is combined against a prescan on the MRSI grid" setup = [CoilReferenceData] begin
+@testitem "one channel without a reference scan is combined against the prescan" setup = [CoilReferenceData] begin
     kw = (; do_noise_decorrelation=false, n_compressed_coils=0)
     reco(info; extra...) = MRSI.reconstruct_online(info; kw..., extra...)[:mrsi][1]
     passed_on = dropdims(reco(measurement(); combine=false); dims=5)
@@ -180,10 +176,10 @@ end
     logs, _ = Test.collect_test_logs(() -> reco(measurement(; scans=(:mrsi, :prescan), general=(; protocol_n_fid_patref=0))))
     @test !any(l -> occursin("not acquired", string(l.message)), logs)
 
-    # a finer prescan is not resampled for one channel, which is passed on
+    # a finer prescan is its reference as well
     finer = measurement(; scans=(:mrsi, :prescan), general=(; protocol_n_fid_patref=0))
     finer = MRSI.MeasurementInfo(Dict(:mrsi => finer[:mrsi], :prescan => regridded(finer[:prescan]; n_frequency=32)))
-    @test !MRSI.protocol_combines_channels(finer)
+    @test MRSI.protocol_combines_channels(finer)
 end
 
 @testitem "reconstruct_online combines the channels as the protocol asks" setup = [CoilReferenceData] begin

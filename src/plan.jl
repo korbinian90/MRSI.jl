@@ -55,7 +55,7 @@ end
 function coil_weight_source(scan_info::MeasurementInfo, combine, has_weights, coil_reference, n_channels)
     check_coil_reference(coil_reference)
     has_refscan = haskey(scan_info, :reference)
-    prescan_problem = combine && !has_weights && !has_refscan ? prescan_choice_problem(scan_info, n_channels) : nothing
+    prescan_problem = combine && !has_weights && !has_refscan ? prescan_choice_problem(scan_info) : nothing
     source = coil_weight_source(combine, has_weights, has_refscan, coil_reference, prescan_problem, n_channels)
     check_reference_source(source, haskey(scan_info, :prescan), has_refscan)
     return source
@@ -64,7 +64,7 @@ end
 """The error for several channels that have no coil reference: the online reconstruction drops such a measurement with a warning."""
 function no_coil_reference_error(scan_info::MeasurementInfo, n_channels)
     return ArgumentError("the measurement has no reference scan and the prescan is no replacement " *
-                         "($(prescan_choice_problem(scan_info, n_channels))), so the $n_channels channels have no coil reference. " *
+                         "($(prescan_choice_problem(scan_info))), so the $n_channels channels have no coil reference. " *
                          "Pass combine=false to keep the channels, or coil_weights derived from another scan")
 end
 
@@ -129,7 +129,7 @@ function protocol_combines_channels(scan_info::MeasurementInfo)
         mode=coil_combine_mode(setting(:coil_combine_setting, 0)),
         patref_expected=reference_scan_expected(scan_info),
         n_channels=online[:n_channels],
-        prescan_usable=isnothing(prescan_choice_problem(scan_info, online[:n_channels])))
+        prescan_usable=isnothing(prescan_choice_problem(scan_info)))
 end
 
 reference_scan_expected(scan_info::MeasurementInfo) =
