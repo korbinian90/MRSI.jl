@@ -97,19 +97,19 @@ function coil_combine_mode(setting)
 end
 
 """
-    coil_combination_requested(; proton, uncombined_images, mode, patref_expected, n_channels)
+    coil_combination_requested(; proton, uncombined_images, mode, patref_expected, n_channels, prescan_usable=false)
 
-Whether the protocol asks for the channels to be combined, as the online reconstruction decides it: not for another nucleus
-than 1H, not when uncombined images are requested or the mode is 2, and otherwise when a patref is
-expected. Without one (MUSICAL off) the prescan is the expected reference, except for a single channel
-in auto mode, which needs none and is passed on.
+Whether the protocol asks for the channels to be combined: not for another nucleus than 1H, not when
+uncombined images are requested or the mode is 2, and otherwise when a patref is expected. Without one
+(MUSICAL off) the prescan is the expected reference; a single channel in auto mode is combined when the
+prescan can be its reference (`prescan_usable`), and else needs none and is passed on.
 """
-function coil_combination_requested(; proton, uncombined_images, mode, patref_expected, n_channels)
+function coil_combination_requested(; proton, uncombined_images, mode, patref_expected, n_channels, prescan_usable=false)
     proton || return false
     uncombined_images && return false
     mode == 2 && return false
     patref_expected && return true
-    return !(mode == 0 && n_channels == 1)
+    return !(mode == 0 && n_channels == 1) || prescan_usable
 end
 
 """
@@ -127,9 +127,13 @@ function protocol_combines_channels(scan_info::MeasurementInfo)
         proton,
         uncombined_images=setting(:uncombined_images, false),
         mode=coil_combine_mode(setting(:coil_combine_setting, 0)),
-        patref_expected=haskey(scan_info, :reference) || setting(:protocol_n_fid_patref, 0) > 0,
-        n_channels=online[:n_channels])
+        patref_expected=reference_scan_expected(scan_info),
+        n_channels=online[:n_channels],
+        prescan_usable=isnothing(prescan_choice_problem(scan_info, online[:n_channels])))
 end
+
+reference_scan_expected(scan_info::MeasurementInfo) =
+    haskey(scan_info, :reference) || (haskey(scan_info, :protocol_n_fid_patref) && scan_info[:protocol_n_fid_patref] > 0)
 
 """
     no_combination_cause(scan_info)

@@ -65,9 +65,9 @@ end
     @test_throws r"The coil combination mode 4 is none of" MRSI.coil_combine_mode(4)
 end
 
-@testitem "coil_combination_requested follows the online reconstruction's decision" begin
-    requested(; proton=true, uncombined_images=false, mode=0, patref_expected=true, n_channels=4) =
-        MRSI.coil_combination_requested(; proton, uncombined_images, mode, patref_expected, n_channels)
+@testitem "coil_combination_requested: when the protocol asks for the combination" begin
+    requested(; proton=true, uncombined_images=false, mode=0, patref_expected=true, n_channels=4, prescan_usable=false) =
+        MRSI.coil_combination_requested(; proton, uncombined_images, mode, patref_expected, n_channels, prescan_usable)
 
     # a patref is expected: combine, in the modes that do
     for mode in (0, 1, 3), n_channels in (1, 4)
@@ -80,9 +80,12 @@ end
         @test !requested(; mode=2, patref_expected, n_channels)
         @test !requested(; mode=1, uncombined_images=true, patref_expected, n_channels)
     end
-    # MUSICAL off, no patref: the prescan is the expected reference, but a single channel in auto mode needs none
+    # MUSICAL off, no patref: the prescan is the expected reference; a single channel in auto mode takes it when it
+    # can be the reference, and needs none otherwise
     @test requested(; patref_expected=false, mode=0, n_channels=4)
     @test !requested(; patref_expected=false, mode=0, n_channels=1)
+    @test requested(; patref_expected=false, mode=0, n_channels=1, prescan_usable=true)
+    @test !requested(; mode=2, patref_expected=false, n_channels=1, prescan_usable=true)
     @test requested(; patref_expected=false, mode=1, n_channels=1)
     @test requested(; patref_expected=false, mode=3, n_channels=1)
 end
@@ -154,6 +157,33 @@ end
     combined = MRSI.reconstruct_online(with_prescan; kw..., two_channels...)[:mrsi][1]
     @test size(combined) == (16, 16, 1, 144)
     @test combined == MRSI.reconstruct_online(with_prescan; kw..., two_channels..., coil_reference=:prescan)[:mrsi][1]
+end
+
+@testitem "one channel without a reference scan is combined against a prescan on the MRSI grid" setup = [CoilReferenceData] begin
+    kw = (; do_noise_decorrelation=false, n_compressed_coils=0)
+    reco(info; extra...) = MRSI.reconstruct_online(info; kw..., extra...)[:mrsi][1]
+    passed_on = dropdims(reco(measurement(); combine=false); dims=5)
+
+    # a reference scan the protocol announces but the measurement lacks, and none announced
+    for general in ((;), (; protocol_n_fid_patref=0))
+        info = measurement(; scans=(:mrsi, :prescan), general)
+        @test MRSI.protocol_combines_channels(info)
+        combined = reco(info)
+        @test size(combined) == (16, 16, 1, 144)
+        @test combined == reco(info; coil_reference=:prescan)
+        @test combined != passed_on
+        # the combination is one factor per voxel
+        factor = passed_on[:, :, :, [3]] ./ combined[:, :, :, [3]]
+        @test passed_on ≈ combined .* factor rtol = 1e-4
+    end
+    @test_logs (:warn, r"announces a reference scan that was not acquired") match_mode=:any reco(measurement(; scans=(:mrsi, :prescan)))
+    logs, _ = Test.collect_test_logs(() -> reco(measurement(; scans=(:mrsi, :prescan), general=(; protocol_n_fid_patref=0))))
+    @test !any(l -> occursin("not acquired", string(l.message)), logs)
+
+    # a finer prescan is not resampled for one channel, which is passed on
+    finer = measurement(; scans=(:mrsi, :prescan), general=(; protocol_n_fid_patref=0))
+    finer = MRSI.MeasurementInfo(Dict(:mrsi => finer[:mrsi], :prescan => regridded(finer[:prescan]; n_frequency=32)))
+    @test !MRSI.protocol_combines_channels(finer)
 end
 
 @testitem "reconstruct_online combines the channels as the protocol asks" setup = [CoilReferenceData] begin
