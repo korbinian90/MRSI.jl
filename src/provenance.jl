@@ -225,6 +225,20 @@ end
 
 onoff(x) = x ? "on" : "off"
 
+# A window the protocol states names its field, Hann chosen by option the option; the card's Hamming keeps its plain name.
+function window_label(o)
+    name = o.kspace_window === :hann ? "Hann" : "Hamming"
+    o.kspace_window_source == KSPACE_WINDOW_FIELD && return "$name ($KSPACE_WINDOW_FIELD)"
+    return o.kspace_window === :hann ? "$name (kspace_window=:hann)" : name
+end
+
+# Hann takes the Hamming kernel along z
+z_kernel_note(o) = o.kspace_window === :hann ? " (Hamming kernel)" : ""
+
+# the field or option that switched the window off
+window_off_reason(o) = "k-space window off (" *
+    (o.kspace_window_source == KSPACE_WINDOW_FIELD ? "$KSPACE_WINDOW_FIELD = 1" : "kspace_window=:none") * ")"
+
 """
     kspace_steps(o)
 
@@ -268,8 +282,13 @@ function kspace_steps(o)
         push!(skipped, Skipped("Frequency and phase correction", "do_freq_cor=false"))
     end
 
+    o.kspace_window === :none && push!(skipped, Skipped("Apodization", window_off_reason(o)))
     if o.density_weighted
+        window = o.stated_kspace_window in (:hamming, :hann) ? "the protocol states a window, $(window_label(o)), applied" :
+                 "do_hamming_filter=true applies a $(window_label(o)) window"
         push!(steps, Step("Density weighting",
+            o.do_hamming_filter ?
+            "Density-weighted acquisition: the non-uniform sample density is the intended k-space apodization, so no effective-area density compensation is applied; $window on top of it in plane and not along z." :
             "Density-weighted acquisition: the non-uniform sample density is the intended k-space apodization, so neither effective-area density compensation nor a Hamming filter is applied, in plane or along z.",
             ["crt"]))
     elseif o.do_dens_comp
@@ -282,8 +301,8 @@ function kspace_steps(o)
         z_in_kspace = o.z_apodization   # resolved in the plan, so it cannot disagree
         if o.do_hamming_filter || z_in_kspace
             push!(steps, Step("Apodization",
-                "Hamming filter in plane $(onoff(o.do_hamming_filter)), along z " *
-                (z_in_kspace ? "on, per-partition scalar in k-space" :
+                "$(window_label(o)) filter in plane $(onoff(o.do_hamming_filter)), along z " *
+                (z_in_kspace ? "on$(z_kernel_note(o)), per-partition scalar in k-space" :
                  o.grid[3] > 1 ? "off" : "not applicable, single partition") * ".",
                 ["keywords"]))
         end
@@ -342,14 +361,20 @@ function ice_steps(o)
         push!(skipped, Skipped("Frequency drift correction",
             o.has_phascor ? "frequency_drift_correction=nothing" : "no PHASCOR prescan"))
     else
+        estimator = o.frequency_drift_estimator === :summed_power ?
+                    "the peak of the channel-summed power spectrum, refined by a power centroid" :
+                    "the per-channel spectral peaks, trimmed mean over the channels"
+        reference = o.frequency_drift_reference === :first_navigators ?
+                    "relative to the mean of the first $DRIFT_REFERENCE_NAVIGATORS navigators" : "as absolute frequency"
         push!(steps, Step("Frequency and phase correction",
-            "Frequency drift correction, mode $(o.frequency_drift_correction), fitted on the PHASCOR navigator.",
+            "Frequency drift correction, mode $(o.frequency_drift_correction), fitted on the PHASCOR navigator: $estimator, $reference.",
             ["keywords"]))
     end
 
     if o.matlab_z_apodization
         push!(steps, Step("Apodization",
-            "Hamming filter along z applied after the transform and before coil combination, matching MRSI_Reconstruction.m.",
+            "$(window_label(o)) filter along z$(z_kernel_note(o)) applied after the transform and before coil combination" *
+            (o.kspace_window === :hamming ? ", matching MRSI_Reconstruction.m." : "."),
             ["keywords"]))
     end
 
@@ -361,14 +386,16 @@ function ice_steps(o)
             ["lipid"]))
     end
 
-    source = coil_weight_source(o.combine, o.external_weights, o.has_patrefscan)
+    source = o.coil_source
     method = o.combine_method === :musical ? "MUSICAL, sensitivity-corrected" : "phase-only (unit-magnitude weights)"
     if isnothing(source)
         push!(skipped, Skipped("RF coil combination", "combine=false, channels kept separate"))
+    elseif source === :single_channel
+        push!(skipped, Skipped("RF coil combination", "single channel passed on unchanged, it needs no coil reference"))
     else
         description = source === :supplied ? "weights supplied by the caller, derived from another scan" :
                       source === :refscan ? "$method from the PATREFSCAN at FID point $(o.ref_point_for_combine)" :
-                      "$method from the metabolite data itself at FID point $(o.ref_point_for_combine), as the measurement has no PATREFSCAN"
+                      "$method from the PATREFANDIMASCAN at FID point $PRESCAN_REFERENCE_POINT, on the MRSI grid"
         push!(steps, Step("RF coil combination", uppercasefirst(description) * ".", ["musical"]))
     end
 

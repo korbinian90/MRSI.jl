@@ -92,3 +92,112 @@ end
 function combine_patrefscan(data)
     return sqrt.(sum(abs.(data) .^ 2; dims=5))
 end
+
+# As ICE: the prescan's first FID point is not used
+const PRESCAN_REFERENCE_POINT = 2
+
+"""
+    prescan_coil_reference(scan_info; kw...)
+
+The PATREFANDIMASCAN as a coil reference on the MRSI's grid, `(n, n, n_part, n_fid, n_channels)`,
+to combine at FID point `PRESCAN_REFERENCE_POINT`. `kw` are the MRSI's reconstruction keywords.
+
+The prescan is reconstructed without filters on its own grid and brought onto the MRSI grid
+over the same field of view as ICE does, whether the grids differ or not: along z the central
+partitions the MRSI grid holds, in plane a Fourier interpolation onto the MRSI's pixels. Both
+are weighted with the MRSI's windows (`kspace_window`) where the MRSI data get them (along z its own
+window by partition, in plane separable, approximating the circles' radial window), and the
+amplitude is scaled to the MRSI grid's: by the ratio of the two density compensations over the
+MRSI's k-space disc (`inplane_gain`), with the settings in `kw`. Only the kept partitions are
+reconstructed, straight onto the MRSI grid. An error where `prescan_reference_problem` finds one.
+"""
+function prescan_coil_reference(scan_info::MeasurementInfo; datatype=ComplexF32, mmap=:auto, do_dens_comp=true,
+                                do_hamming_filter=true, do_hamming_filter_z=true, kspace_window=default_kspace_window(scan_info), kw...)
+    prescan, mrsi = scan_info[:PATREFANDIMASCAN], scan_info[:ONLINE]
+    n_in, p_in = prescan[:n_frequency], prescan[:n_part]
+    n_out, p_out = mrsi[:n_frequency], mrsi[:n_part]
+    problem = prescan_reference_problem(prescan, mrsi)
+    isnothing(problem) || throw(ArgumentError("the prescan cannot be the coil reference: $problem"))
+    # acquired before the first navigator, so there is no drift to correct
+    kw = (; kw..., datatype, do_dens_comp, frequency_drift=nothing)
+
+    window_xy(s, n) = do_dens_comp && do_hamming_filter ? kspace_window_filter(kspace_window, s / n) : 1.0
+    resample = resample_matrix(n_in, n_out, position_in_plane, window_xy)
+    # the amplitude of the MRSI grid: the two density compensations compared over the MRSI's k-space disc
+    k = sort(circle_radius.(circles_by_index(mrsi)))
+    k_edge = length(k) > 1 ? k[end] + (k[end] - k[end-1]) / 2 : 2k[end]
+    scale = inplane_gain(mrsi, k_edge; kw...) / inplane_gain(prescan, k_edge; kw...)
+
+    # the MRSI's own z window, by partition
+    z_window = do_dens_comp && applies_z_apodization(do_hamming_filter_z, p_out)
+    crop = partition_crop(p_in, p_out, z_window ? vec(kspace_window_kernel_z(kspace_window, p_out)) : ones(p_out))
+    circles = filter(c -> haskey(crop, c[:part]), sort_into_circles(prescan))
+    isempty(circles) && throw(ArgumentError("the prescan holds no circle in the $p_out central partitions of the MRSI grid"))
+
+    sz = (n_out, n_out, p_out, prescan[:n_fid], get_channel_size(prescan, kw))
+    reference, mapped = allocate_image(sz, datatype, mmap)
+    accumulate_into_grid!(reference, [first(crop[c[:part]]) for c in circles], circles) do circle
+        weight = real(datatype)(scale * last(crop[circle[:part]]))
+        reconstruct(circle; kw..., do_hamming_filter=false, do_hamming_filter_z=false, resample) .* weight
+    end
+    fft_slice_dim!(reference)
+    sync_mapped!(reference, mapped)
+    return reference
+end
+
+"""
+    prescan_reference_problem(prescan, mrsi)
+
+Why the prescan cannot be brought onto the MRSI's grid as a coil reference, or `nothing`. As ICE:
+a point 2 has to exist, the MRSI needs an odd number of partitions (the z window and crop are
+exact only for those), and the prescan grid must be at least the MRSI's.
+"""
+function prescan_reference_problem(prescan, mrsi)
+    n_in, p_in = prescan[:n_frequency], prescan[:n_part]
+    n_out, p_out = mrsi[:n_frequency], mrsi[:n_part]
+    prescan[:n_fid] >= PRESCAN_REFERENCE_POINT ||
+        return "the prescan has $(prescan[:n_fid]) FID points and the reference is its point $PRESCAN_REFERENCE_POINT"
+    iseven(p_out) &&
+        return "the MRSI data have an even number of partitions ($p_out), which the prescan reference does not support"
+    n_in >= n_out && p_in >= p_out ||
+        return "the prescan grid $((n_in, n_in, p_in)) is coarser than the MRSI grid $((n_out, n_out, p_out))"
+    return nothing
+end
+
+"""
+    prescan_choice_problem(scan_info, n_channels)
+
+Why the prescan is not the coil reference of a measurement without a PATREFSCAN, or `nothing` when it
+is. On top of `prescan_reference_problem`, ICE takes it only on the MRSI's own grid or, for several
+channels, resampled from a finer one.
+"""
+function prescan_choice_problem(scan_info::MeasurementInfo, n_channels)
+    haskey(scan_info, :PATREFANDIMASCAN) || return "the measurement has no PATREFANDIMASCAN"
+    prescan, mrsi = scan_info[:PATREFANDIMASCAN], scan_info[:ONLINE]
+    problem = prescan_reference_problem(prescan, mrsi)
+    isnothing(problem) || return problem
+    on_grid = (prescan[:n_frequency], prescan[:n_part]) == (mrsi[:n_frequency], mrsi[:n_part])
+    on_grid || n_channels > 1 ||
+        return "the prescan grid $((prescan[:n_frequency], prescan[:n_frequency], prescan[:n_part])) is not the MRSI grid " *
+               "$((mrsi[:n_frequency], mrsi[:n_frequency], mrsi[:n_part])), and a single channel is not resampled"
+    return nothing
+end
+
+"""
+    partition_crop(p_in, p_out, kernel)
+
+The Fourier crop along z from `p_in` to `p_out` partitions over the same field of view:
+`part_in => (part_out, weight)` for each partition kept, `abs(kz) <= p_out / 2`, weighted
+by `kernel[part_out]`, a window over the output partitions as the MRSI data get it.
+"""
+function partition_crop(p_in, p_out, kernel)
+    centre_in, centre_out = p_in ÷ 2 + 1, p_out ÷ 2 + 1
+    crop = Dict{Int,Tuple{Int,Float64}}()
+    for part in 1:p_in
+        kz = part - centre_in
+        2abs(kz) <= p_out || continue
+        part_out = mod1(kz + centre_out, p_out)
+        crop[part] = (part_out, kernel[part_out])
+    end
+    return crop
+end

@@ -126,6 +126,23 @@ end
     @test !occursin("from the PATREFSCAN", json)
 end
 
+@testitem "provenance: the coil reference is named" setup = [ProvenanceData] begin
+    info = read_scan_info(datfile)
+    with_prescan = MRSI.MeasurementInfo(Dict(:ONLINE => info[:ONLINE], :PATREFANDIMASCAN => info[:ONLINE]))
+    online_only = MRSI.MeasurementInfo(Dict(:ONLINE => info[:ONLINE]))
+    combination(scan_info; kw...) = MRSI.ice_steps(reconstruction_plan(:ice, scan_info; kw...))
+
+    steps, _ = combination(info)
+    @test occursin("PATREFSCAN at FID point 5", only(filter(s -> s.method == "RF coil combination", steps)).details)
+    steps, _ = combination(with_prescan)
+    @test occursin("PATREFANDIMASCAN at FID point 2", only(filter(s -> s.method == "RF coil combination", steps)).details)
+
+    # a single channel without a reference is passed on, which is no combination and cites no method
+    steps, skipped = combination(online_only)
+    @test isempty(filter(s -> s.method == "RF coil combination", steps))
+    @test occursin("single channel passed on unchanged", only(filter(s -> s.method == "RF coil combination", skipped)).reason)
+end
+
 @testitem "provenance: FOV shift step names the rotation mode" setup = [ProvenanceData] begin
     info = read_scan_info(datfile)
     for mode in (:siemens, :matlab_legacy)
@@ -134,4 +151,45 @@ end
         fov_step = only(filter(s -> s.method == "FOV shift", steps))
         @test occursin(string(mode), fov_step.details)
     end
+end
+
+@testitem "provenance: the apodization step names the window that ran" setup = [ProvenanceData] begin
+    info = read_scan_info(datfile)
+    online = info[:ONLINE]
+    three_d = MRSI.MeasurementInfo(Dict(:ONLINE => MRSI.ScanInfo(online.general, merge(online.individual, Dict(:n_part => 5)))))
+    apodization(plan) = [s.details for s in first(MRSI.ice_steps(plan)) if s.method == "Apodization"]
+
+    default = apodization(reconstruction_plan(:ice, three_d))
+    @test only(default) == "Hamming filter in plane on, along z on, per-partition scalar in k-space."
+
+    hann = apodization(reconstruction_plan(:ice, three_d; kspace_window=:hann))
+    @test only(hann) == "Hann (kspace_window=:hann) filter in plane on, along z on (Hamming kernel), per-partition scalar in k-space."
+
+    matlab = apodization(reconstruction_plan(:ice, three_d; kspace_window=:hann, do_hamming_filter_z=:matlab))
+    @test any(startswith("Hann (kspace_window=:hann) filter along z (Hamming kernel) applied after the transform"), matlab)
+    @test !any(occursin("MRSI_Reconstruction.m"), matlab)
+    matlab_hamming = apodization(reconstruction_plan(:ice, three_d; do_hamming_filter_z=:matlab))
+    @test any(endswith("matching MRSI_Reconstruction.m."), matlab_hamming)
+
+    # the window follows the filters: none on, none named
+    off = apodization(reconstruction_plan(:ice, three_d; kspace_window=:hann, do_hamming_filter=false, do_hamming_filter_z=false))
+    @test isempty(off)
+end
+
+@testitem "provenance: the sidecar records the window option" setup = [ProvenanceData] begin
+    record(; kw...) = mktemp() do path, io
+        close(io)
+        reconstruct_like_ICE(datfile; provenance=path, kw...)
+        read(path, String)
+    end
+
+    hann = record(kspace_window=:hann)
+    @test field(hann, "kspace_window") == "hann"
+    @test occursin("Hann (kspace_window=:hann) filter in plane on", hann)
+    @test !occursin("Hamming filter", hann)
+
+    default = record()
+    @test occursin("Hamming filter in plane on", default)
+    @test !occursin("Hann", default)
+    @test field(default, "kspace_window") === nothing
 end

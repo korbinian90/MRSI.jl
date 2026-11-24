@@ -67,7 +67,7 @@ function detect_gyromagnetic_ratio(twix)
     return known[i]
 end
 
-function read_scan_info(filename; old_headers=:auto, gyromagnetic_ratio=nothing, _...)
+function read_scan_info(filename; old_headers=:auto, gyromagnetic_ratio=nothing, strict=false, _...)
     measurement_info = Dict{Symbol, ScanInfo}()
     checkVD(filename) || error("only implemented for VD files")
         
@@ -81,7 +81,7 @@ function read_scan_info(filename; old_headers=:auto, gyromagnetic_ratio=nothing,
     # snaps to the exact historical constant, so existing 1H callers are unchanged.
     general_scan_info[:gyromagnetic_ratio] = isnothing(gyromagnetic_ratio) ? detect_gyromagnetic_ratio(twix) : gyromagnetic_ratio
 
-    headers = read_scan_headers(filename)
+    headers, general_scan_info[:ended_with_acqend] = read_scan_headers_with_end(filename)
 
     for type in keys(headers)
         individual_scan_info = create_individual_dict_from_twix(twix, type)
@@ -103,6 +103,10 @@ function read_scan_info(filename; old_headers=:auto, gyromagnetic_ratio=nothing,
             individual_scan_info[:n_fid] > 0 || error("$type: no FID points after the header fixes")
             individual_scan_info[:radii] = read_radii(scanInfo)
         end
+        type == :ONLINE && check_stated_kspace_window(scanInfo; strict)
+        # after the radii: an incomplete circle still tells its radius
+        type == :ONLINE && append!(individual_scan_info[:old_headers_applied],
+                                   apply_incomplete_repetition!(scanInfo; strict))
         individual_scan_info[:n_rep] = headers[type][end][:REP]
         individual_scan_info[:max_n_points_on_circle] = get_max_points_on_circle(scanInfo)
         ##
@@ -110,16 +114,22 @@ function read_scan_info(filename; old_headers=:auto, gyromagnetic_ratio=nothing,
         measurement_info[type] = scanInfo
     end
 
-    # only compress if strictly between 0 and n_channels;
-    # otherwise no compression (keep all channels).
-    n_req = general_scan_info[:n_compressed_coils]
-    n_ch  = general_scan_info[:n_channels]
-    missing_scans = filter(s -> !haskey(measurement_info, s), [:PHASCOR, :PATREFANDIMASCAN])
-    if 0 < n_req < n_ch && !isempty(missing_scans)
-        @warn "Coil compression to $n_req channels requested, but the measurement has no $(join(missing_scans, " or ")): keeping all $n_ch channels"
-    end
-    general_scan_info[:n_compressed_coils] = 0 < n_req < n_ch && isempty(missing_scans) ? n_req : n_ch
+    general_scan_info[:n_compressed_coils] = compressed_coil_count(general_scan_info[:n_compressed_coils],
+                                                                   general_scan_info[:n_channels], keys(measurement_info))
     return MeasurementInfo(measurement_info)
+end
+
+"""
+    compressed_coil_count(n_requested, n_channels, scans)
+
+The channels to compress to: `n_requested` where it lies strictly between 0 and `n_channels` and `scans` include the
+PATREFANDIMASCAN to compress from, as in ICE; all channels otherwise. The PHASCOR navigators are read uncompressed.
+"""
+function compressed_coil_count(n_requested, n_channels, scans)
+    0 < n_requested < n_channels || return n_channels
+    :PATREFANDIMASCAN in scans && return n_requested
+    @warn "Coil compression to $n_requested channels requested, but the measurement has no PATREFANDIMASCAN: keeping all $n_channels channels"
+    return n_channels
 end
 
 # `alFree[index]` in julia's 1-based indexing, or nothing when the protocol leaves it
@@ -136,6 +146,44 @@ end
 # text omits zero entries, so an absent alFree[4] is 0.
 density_selection(twix) = something(wip_mem_block_free(twix, 5), 0) & 0xff
 
+# The coil combination mode of the CRT special card, alFree[5] as the sequence wrote it: 0 auto, 1 combine,
+# 2 no combination, 3 combine with the prescan as reference where no patref is acquired. The protocol text
+# omits zero entries, so an absent alFree[5] is 0; `coil_combine_mode` resolves it.
+coil_combine_setting(twix) = something(wip_mem_block_free(twix, 6), 0)
+
+# The k-space window a sequence states in alICEProgramPara, counted from 0 as ICE reads it: 1 off, 2 Hamming, 3 Hann.
+# Where it is 0 or absent the card's Density selection decides, see `is_density_weighted`: no window when density
+# weighted, Hamming when equidistant. ICE reads it by the same rule.
+const KSPACE_WINDOW_SLOT = 23
+const KSPACE_WINDOW_FIELD = "alICEProgramPara[$KSPACE_WINDOW_SLOT]"
+const STATED_KSPACE_WINDOWS = (:none, :hamming, :hann)   # slot values 1, 2, 3
+
+"""
+    stated_kspace_window(twix)
+
+The k-space window the protocol states in `alICEProgramPara[KSPACE_WINDOW_SLOT]`: `:none`, `:hamming` or `:hann`,
+or `nothing` where it states none. Any other value is an error.
+"""
+function stated_kspace_window(twix)
+    para = get(get(twix, "Meas", Dict()), "alICEProgramPara", [])
+    # beyond the array, or omitted from the protocol text (the parser pads with placeholders), the slot is unset
+    i = KSPACE_WINDOW_SLOT + 1
+    value = i <= length(para) && para[i] isa Real ? para[i] : 0
+    value == 0 && return nothing
+    value in eachindex(STATED_KSPACE_WINDOWS) ||
+        error("$KSPACE_WINDOW_FIELD = $value is not a k-space window (0 not set, 1 off, 2 Hamming, 3 Hann)")
+    return STATED_KSPACE_WINDOWS[value]
+end
+
+# The stated window of a scan, nothing for one whose info was built without it
+protocol_kspace_window(info) = haskey(info, :protocol_kspace_window) ? info[:protocol_kspace_window] : nothing
+
+# MEAS.ucUncombImages, the console's request for uncombined channel images: set in either copy of the protocol
+function uncombined_images(twix)
+    nonzero(value) = value isa Real ? value != 0 : value isa AbstractVector && any(x -> x isa Real && x != 0, value)
+    return any(nonzero(get(twix[section], "ucUncombImages", 0)) for section in ("MeasYaps", "Meas"))
+end
+
 function create_general_dict_from_twix(twix)
     return Dict{Symbol, Any}(
         :oversampling_factor => twix["Dicom"]["flReadoutOSFactor"],
@@ -149,10 +197,15 @@ function create_general_dict_from_twix(twix)
         :in_plane_rotation => get(twix["MeasYaps"]["sSliceArray"]["asSlice"][1], "dInPlaneRot", 0), # defaults to 0 if dInPlaneRot is not present
         :larmor_frequency => twix["MeasYaps"]["sTXSPEC"]["asNucleusInfo"][1]["lFrequency"],
         :sequence_file_name => twix["MeasYaps"]["tSequenceFileName"],
+        :n_averages => get(twix["Meas"], "lAverages", 1),
         :wipMemBlock_alFree_1 => wip_mem_block_free(twix, 1),
         :wipMemBlock_alFree_2 => wip_mem_block_free(twix, 2),
         :wipMemBlock_alFree_59 => wip_mem_block_free(twix, 59),
         :density_selection => density_selection(twix),
+        :coil_combine_setting => coil_combine_setting(twix),
+        :protocol_kspace_window => stated_kspace_window(twix),
+        :uncombined_images => uncombined_images(twix),
+        :protocol_n_fid_patref => twix["Meas"]["alICEProgramPara"][8], # a patref is expected when it is not 0
         :vec_size => twix["MeasYaps"]["sSpecPara"]["lVectorSize"],
         :n_compressed_coils => twix["Meas"]["alICEProgramPara"][10],
         # ICE protocol flags — inverted logic mirroring the ICE protocol configuration.
@@ -477,6 +530,7 @@ end
 # an equidistant protocol sets alFree[0] to half the grid.
 function fix_density_selection!(headers, info)
     (isempty(headers) || first(headers).type != :ONLINE) && return nothing
+    isnothing(protocol_kspace_window(info)) || return nothing   # the selection is not read
     selection = info[:density_selection]
     selection in (0, 1) && return nothing
     n_circles = info[:wipMemBlock_alFree_1]

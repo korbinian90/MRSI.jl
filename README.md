@@ -111,6 +111,69 @@ using MRSI, TensorMPPCA
 csi_list = reconstruct_deuterium(dat_file; denoise=true)[:ONLINE]
 ```
 
+## Coil combination
+
+`reconstruct_like_ICE` combines the channels as ICE does. The protocol decides whether they are combined
+at all (alFree[5], the console's uncombined-images request, and whether a patref is expected);
+`combine=true` or `combine=false` overrides it. The coil reference is the first of
+
+1. the PATREFSCAN,
+2. the PATREFANDIMASCAN (prescan) at FID point 2: on the MRSI grid, or for several channels from a finer
+   grid over the same field of view, cropped and Fourier interpolated onto it (the MRSI needs an odd number
+   of partitions),
+3. a single channel, which needs none and is passed on unchanged.
+
+Several channels without any of these are an error, as ICE reconstructs no MRSI for them. Pass
+`coil_reference=:refscan` or `:prescan` to insist on one, or `coil_weights` derived from another scan.
+
+## k-space window
+
+A sequence states the k-space window in one ICE program slot, `alICEProgramPara[KSPACE_WINDOW_SLOT]`
+(counted from 0; the constant is in `src/scaninfo.jl`), and ICE reads it by the same rule:
+
+| value | window |
+|---|---|
+| 0 or unset | from the card's Density selection (`alFree[4]` byte 0): none when density weighted, Hamming when equidistant |
+| 1 | off, with any circle count |
+| 2 | Hamming |
+| 3 | Hann in plane, Hamming along z |
+
+Any other value is an error. With a stated window the circle count `alFree[0]` alone decides the layout:
+equidistant at half the grid, density weighted otherwise; the Density selection is not read. Hamming and Hann
+are meant for equidistant sampling: with another circle count `read_scan_info` warns and the scan is
+reconstructed density weighted with the window in plane, or raises with `strict=true` (a release build of ICE
+refuses it). Every entry point takes the stated window unless `kspace_window` (`:hamming`, `:hann`, `:none`) is
+given; `reconstruct_like_MATLAB_full` keeps Hamming, as Part1 does. The plan and the provenance record name where
+the window came from.
+
+## Frequency drift correction
+
+With a PHASCOR navigator, and a protocol that asks for it in `reconstruct_like_ICE`, the frequency of each
+excitation is measured on its navigator and removed from the data. Three keywords choose how:
+
+| keyword | default | alternatives |
+|---|---|---|
+| `frequency_drift_estimator` | `:summed_power`: the peak of the spectral power summed over the channels, searched from -1.7 ppm up, refined by the power centroid within +-150 Hz of the peak | `:channel_peaks`: the peak of each channel, 20 % trimmed mean over the channels |
+| `frequency_drift_reference` | `:first_navigators`: relative to the mean of the first 5 navigators (the mean of those that exist until then, so a value never depends on a later navigator) | `:absolute` |
+| `frequency_drift_correction` | `:per_circle`: every TI of an average uses the drift of its first TI | `:per_TI` (the drift of each TI's own navigator), `:per_circle_mean`, `nothing` (off) |
+
+The behaviour before these defaults is `frequency_drift_estimator=:channel_peaks, frequency_drift_reference=:absolute,
+frequency_drift_correction=:per_TI`.
+
+The absolute navigator frequency depends on the estimator and on what else lies in the search window (at 3T scalp
+lipid does, 3.4 ppm below water), the change since the start does not, hence the relative reference. If lipid is
+stronger than the water at the lower edge of the search window, the strongest line is that edge and the
+reconstruction warns; the correction then has no valid value for those navigators.
+
+## Noise spectrum
+
+`MRSI.noise_spectrum(read_scan_info(dat_file))` is the mean spectrum of the raw noise readouts (NOISADJSCAN), at
+the protocol vector size; `MRSI.noise_spectrum_frequencies(n)` gives its axis in Hz from the carrier. Each readout
+of every channel is cut into consecutive segments of that length (rectangular window, no overlap, the remainder
+dropped), and the spectrum is the square root of the mean `abs2` of their centred FFTs, in raw ADC units. The noise
+ADC dwell (`MRSI.NOISE_DWELLTIME_NS`, 10 us) is a constant of the sequence. A measurement without noise readouts
+gives `nothing`.
+
 ## Threads
 
 Reconstruction and `denoise_tmppca` both spread their inner loop over
