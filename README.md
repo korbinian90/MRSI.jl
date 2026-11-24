@@ -1,5 +1,7 @@
 # MRSI
 
+Research use only. Not a medical device. Not intended for diagnosis, treatment or clinical decisions.
+
 Package for CRT MRSI reconstruction with low RAM requirement.
 
 ## Implemented steps
