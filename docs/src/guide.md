@@ -112,6 +112,9 @@ prescan can be its reference. The coil reference is the first of
    of partitions),
 3. a single channel, which needs none and is passed on unchanged.
 
+A prescan whose circles lack ADCs for the FID points its parameters state is left out when the measurement is read,
+with a warning; `strict=true` raises, as a release build of the online reconstruction does.
+
 Several channels without any of these are an error, as the online reconstruction reconstructs no MRSI for them. Pass
 `coil_reference=:refscan` or `:prescan` to insist on one, or `coil_weights` derived from another scan.
 

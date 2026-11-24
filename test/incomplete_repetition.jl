@@ -95,6 +95,15 @@ end
     @test_throws r"repetition 2 leaves out 1 incomplete circles" MRSI.apply_incomplete_repetition!(info; strict=true)
 end
 
+@testitem "incomplete circles of a scan are counted, and nothing is left out" setup = [IncompleteRepetitionData] begin
+    @test isnothing(MRSI.incomplete_circles_problem(scan_info(repetition(1))))
+    short = scan_info(repetition(1; short=[(2, 2), (3, 1)]))
+    @test MRSI.incomplete_circles_problem(short) == "2 of its 8 circles lack ADCs (the first has 1 of the 2 it needs)"
+    @test length(short[:headers]) == 14
+    # the averages the scan itself holds count, not the protocol's
+    @test isnothing(MRSI.incomplete_circles_problem(scan_info(repetition(1); averages=2)))
+end
+
 @testitem "incomplete repetition: a circle needs every TI its headers declare" setup = [IncompleteRepetitionData] begin
     # 2 TIs, each 1 ADC of 4 samples carrying half of the 4 FID points
     function interleaved(rep; skip_ti2=())

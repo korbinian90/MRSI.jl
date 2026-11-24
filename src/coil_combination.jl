@@ -168,9 +168,11 @@ end
     prescan_choice_problem(scan_info)
 
 Why the prescan is not the coil reference of a measurement without a reference scan, or `nothing` when it
-is: the measurement has none, or `prescan_reference_problem` finds one.
+is: the measurement has none, it was left out when the measurement was read, or `prescan_reference_problem` finds one.
 """
 function prescan_choice_problem(scan_info::MeasurementInfo)
+    left_out = get(scan_info[:mrsi].general, :prescan_left_out, nothing)
+    isnothing(left_out) || return "the prescan is left out, $left_out"
     haskey(scan_info, :prescan) || return "the measurement has no prescan"
     return prescan_reference_problem(scan_info[:prescan], scan_info[:mrsi])
 end

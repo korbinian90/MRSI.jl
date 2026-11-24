@@ -84,8 +84,8 @@ its `Readout`s in acquisition order. `filename` is the file the readouts' sample
 they hold them. `parameters[:corrections]` lists per scan type what the source corrected, for the provenance record.
 
 The nucleus is detected from the Larmor frequency and the nominal field unless `gyromagnetic_ratio` is given.
-`strict=true` raises where an incomplete repetition or a stated window that does not fit the sampling would be
-warned about.
+`strict=true` raises where an incomplete repetition, a stated window that does not fit the sampling or a prescan
+whose circles lack ADCs (left out otherwise) would be warned about.
 """
 function measurement_info(parameters, readouts; filename=nothing, gyromagnetic_ratio=nothing, strict=false, _...)
     general = Dict{Symbol,Any}(k => v for (k, v) in parameters if k ∉ PER_SCAN_KEYS && k !== :corrections)
@@ -111,6 +111,15 @@ function measurement_info(parameters, readouts; filename=nothing, gyromagnetic_r
         if type in CIRCLE_SCANS
             individual_scan_info[:n_fid] > 0 || error("$type: no FID points after the header fixes")
             individual_scan_info[:radii] = read_radii(scanInfo)
+        end
+        if type == :prescan
+            problem = incomplete_circles_problem(scanInfo)
+            if !isnothing(problem)
+                strict && error("prescan: $problem")
+                @warn "prescan left out, the reconstruction continues without it: $problem"
+                general[:prescan_left_out] = problem
+                continue
+            end
         end
         type == :mrsi && check_stated_kspace_window(scanInfo; strict)
         # after the radii: an incomplete circle still tells its radius

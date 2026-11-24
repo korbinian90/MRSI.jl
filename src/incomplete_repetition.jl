@@ -12,31 +12,15 @@ function protocol_layout(info)
     return n_slots, vcat(calculate_n_circles_per_part(n_slots, n_circles))[1:n_slots]
 end
 
-"""
-    descriptions = apply_incomplete_repetition!(info::ScanInfo; strict=false)
-
-Leave the circles whose ADCs are not all in the headers out of `info[:headers]`, in every
-repetition. If the last repetition lacks circles of the protocol's spherical layout, it is
-dropped when the measurement did not end regularly (`info[:ended_regularly]`), and otherwise kept,
-so that its missing circles reconstruct
-as zeros. A circle that no earlier repetition completed does not count as missing. All of it
-is warned about, with the number of complete circles; `strict=true` raises instead of
-leaving circles out or zero-filling, except for the last repetition after a stop.
-Returns what was done, for the provenance record.
-"""
-function apply_incomplete_repetition!(info::ScanInfo; strict=false)
+# The ADCs of each circle of `info`, keyed (repetition, partition slot, circle): `adcs[k]` present per [TI, average],
+# `n_TI(k)` its TIs, `needed(k)` the ADCs each TI and average needs, `complete(k)` whether it holds them
+function circle_adcs(info::ScanInfo, n_slots, n_ave)
     headers = info[:headers]
-    isempty(headers) && return String[]
-    ended = get(info.general, :ended_regularly, true)
-    type = first(headers).type
-    n_slots, layout = protocol_layout(info)
-    n_ave = max(maximum(h -> h[:ave], headers), haskey(info, :n_averages) ? info[:n_averages] : 1)
     n_TI_max = max(maximum(h -> h[:TI], headers), maximum(h -> h[:n_TI], headers))
     key(h) = (h[:REP], h[:SEG] + n_slots ÷ 2 + 1, h[:circle])
-    report(message) = strict ? error(message) : @warn(message)
 
     first_header = Dict{NTuple{3,Int},Readout}()
-    adcs = Dict{NTuple{3,Int},Matrix{Int}}()   # ADCs present per [TI, average] of each circle
+    adcs = Dict{NTuple{3,Int},Matrix{Int}}()
     for h in headers
         k = key(h)
         haskey(adcs, k) || (adcs[k] = zeros(Int, n_TI_max, n_ave); first_header[k] = h)
@@ -58,6 +42,46 @@ function apply_incomplete_repetition!(info::ScanInfo; strict=false)
         return cld(n_useful, h[:n_adc_points])
     end
     complete(k) = all(>=(needed(k)), adcs[k][1:n_TI(k), :])
+    return (; key, adcs, n_TI, needed, complete)
+end
+
+"""
+    incomplete_circles_problem(info::ScanInfo)
+
+How many circles of a scan lack ADCs for the FID points its parameters state, as text, or `nothing` when none does.
+"""
+function incomplete_circles_problem(info::ScanInfo)
+    headers = info[:headers]
+    isempty(headers) && return nothing
+    (; adcs, n_TI, needed, complete) = circle_adcs(info, info[:n_part], maximum(h -> h[:ave], headers))
+    short = sort!([k for k in keys(adcs) if !complete(k)])
+    isempty(short) && return nothing
+    k = first(short)
+    return "$(length(short)) of its $(length(adcs)) circles lack ADCs " *
+           "(the first has $(minimum(adcs[k][1:n_TI(k), :])) of the $(needed(k)) it needs)"
+end
+
+"""
+    descriptions = apply_incomplete_repetition!(info::ScanInfo; strict=false)
+
+Leave the circles whose ADCs are not all in the headers out of `info[:headers]`, in every
+repetition. If the last repetition lacks circles of the protocol's spherical layout, it is
+dropped when the measurement did not end regularly (`info[:ended_regularly]`), and otherwise kept,
+so that its missing circles reconstruct
+as zeros. A circle that no earlier repetition completed does not count as missing. All of it
+is warned about, with the number of complete circles; `strict=true` raises instead of
+leaving circles out or zero-filling, except for the last repetition after a stop.
+Returns what was done, for the provenance record.
+"""
+function apply_incomplete_repetition!(info::ScanInfo; strict=false)
+    headers = info[:headers]
+    isempty(headers) && return String[]
+    ended = get(info.general, :ended_regularly, true)
+    type = first(headers).type
+    n_slots, layout = protocol_layout(info)
+    n_ave = max(maximum(h -> h[:ave], headers), haskey(info, :n_averages) ? info[:n_averages] : 1)
+    report(message) = strict ? error(message) : @warn(message)
+    (; key, adcs, n_TI, needed, complete) = circle_adcs(info, n_slots, n_ave)
 
     descriptions = String[]
     label(k) = "$(k[2] - n_slots ÷ 2 - 1)/$(k[3]) ($(minimum(adcs[k][1:n_TI(k), :]))/$(needed(k)) ADCs)"

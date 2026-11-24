@@ -182,6 +182,35 @@ end
     @test MRSI.protocol_combines_channels(finer)
 end
 
+@testitem "a prescan whose circles lack ADCs is left out, and an error in strict mode" setup = [ReadoutCopy] begin
+    using MRSITwix
+    using MRSI
+    filename = "$(@__DIR__)/data/test.dat"
+    parameters, readouts = MRSITwix.read_measurement(filename)
+    # no reference scan, and the MRSI readouts again as the prescan
+    scans = filter(r -> r.type != :reference, readouts)
+    append!(scans, [changed(r; type=:prescan) for r in readouts if r.type == :mrsi])
+    for (prescan, mrsi) in (:prescan_n_frequency => :n_frequency, :prescan_n_part => :n_part, :prescan_n_fid => :n_fid,
+                            :prescan_dwelltime => :dwelltime)
+        parameters[prescan] = parameters[mrsi]
+    end
+    complete = MRSI.measurement_info(parameters, scans; filename)
+    @test haskey(complete, :prescan) && isnothing(MRSI.prescan_choice_problem(complete))
+
+    # parameters that state twice the FID points the prescan ADCs hold
+    parameters[:prescan_n_fid] *= 2
+    short = @test_logs (:warn, r"prescan left out, the reconstruction continues without it: \d+ of its \d+ circles lack ADCs") match_mode=:any MRSI.measurement_info(parameters, scans; filename)
+    @test !haskey(short, :prescan)
+    @test occursin("the prescan is left out", MRSI.prescan_choice_problem(short))
+    @test_throws r"prescan: \d+ of its \d+ circles lack ADCs" MRSI.measurement_info(parameters, scans; filename, strict=true)
+
+    # the single channel then passes on uncombined
+    kw = (; do_noise_decorrelation=false, n_compressed_coils=0)
+    passed_on = MRSI.reconstruct_online(short; kw...)[:mrsi][1]
+    @test passed_on == dropdims(MRSI.reconstruct_online(short; kw..., combine=false)[:mrsi][1]; dims=5)
+    @test passed_on != MRSI.reconstruct_online(complete; kw...)[:mrsi][1]
+end
+
 @testitem "reconstruct_online combines the channels as the protocol asks" setup = [CoilReferenceData] begin
     kw = (; do_noise_decorrelation=false, n_compressed_coils=0)
     patref = (:mrsi, :reference)
