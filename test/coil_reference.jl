@@ -175,6 +175,10 @@ end
     @test_logs (:warn, r"announces a reference scan that was not acquired") match_mode=:any reco(measurement(; scans=(:mrsi, :prescan)))
     logs, _ = Test.collect_test_logs(() -> reco(measurement(; scans=(:mrsi, :prescan), general=(; protocol_n_fid_patref=0))))
     @test !any(l -> occursin("not acquired", string(l.message)), logs)
+    # also when the prescan is asked for, and only while the reference scan is missing
+    @test_logs (:warn, r"announces a reference scan that was not acquired") match_mode=:any reco(measurement(; scans=(:mrsi, :prescan)); coil_reference=:prescan)
+    logs, _ = Test.collect_test_logs(() -> reco(measurement(; scans=(:mrsi, :reference, :prescan)); coil_reference=:prescan))
+    @test !any(l -> occursin("not acquired", string(l.message)), logs)
 
     # a finer prescan is its reference as well
     finer = measurement(; scans=(:mrsi, :prescan), general=(; protocol_n_fid_patref=0))

@@ -91,7 +91,7 @@ function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=t
     weight_source = resolved_coil_weight_source(scan_info, combine, coil_weights, coil_reference, get_channel_size(scan_info[:mrsi], kw))
     weight_source === :single_channel &&
         @warn "No reference scan in this measurement: the single channel needs no coil reference and is passed on"
-    weight_source === :prescan && coil_reference === :auto && reference_scan_expected(scan_info) &&
+    weight_source === :prescan && !has_refscan && reference_scan_expected(scan_info) &&
         @warn "The protocol announces a reference scan that was not acquired: the prescan is the coil reference"
 
     refscan = has_refscan ? reconstruct(scan_info[:reference]; i_rep, do_hamming_filter_z, kspace_window, kw...) : nothing
