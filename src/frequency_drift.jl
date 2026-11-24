@@ -39,6 +39,7 @@ Drift in Hz of every drift readout, with the place of each in the acquisition or
 function get_frequency_drift_with_positions(scan_info::MeasurementInfo; freq_drift_precision=2*16384,
         frequency_drift_estimator=FREQUENCY_DRIFT_DEFAULTS.estimator,
         frequency_drift_reference=FREQUENCY_DRIFT_DEFAULTS.reference, kw...)
+    frequency_drift_reference = renamed_reference(frequency_drift_reference)
     check_frequency_drift_option(:frequency_drift_reference, frequency_drift_reference, FREQUENCY_DRIFT_REFERENCES)
     drift = freq_fit_Hz(scan_info; freq_drift_precision, frequency_drift_estimator)
     if frequency_drift_reference === :first_freqdrift_readouts

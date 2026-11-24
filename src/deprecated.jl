@@ -20,6 +20,12 @@ function renamed_scan_types(scans)
     return Dict{Symbol,valtype(scans)}(something(renamed_scan_type(k), k) => v for (k, v) in scans)
 end
 
+function renamed_reference(reference)
+    reference === :first_navigators || return reference
+    Base.depwarn("frequency_drift_reference=:first_navigators is deprecated, use :first_freqdrift_readouts", :renamed_reference)
+    return :first_freqdrift_readouts
+end
+
 function renamed_mode(mode)
     mode === :ice || return mode
     Base.depwarn("do_hamming_filter_z=:ice is deprecated, use :online", :renamed_mode)
@@ -41,10 +47,7 @@ function renamed_options(kw)
         options[:online] = pop!(options, :ice)
     end
     haskey(options, :do_hamming_filter_z) && (options[:do_hamming_filter_z] = renamed_mode(options[:do_hamming_filter_z]))
-    if old_reference
-        Base.depwarn("frequency_drift_reference=:first_navigators is deprecated, use :first_freqdrift_readouts", :renamed_options)
-        options[:frequency_drift_reference] = :first_freqdrift_readouts
-    end
+    old_reference && (options[:frequency_drift_reference] = renamed_reference(options[:frequency_drift_reference]))
     return (; options...)
 end
 

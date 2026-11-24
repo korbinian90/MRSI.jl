@@ -164,6 +164,7 @@ end
         default = MRSI.get_frequency_drift_with_positions(info)
         absolute = MRSI.get_frequency_drift_with_positions(info; frequency_drift_reference=:absolute)
         legacy = MRSI.get_frequency_drift_with_positions(info; frequency_drift_estimator=:channel_peaks, frequency_drift_reference=:absolute)
+        @test (@test_deprecated MRSI.get_frequency_drift_with_positions(info; frequency_drift_reference=:first_navigators)).drift == default.drift
 
         # the defaults: summed power, relative to the first drift readouts
         @test MRSI.FREQUENCY_DRIFT_DEFAULTS == (; correction=:per_circle, estimator=:summed_power, reference=:first_freqdrift_readouts)
