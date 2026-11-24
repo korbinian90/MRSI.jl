@@ -12,31 +12,29 @@ function xml_unescape(s)
     end)
 end
 
-encode(::Type{Int}, value) = [("Long", "", string(Int(value)))]
-encode(::Type{Bool}, value) = [("Long", "", string(Int(value)))]
-encode(::Type{Symbol}, window) = [("Long", "", string(findfirst(==(window), STATED_KSPACE_WINDOWS)))]
-encode(::Type{Float64}, value) = [("Double", "", repr(Float64(value)))]
-encode(::Type{Vector{Float64}}, value) = [("Double", "_$i", repr(Float64(x))) for (i, x) in enumerate(value)]
-encode(::Type{String}, value) = [("String", "", xml_escape(value))]
+encode(::Type{Int}, value) = ("Long", string(Int(value)))
+encode(::Type{Bool}, value) = ("Long", string(Int(value)))
+encode(::Type{Symbol}, window) = ("Long", string(findfirst(==(window), STATED_KSPACE_WINDOWS)))
+encode(::Type{Float64}, value) = ("Double", repr(Float64(value)))
+encode(::Type{String}, value) = ("String", xml_escape(value))
 function encode(::Type{Dict{Symbol,Vector{String}}}, corrections)
     lines = ["$type: $line" for type in SCAN_TYPES for line in get(corrections, type, String[])]
-    return isempty(lines) ? [] : [("String", "", xml_escape(join(lines, '\n')))]
+    return isempty(lines) ? nothing : ("String", xml_escape(join(lines, '\n')))
 end
 
-decode(::Type{Int}, get_value) = parse(Int, strip(get_value("")))
-decode(::Type{Bool}, get_value) = parse(Int, strip(get_value(""))) != 0
-function decode(::Type{Symbol}, get_value)
-    code = parse(Int, strip(get_value("")))
+decode(::Type{Int}, value) = parse(Int, strip(value))
+decode(::Type{Bool}, value) = parse(Int, strip(value)) != 0
+function decode(::Type{Symbol}, value)
+    code = parse(Int, strip(value))
     code in eachindex(STATED_KSPACE_WINDOWS) || error("k-space window $code is none of 1 none, 2 Hamming, 3 Hann")
     return STATED_KSPACE_WINDOWS[code]
 end
-decode(::Type{Float64}, get_value) = parse(Float64, strip(get_value("")))
-decode(::Type{Vector{Float64}}, get_value) = [parse(Float64, strip(get_value("_$i"))) for i in 1:3]
-decode(::Type{String}, get_value) = String(get_value(""))
-function decode(::Type{Dict{Symbol,Vector{String}}}, get_value)
+decode(::Type{Float64}, value) = parse(Float64, strip(value))
+decode(::Type{String}, value) = String(value)
+function decode(::Type{Dict{Symbol,Vector{String}}}, value)
     corrections = Dict{Symbol,Vector{String}}()
     types = Dict(string(type) => type for type in SCAN_TYPES)
-    for line in split(get_value(""), '\n')
+    for line in split(value, '\n')
         name, description = split(line, ": "; limit=2)
         push!(get!(corrections, types[name], String[]), description)
     end
@@ -56,9 +54,10 @@ function header_xml(parameters)
             p.required && error("the measurement parameter $(p.key) ($(p.name)) is required")
             continue
         end
-        for (kind, suffix, text) in encode(p.type, value)
-            push!(entries[kind], "    <userParameter$kind><name>$(p.name)$suffix</name><value>$text</value></userParameter$kind>")
-        end
+        entry = encode(p.type, value)
+        isnothing(entry) && continue
+        kind, text = entry
+        push!(entries[kind], "    <userParameter$kind><name>$(p.name)</name><value>$text</value></userParameter$kind>")
     end
     grid, partitions = parameters[:n_frequency], parameters[:n_part]
     space = "<matrixSize><x>$grid</x><y>$grid</y><z>$partitions</z></matrixSize><fieldOfView_mm>" *
@@ -103,15 +102,12 @@ function header_parameters(xml)
     parameters = Dict{Symbol,Any}()
     for p in SCHEMA_PARAMETERS
         p.key === :schema_version && continue
-        present = haskey(values, p.name) || haskey(values, "$(p.name)_1")
-        if !present
+        if !haskey(values, p.name)
             p.required && error("the MRD header lacks the required parameter $(p.name)")
             parameters[p.key] = nothing
             continue
         end
-        get_value(suffix) = haskey(values, p.name * suffix) ? values[p.name * suffix] :
-                            error("the MRD header lacks $(p.name)$suffix")
-        parameters[p.key] = decode(p.type, get_value)
+        parameters[p.key] = decode(p.type, values[p.name])
     end
     return parameters
 end

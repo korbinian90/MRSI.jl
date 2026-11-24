@@ -3,7 +3,7 @@
 const SCHEMA_VERSION = 1
 
 # Header parameters, written as MRD user parameters. `key` is the parameter `measurement_info` takes; an absent
-# optional parameter is `nothing`. Bool is written as a long 0/1, a Vector{Float64} as three doubles `<name>_1..3`.
+# optional parameter is `nothing`. Bool is written as a long 0/1. The slab geometry is in the acquisition header.
 const SCHEMA_PARAMETERS = (
     (key=:schema_version, name="mrsi_schema_version", type=Int, unit="", required=true,
      meaning="version of this schema"),
@@ -39,12 +39,6 @@ const SCHEMA_PARAMETERS = (
      meaning="receive channels"),
     (key=:n_phase_encoding, name="mrsi_phase_encoding_lines", type=Int, unit="", required=false,
      meaning="phase encoding lines of the protocol, informational"),
-    (key=:position, name="mrsi_position", type=Vector{Float64}, unit="mm", required=true,
-     meaning="slab centre in patient coordinates, ordered (coronal, sagittal, transversal)"),
-    (key=:slice_normal, name="mrsi_slice_normal", type=Vector{Float64}, unit="", required=true,
-     meaning="slab normal, ordered (coronal, sagittal, transversal)"),
-    (key=:in_plane_rotation, name="mrsi_in_plane_rotation", type=Float64, unit="rad", required=true,
-     meaning="in-plane rotation of the slab"),
     (key=:larmor_frequency, name="mrsi_larmor_frequency_hz", type=Int, unit="Hz", required=true,
      meaning="Larmor frequency of the measured nucleus"),
     (key=:nominal_b0, name="mrsi_nominal_b0_t", type=Float64, unit="T", required=true,
@@ -102,6 +96,36 @@ readout_counters(r::Readout) = (
     user_int=(r.kstart..., 0, r.points_per_revolution, 0, 0),
     user_float=(r.n_TI, r.kz..., 0, 0, 0, 0),
 )
+
+# MRD orders patient coordinates (sagittal, coronal, transversal), the measurement parameters (coronal, sagittal,
+# transversal)
+swap_sag_cor(v) = (v[2], v[1], v[3])
+
+"""
+    acquisition_geometry(position, slice_normal, in_plane_rotation)
+
+The geometry fields of the acquisition header for a slab: its centre and its read, phase and slice directions.
+"""
+function acquisition_geometry(position, slice_normal, in_plane_rotation)
+    R = slice_aligned_rotation(slice_normal, in_plane_rotation) # rows: phase, -read, normal
+    return (position=swap_sag_cor(position), read_dir=swap_sag_cor(-R[2, :]), phase_dir=swap_sag_cor(R[1, :]),
+            slice_dir=swap_sag_cor(R[3, :]))
+end
+
+"""
+    slab_geometry(h)
+
+The slab position, normal and in-plane rotation of an acquisition header `h`, the inverse of `acquisition_geometry`.
+"""
+function slab_geometry(h)
+    read, phase, normal = (Float64[swap_sag_cor(getfield(h, f))...] for f in (:read_dir, :phase_dir, :slice_dir))
+    iszero(normal) && error("the MRSI acquisitions carry no slab geometry: their slice direction is 0")
+    basis = slice_basis_rotation(normal)
+    rotation = atan(dot(phase, basis[2, :]), dot(phase, basis[1, :]))
+    isapprox(slice_aligned_rotation(normal, rotation), [phase'; -read'; normal']; atol=1e-4) ||
+        error("the read, phase and slice directions of the MRSI acquisitions are no slab orientation: $read, $phase, $normal")
+    return (position=Float64[swap_sag_cor(h.position)...], slice_normal=normal, in_plane_rotation=rotation)
+end
 
 type_flags(type) = type === :mrsi ? UInt64(0) : UInt64(1) << (Dict(SCAN_FLAGS)[type] - 1)
 flag_set(flags, bit) = flags & (UInt64(1) << (bit - 1)) != 0

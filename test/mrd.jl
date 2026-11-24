@@ -78,6 +78,37 @@ end
     @test prefixed != xml && MRSI.header_parameters(prefixed) == read_back
     parameters[:n_part] = nothing
     @test_throws r"n_part \(mrsi_partitions\) is required" MRSI.header_xml(parameters)
+    # parameters the schema does not know are ignored
+    other = replace(xml, "</userParameters>" => "<userParameterDouble><name>mrsi_position_1</name><value>1.5</value></userParameterDouble></userParameters>")
+    @test MRSI.header_parameters(other) == read_back
+end
+
+@testitem "MRD stream: the slab geometry, through the acquisition header and back" begin
+    using MRSI, LinearAlgebra
+    position = [4.0, -10.5, 17.25]
+    normals = ([0, 0, 1.0], [1.0, 0, 0], [0, 1.0, 0], [0.055334, 0, 0.998468], normalize([0.3, -0.2, 0.9]),
+               normalize([0.7, 0.6, -0.2]), normalize([-0.1, 0.9, 0.4]))
+    for normal in normals, rotation in (0.0, 0.3, -1.2, pi / 2, 3.0)
+        geometry = MRSI.acquisition_geometry(position, normal, rotation)
+        back = MRSI.slab_geometry(map(v -> Float32.(v), geometry)) # stored as float32
+        @test back.position == position
+        @test back.slice_normal ≈ normal atol = 1e-6
+        @test back.in_plane_rotation ≈ rotation atol = 1e-6
+        # the volume runs along -read, phase and slice, centred on the position
+        affine = MRSI.build_patient_affine(Dict(:position => position, :slice_normal => normal, :in_plane_rotation => rotation);
+                                           matrix_size=(4, 4, 3), voxel_size=(1.0, 1.0, 1.0), axis_convention=:lps)
+        @test affine[1:3, 1:3] ≈ hcat(-collect(geometry.read_dir), collect(geometry.phase_dir), collect(geometry.slice_dir))
+        @test affine[1:3, 1:3] * [1.5, 1.5, 1.0] + affine[1:3, 4] ≈ collect(geometry.position)
+    end
+    # a scanner's acquisition header of a tilted slab, and the slab of its protocol
+    scanner = (position=(1.7942574f0, -8.523744f0, 6.318725f0), read_dir=(-1.0f0, -7.290768f-11, -2.6331688f-9),
+               phase_dir=(7.290779f-11, 0.9984679f0, -0.055333994f0), slice_dir=(-2.6331688f-9, 0.055333994f0, 0.9984679f0))
+    slab = MRSI.slab_geometry(scanner)
+    @test slab.position ≈ [-8.52374339264, 1.79425745455, 6.31872524317] atol = 1e-5
+    @test slab.slice_normal ≈ [0.055334, 0.0, 0.998468] atol = 1e-6
+    @test slab.in_plane_rotation ≈ 0 atol = 1e-6
+    @test_throws r"no slab geometry" MRSI.slab_geometry((; scanner..., slice_dir=(0f0, 0f0, 0f0)))
+    @test_throws r"no slab orientation" MRSI.slab_geometry((; scanner..., read_dir=.-scanner.read_dir))
 end
 
 @testitem "MRD stream: other messages are skipped, the end of the measurement is the flag" setup = [MRDStream] begin

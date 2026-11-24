@@ -117,17 +117,18 @@ function read_message(io::IO; lazy=false)
 end
 
 """
-    write_acquisition(io, readout, samples; last=false)
+    write_acquisition(io, readout, samples; last=false, geometry=(;))
 
-One readout as an MRD acquisition message, `last` sets the flag that ends the measurement regularly.
+One readout as an MRD acquisition message, `last` sets the flag that ends the measurement regularly. `geometry` are
+the slab fields of the header, see `acquisition_geometry`.
 """
-function write_acquisition(io::IO, r::Readout, samples::AbstractMatrix{ComplexF32}; last=false)
+function write_acquisition(io::IO, r::Readout, samples::AbstractMatrix{ComplexF32}; last=false, geometry=(;))
     size(samples) == (r.n_samples, r.n_channels) ||
         error("readout $(r.order) has $(size(samples)) samples x channels, its header states $((r.n_samples, r.n_channels))")
     counters = readout_counters(r)
     flags = counters.flags | (last ? UInt64(1) << (LAST_IN_MEASUREMENT - 1) : UInt64(0))
     write(io, htol(MRD_ACQUISITION))
-    write_acquisition_header(io, merge(counters, (; version=ACQUISITION_VERSION, flags, scan_counter=r.order,
+    write_acquisition_header(io, merge(counters, geometry, (; version=ACQUISITION_VERSION, flags, scan_counter=r.order,
         number_of_samples=r.n_samples, available_channels=r.n_channels, active_channels=r.n_channels)))
     write(io, little_endian(convert(Matrix{ComplexF32}, samples)))
 end

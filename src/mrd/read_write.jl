@@ -26,10 +26,11 @@ end
 """
     parameters, readouts = read_stream(io; lazy=false)
 
-The measurement parameters and the readouts of an MRD stream, one message at a time.
+The measurement parameters and the readouts of an MRD stream, one message at a time. The slab geometry is that of
+the first MRSI acquisition.
 """
 function read_stream(io::IO; lazy=false)
-    parameters, readouts, last_in_measurement = nothing, Readout[], false
+    parameters, readouts, last_in_measurement, geometry = nothing, Readout[], false, nothing
     while true
         message = read_message(io; lazy)
         first(message) === :close && break
@@ -40,10 +41,12 @@ function read_stream(io::IO; lazy=false)
             isnothing(parameters) && error("the MRD stream sends an acquisition before its header")
             readout = acquisition_readout(h, length(readouts) + 1, lazy ? StreamData(data) : data)
             isnothing(readout) || push!(readouts, readout)
+            isnothing(geometry) && !isnothing(readout) && readout.type === :mrsi && (geometry = slab_geometry(h))
             last_in_measurement = flag_set(h.flags, LAST_IN_MEASUREMENT)
         end
     end
     isnothing(parameters) && error("the MRD stream has no header")
+    isnothing(geometry) || merge!(parameters, Dict(pairs(geometry)))
     parameters[:ended_regularly] = last_in_measurement
     return parameters, readouts
 end
@@ -52,14 +55,15 @@ end
     write_mrd(io, parameters, readouts, source=nothing)
 
 Write a measurement as an MRD stream: the header, every readout with its samples read from `source` (see
-`read_samples`), and the close message. The last readout is flagged last in measurement when
+`read_samples`) and the slab geometry, and the close message. The last readout is flagged last in measurement when
 `parameters[:ended_regularly]`.
 """
 function write_mrd(io::IO, parameters, readouts, source=nothing)
     write_text(io, MRD_HEADER, header_xml(parameters))
     ended = get(parameters, :ended_regularly, true)
+    geometry = acquisition_geometry(parameters[:position], parameters[:slice_normal], parameters[:in_plane_rotation])
     for (i, r) in enumerate(readouts)
-        write_acquisition(io, r, read_samples(source, r); last=ended && i == lastindex(readouts))
+        write_acquisition(io, r, read_samples(source, r); last=ended && i == lastindex(readouts), geometry)
     end
     write(io, htol(MRD_CLOSE))
     return io

@@ -35,12 +35,19 @@ Counters are 0-based in the stream. Fields not listed are not read.
 | kz of a density-weighted circle | `user_float[1..3]` | sign (1 negative), integer part, fraction in 1e-4, in partitions; integer valued |
 | samples, channels | `number_of_samples`, `active_channels` | samples as complex float32, channel by channel |
 | acquisition order | `scan_counter` | written, not read: the stream order counts |
+| slab geometry | `position`, `read_dir`, `phase_dir`, `slice_dir` | see below; read from the first MRSI readout |
+
+### Slab geometry
+
+The MRD fields in patient coordinates (LPS, mm): `position` is the slab centre, `read_dir`, `phase_dir` and
+`slice_dir` the unit directions of the slab. They give the slab orientation including its in-plane rotation. The
+reconstructed volume's first axis runs along `-read_dir`, its second along `phase_dir`, its third along `slice_dir`;
+the slab centre is the centre of the volume.
 
 ## Header parameters
 
 User parameters of the header XML (`userParameterLong`, `userParameterDouble`, `userParameterString`), all required
-unless marked optional. A boolean is a long 0 or 1. A vector is three doubles named `<name>_1`, `<name>_2`, `<name>_3`.
-Doubles are written so that they read back to the same value.
+unless marked optional. A boolean is a long 0 or 1. Doubles are written so that they read back to the same value.
 
 | name | type | unit | meaning |
 |---|---|---|---|
@@ -61,9 +68,6 @@ Doubles are written so that they read back to the same value.
 | `mrsi_fov_slice_mm` | double | mm | slab thickness |
 | `mrsi_channels` | long | | receive channels |
 | `mrsi_phase_encoding_lines` | long | | optional: phase encoding lines of the protocol, informational |
-| `mrsi_position` | 3 doubles | mm | slab centre in patient coordinates, ordered (coronal, sagittal, transversal) |
-| `mrsi_slice_normal` | 3 doubles | | slab normal, ordered (coronal, sagittal, transversal) |
-| `mrsi_in_plane_rotation` | double | rad | in-plane rotation of the slab |
 | `mrsi_larmor_frequency_hz` | long | Hz | Larmor frequency of the measured nucleus |
 | `mrsi_nominal_b0_t` | double | T | nominal field strength; with the Larmor frequency it gives the nucleus |
 | `mrsi_averages` | long | | averages the protocol states |
