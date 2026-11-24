@@ -83,6 +83,30 @@ end
     @test MRSI.header_parameters(other) == read_back
 end
 
+@testitem "MRD stream: an oblique slab reconstructs within the float32 rounding of its geometry" setup = [MRDStream] begin
+    using MRSITwix
+    parameters, readouts = MRSITwix.read_measurement(file)
+    parameters[:position], parameters[:slice_normal], parameters[:in_plane_rotation] = [100.1, -3.3, 7.7], [0.3, -0.2, 0.9] / sqrt(0.94), 0.3
+    raw = MRSI.measurement_info(parameters, readouts; filename=file)
+    mrd = joinpath(mktempdir(), "oblique.mrd")
+    open(source -> open(io -> MRSI.write_mrd(io, parameters, readouts, source), mrd, "w"), file)
+    stream = MRSI.read_mrd(mrd)
+    @test stream[:position] != raw[:position]
+    @test stream[:position] ≈ raw[:position] rtol = 1e-7
+    a, b = reconstruct_online(stream), reconstruct_online(raw)
+    # outputs are arrays or vectors of arrays (one per repetition)
+    close(x, y) = x isa AbstractArray{<:Number} ? size(x) == size(y) && (isempty(y) || maximum(abs, x - y) <= 1e-5 * maximum(abs, y)) :
+                  x isa AbstractVector ? length(x) == length(y) && all(close.(x, y)) : x == y
+    @test keys(a) == keys(b)
+    @test all(k -> close(a[k], b[k]), keys(b))
+    # a stream without readouts has no geometry; any readout carries it
+    parameters_read, _ = MRSI.read_stream(seekstart(MRSI.write_mrd(IOBuffer(), parameters, readouts[1:0])))
+    @test !haskey(parameters_read, :position)
+    reference_only = filter(r -> r.type !== :mrsi, readouts)
+    parameters_read, _ = open(source -> MRSI.read_stream(seekstart(MRSI.write_mrd(IOBuffer(), parameters, reference_only, source))), file)
+    @test parameters_read[:position] ≈ parameters[:position] rtol = 1e-7
+end
+
 @testitem "MRD stream: the slab geometry, through the acquisition header and back" begin
     using MRSI, LinearAlgebra
     position = [4.0, -10.5, 17.25]

@@ -119,11 +119,11 @@ The slab position, normal and in-plane rotation of an acquisition header `h`, th
 """
 function slab_geometry(h)
     read, phase, normal = (Float64[swap_sag_cor(getfield(h, f))...] for f in (:read_dir, :phase_dir, :slice_dir))
-    iszero(normal) && error("the MRSI acquisitions carry no slab geometry: their slice direction is 0")
+    iszero(normal) && error("the acquisitions carry no slab geometry: their slice direction is 0")
     basis = slice_basis_rotation(normal)
     rotation = atan(dot(phase, basis[2, :]), dot(phase, basis[1, :]))
     isapprox(slice_aligned_rotation(normal, rotation), [phase'; -read'; normal']; atol=1e-4) ||
-        error("the read, phase and slice directions of the MRSI acquisitions are no slab orientation: $read, $phase, $normal")
+        error("the read, phase and slice directions of the acquisitions are no slab orientation: $read, $phase, $normal")
     return (position=Float64[swap_sag_cor(h.position)...], slice_normal=normal, in_plane_rotation=rotation)
 end
 

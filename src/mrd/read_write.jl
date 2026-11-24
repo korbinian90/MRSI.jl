@@ -27,7 +27,7 @@ end
     parameters, readouts = read_stream(io; lazy=false)
 
 The measurement parameters and the readouts of an MRD stream, one message at a time. The slab geometry is that of
-the first MRSI acquisition.
+the first readout.
 """
 function read_stream(io::IO; lazy=false)
     parameters, readouts, last_in_measurement, geometry = nothing, Readout[], false, nothing
@@ -41,7 +41,7 @@ function read_stream(io::IO; lazy=false)
             isnothing(parameters) && error("the MRD stream sends an acquisition before its header")
             readout = acquisition_readout(h, length(readouts) + 1, lazy ? StreamData(data) : data)
             isnothing(readout) || push!(readouts, readout)
-            isnothing(geometry) && !isnothing(readout) && readout.type === :mrsi && (geometry = slab_geometry(h))
+            isnothing(geometry) && !isnothing(readout) && (geometry = slab_geometry(h))
             last_in_measurement = flag_set(h.flags, LAST_IN_MEASUREMENT)
         end
     end

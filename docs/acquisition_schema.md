@@ -35,14 +35,15 @@ Counters are 0-based in the stream. Fields not listed are not read.
 | kz of a density-weighted circle | `user_float[1..3]` | sign (1 negative), integer part, fraction in 1e-4, in partitions; integer valued |
 | samples, channels | `number_of_samples`, `active_channels` | samples as complex float32, channel by channel |
 | acquisition order | `scan_counter` | written, not read: the stream order counts |
-| slab geometry | `position`, `read_dir`, `phase_dir`, `slice_dir` | see below; read from the first MRSI readout |
+| slab geometry | `position`, `read_dir`, `phase_dir`, `slice_dir` | see below; written to every readout, read from the first |
 
 ### Slab geometry
 
 The MRD fields in patient coordinates (LPS, mm): `position` is the slab centre, `read_dir`, `phase_dir` and
 `slice_dir` the unit directions of the slab. They give the slab orientation including its in-plane rotation. The
 reconstructed volume's first axis runs along `-read_dir`, its second along `phase_dir`, its third along `slice_dir`;
-the slab centre is the centre of the volume.
+the slab centre is the centre of the volume. The fields are float32: a stream reconstructs as its raw file within the
+float32 rounding of the geometry, identically where the geometry is a float32 value.
 
 ## Header parameters
 
