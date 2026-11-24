@@ -208,7 +208,7 @@ function create_general_dict_from_twix(twix)
         :protocol_n_fid_patref => twix["Meas"]["alICEProgramPara"][8], # a patref is expected when it is not 0
         :vec_size => twix["MeasYaps"]["sSpecPara"]["lVectorSize"],
         :n_compressed_coils => twix["Meas"]["alICEProgramPara"][10],
-        # ICE protocol flags — inverted logic mirroring the ICE protocol configuration.
+        # ICE protocol flags, inverted logic as in the on-scanner reconstruction.
         # Julia is 1-indexed so [13]/[14]/[15] correspond to ICE's [12]/[13]/[14].
         # Used by reconstruct_like_ICE to default kwargs to the protocol's intent.
         :protocol_do_freq_offset_correction => twix["Meas"]["alICEProgramPara"][13] == 0,

@@ -32,6 +32,8 @@ All dependencies install automatically.
 
 There are no releases yet, so this tracks the `main` branch. `pkg> update MRSI` moves to the newest commit on it.
 
+Third-party code is acknowledged in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
 ## Quick Start
 
 It is recommended to use [Julia with VS Code](https://code.visualstudio.com/docs/languages/julia#_getting-started).
