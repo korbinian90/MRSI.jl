@@ -24,12 +24,13 @@ function read_samples(io, d::StreamData, r::Readout)
 end
 
 """
-    parameters, readouts = read_stream(io; lazy=false)
+    parameters, readouts = read_stream(io; lazy=false, spill=nothing, on_readout=nothing)
 
 The measurement parameters and the readouts of an MRD stream, one message at a time. The slab geometry is that of
-the first readout.
+the first readout. The samples stay in `io` with `lazy`, go to the end of the file `spill` where one is given, and
+are read into memory otherwise. `on_readout(readouts, samples, parameters)` is called after each readout is added.
 """
-function read_stream(io::IO; lazy=false)
+function read_stream(io::IO; lazy=false, spill=nothing, on_readout=nothing)
     parameters, readouts, last_in_measurement, geometry = nothing, Readout[], false, nothing
     while true
         message = read_message(io; lazy)
@@ -39,16 +40,24 @@ function read_stream(io::IO; lazy=false)
         elseif first(message) === :acquisition
             _, h, data = message
             isnothing(parameters) && error("the MRD stream sends an acquisition before its header")
-            readout = acquisition_readout(h, length(readouts) + 1, lazy ? StreamData(data) : data)
-            isnothing(readout) || push!(readouts, readout)
-            isnothing(geometry) && !isnothing(readout) && (geometry = slab_geometry(h))
+            readout = acquisition_readout(h, length(readouts) + 1, lazy ? StreamData(data) : spilled(spill, data))
             last_in_measurement = flag_set(h.flags, LAST_IN_MEASUREMENT)
+            isnothing(readout) && continue
+            push!(readouts, readout)
+            isnothing(geometry) && (geometry = slab_geometry(h); merge!(parameters, Dict(pairs(geometry))))
+            isnothing(on_readout) || on_readout(readouts, data, parameters)
         end
     end
     isnothing(parameters) && error("the MRD stream has no header")
-    isnothing(geometry) || merge!(parameters, Dict(pairs(geometry)))
     parameters[:ended_regularly] = last_in_measurement
     return parameters, readouts
+end
+
+spilled(::Nothing, data) = data
+function spilled(spill::IO, data)
+    position = Int(Base.position(spill))
+    write(spill, little_endian(data))
+    return StreamData(position)
 end
 
 """
