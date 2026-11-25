@@ -9,7 +9,7 @@ Coil combine is performed automatically for AC datasets. Set `combine=true` (def
 Set `ref_point_for_combine=5` (default) to choose the reference point for coil combination.
 Set `coil_weights` to the result of `coil_combine_weights(refscan)` to combine with those instead of deriving new ones from the patrefscan.
 Set `coil_reference=:auto` (default) to take the coil reference as ICE does: the patrefscan, else the PATREFANDIMASCAN at FID point 2 brought onto the MRSI grid (see `prescan_coil_reference`), else a single channel is passed on unchanged, and several channels without a reference are an error. `:refscan` and `:prescan` insist on one of them.
-Set `combine_method=:musical` (default) for sensitivity-corrected MUSICAL, or `:phase_only` to apply only the refscan phase (`|weights|=1`) — matches `MRSI_Reconstruction.m` single-channel "Phase VC" branch.
+Set `combine_method=:musical` (default) for sensitivity-corrected MUSICAL, or `:phase_only` to apply only the refscan phase (`|weights|=1`), which matches the MATLAB reference `MRSI_Reconstruction.m` single-channel "Phase VC" branch.
 Set `ice=false` (default) to read radii for density compensation from headers, or `true` to use calculated radii.
 Set `old_headers=:auto` (default) to detect the header layout from the data; `false` forces the newer layout, `true` the older one with part and circle stored in LIN.
 Set `strict=false` (default) to leave out circles the acquisition did not finish and to zero-fill an incomplete last repetition, with a warning; `true` raises instead. A last repetition of a measurement that did not end regularly (stopped, failed or cut) is dropped with a warning either way.
@@ -243,7 +243,7 @@ function reconstruct_uncombined(scan_info::MeasurementInfo; scans=[:ONLINE, :PAT
     return reco_scans
 end
 
-# The prescan goes to FIRE without the Hamming windows; they only shape the MRSI data.
+# The prescan goes to FIRE without the Hamming windows, as on the scanner; they only shape the MRSI data.
 unfiltered_prescan_kw(kw) = merge(kw, Dict{Symbol,Any}(:do_hamming_filter => false, :do_hamming_filter_z => false))
 
 reconstruct_like_ICE(f::AbstractString; kw...) = reconstruct_like_ICE(MRSI.read_scan_info(f; kw...); kw...)
@@ -251,8 +251,8 @@ function reconstruct_like_ICE(scan_info::MeasurementInfo; ice=true, prescan=true
         provenance=nothing, hash_input=false, larmor_frequency=nothing, kw...)
     override_larmor_frequency!(scan_info, larmor_frequency)
     # DAT protocol as default; caller can still override by passing the kwarg.
-    # Mirrors ICE's `m_b*Correction = !alICEProgramPara[N]`
-    # but only when the caller hasn't expressed a preference. Julia 1-indexed
+    # Mirrors the on-scanner reconstruction (each correction is on when its
+    # `alICEProgramPara[N]` flag is 0), but only when the caller hasn't expressed a preference. Julia 1-indexed
     # [13..15] = ICE 0-indexed [12..14]: freq_offset, freq_drift, grad_delay.
     # Without these defaults, Julia's :per_TI default ran drift fits on DATs
     # where ICE has drift disabled — see feedback_ice_julia_bisection_strategy.
@@ -497,7 +497,7 @@ reconstruct_like_MATLAB_full(f::AbstractString; old_headers=:auto, kw...) =
 """
     reconstruct_like_MATLAB_full(file; ref_point_for_combine=4, do_hamming_filter_z=:matlab, combine_method=nothing, final_scale=1.0e5, fov_shift_rotation=:matlab_legacy, kspace_window=:hamming, ...)
 
-Reconstruct using defaults that match the full Part1 `MRSI_Reconstruction.m`
+Reconstruct using defaults that match the full Part1 of the MATLAB reference `MRSI_Reconstruction.m`
 output (the pipeline that produces `CombinedCSI.mat`), which windows with Hamming
 whatever the protocol states.
 

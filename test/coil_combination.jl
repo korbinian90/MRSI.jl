@@ -56,7 +56,7 @@ end
         @test resample_matrix(n_in, 8, position_in_plane, no_window) * cispi.(2s .* pos(n_in)) ≈ cispi.(2s .* pos(8))
     end
 
-    # ICE's matrix, as used on the scanner: a frequency pair has weight 2, the band edge 2s == n_in weight 1
+    # ICE's matrix, transcribed from the on-scanner reconstruction: a frequency pair has weight 2, the band edge 2s == n_in weight 1
     ice_window(s, n) = 0.54 + 0.46 * cos(2pi * s / n)
     function ice_resample(n_in, n_out)
         return [(ice_window(0, n_out) + sum((2s == n_in ? 1.0 : 2.0) * ice_window(s, n_out) *
@@ -80,7 +80,7 @@ end
         end
         return fft_slice_dim(cropped; dims=1)
     end
-    # ICE's z window of the frequency pair -+s of an n grid
+    # ICE's z window of the frequency pair -+s of an n grid in the on-scanner reconstruction
     ice_window_z(s, n) = n == 1 ? 1.0 : 0.54 + 0.46 * cos(2pi * (-0.5 + (n ÷ 2 + s) / (n - 1)))
     for p_in in (8, 9, 63), p_out in filter(p -> p <= p_in, (1, 3, 5, 7, 9))
         # a signal band-limited to the output partitions comes out exactly

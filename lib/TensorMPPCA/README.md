@@ -15,7 +15,7 @@ licensed, does not depend on this package and does not load it.
 
 ```julia
 using Pkg
-Pkg.add(url="git@github.com:korbinian90/MRSI.jl.git", subdir="lib/TensorMPPCA")
+Pkg.add(url="https://github.com/korbinian90/MRSI.jl", subdir="lib/TensorMPPCA")
 ```
 
 Loading it next to MRSI switches the denoising on (Julia 1.9 or newer):

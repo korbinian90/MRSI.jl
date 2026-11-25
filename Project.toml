@@ -1,6 +1,6 @@
 name = "MRSI"
 uuid = "b8bc1fa0-d22f-41bb-a8bc-234403704bc7"
-authors = ["Korbinian Eckstein korbinian90@gmail.com"]
+authors = ["Korbinian Eckstein <korbinian90@gmail.com>"]
 version = "0.1.0"
 
 [deps]
@@ -24,7 +24,12 @@ TensorMPPCA = "a9e48835-2318-40d8-97c9-26a26ad1ebbc"
 MRSITensorMPPCAExt = "TensorMPPCA"
 
 [compat]
+FFTW = "1.9"
 ImageFiltering = "0.7.8"
+Memoization = "0.2"
+PaddedViews = "0.5"
+ProgressMeter = "1.10"
+Rotations = "1.7"
 Statistics = "1.8"
 TensorMPPCA = "0.1"
 julia = "1.8"
