@@ -68,6 +68,10 @@ twix["Meas"]["alICEProgramPara"][20] # 1-based indexing in julia, corresponds to
 # a DAT file as an MRD stream file; the core reconstructs that without MRSITwix
 convert_to_mrd(dat_file, "path-to-file/file.mrd")
 image = reconstruct(read_mrd("path-to-file/file.mrd"))
+
+# an MRD stream while it arrives (a socket, a pipe): the same result as reconstruct_online(read_mrd(io)),
+# with the work done during the scan where the data allows
+reco = reconstruct_stream(io)
 ```
 
 Saving to NIfTI
