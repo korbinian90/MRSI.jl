@@ -115,6 +115,10 @@ spectra = MRSI.fftshift(MRSI.fft(csi, 4), 4)
 The ppm axis is built assuming the carrier sits on the HDO water line at 4.8 ppm.
 Adjust that reference in the script if your protocol places it elsewhere.
 
+The amplitudes are in units of the noise standard deviation of the noise prescan
+(NOISADJSCAN), as in the scanner (ICE) reconstruction. `do_noise_decorrelation=false`
+keeps raw ADC units.
+
 Two things are handled automatically and need no flags:
 
 - **The nucleus.** The gyromagnetic ratio is detected from the larmor frequency

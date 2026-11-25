@@ -47,15 +47,23 @@ end
 
 @testitem "plan: the 2H route is 2H whatever the caller asks" setup = [PlanData] begin
     info = read_scan_info(datfile)
-    plan = reconstruction_plan(:deuterium, info; combine=true, lipid_decon=:L2,
-                               do_noise_decorrelation=true)
+    plan = reconstruction_plan(:deuterium, info; combine=true, lipid_decon=:L2)
 
-    # the deuterium path bypasses the prescans entirely, so these cannot be turned on
     @test plan.combine == false
     @test isnothing(plan.lipid_decon)
-    @test plan.do_noise_decorrelation == false
     @test isnothing(plan.frequency_drift_correction)
     @test plan.ice == true                      # the 2H default, unlike the 1H path
+end
+
+@testitem "plan: the 2H route noise-decorrelates as ICE does" setup = [PlanData] begin
+    info = read_scan_info(datfile)
+    @test haskey(info, :NOISADJSCAN)
+    @test reconstruction_plan(:deuterium, info).do_noise_decorrelation == true
+    @test reconstruction_plan(:deuterium, info; do_noise_decorrelation=false).do_noise_decorrelation == false
+    @test reconstruction_plan(:deuterium, info).n_compressed_coils == info[:n_compressed_coils]
+
+    online_only = MRSI.MeasurementInfo(Dict(:ONLINE => info[:ONLINE]))
+    @test reconstruction_plan(:deuterium, online_only).do_noise_decorrelation == false
 end
 
 @testitem "plan: density weighting overrides the apodization options" setup = [PlanData] begin

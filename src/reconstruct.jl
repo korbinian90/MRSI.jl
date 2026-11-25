@@ -352,7 +352,9 @@ protocol, see `is_density_weighted`) are dispatched to
   the protocol switches it off, as ICE does. `[0,0,0]` disables it; pass a complex
   vector to apply your own.
 - `do_freq_cor=true` (default) applies the frequency-offset correction;
-- Noise decorrelation and coil compression are skipped (single channel).
+- `do_noise_decorrelation=:auto` (default) noise-decorrelates with the NOISADJSCAN where the
+  measurement has one, and `n_compressed_coils=:from_dat` compresses as the protocol asks, both
+  as in ICE; see `reconstruct`.
 - `denoise=false` (default) leaves the reconstruction untouched, which is what
   keeps this path numerically identical to the ICE pipeline. `denoise=true`
   applies tensor MP-PCA with the settings of the MATLAB reference MRSI_Reconstruction.m
@@ -370,6 +372,8 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
         gradient_delay = nothing,
         ice = true,
         do_freq_cor = true,
+        n_compressed_coils = :from_dat,
+        do_noise_decorrelation = :auto,
         zero_fill = false,
         denoise = false,
         provenance = nothing,
@@ -395,13 +399,12 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
         gradient_delay_us = scan_info[:protocol_do_grad_delay_correction] ? GRADIENT_DELAY_US : NO_GRADIENT_DELAY_US
     end
 
-    # Single 2H channel + no PHASCOR: coil compression / noise decorrelation and
-    # frequency-drift correction are prescan-path (handle_prescans) options that do
-    # not apply here. Rather than expose dead knobs, this function bypasses that path
-    # and forces the off-states directly: identity channel mixing and
-    # frequency_drift=nothing.
-    shared = (; do_fov_shift=true, do_freq_cor, gradient_delay_us,
-              channel_mixing_matrix=I(main_scan[:n_channels]), frequency_drift=nothing)
+    # Noise decorrelation and coil compression as on the 1H path, and as ICE applies them
+    # to every nucleus. No PHASCOR, so no frequency drift correction.
+    channel_mixing_matrix = get(kw, :channel_mixing_matrix) do
+        coil_compression_and_noise_decorrelation(scan_info, n_compressed_coils, do_noise_decorrelation)
+    end
+    shared = (; do_fov_shift=true, do_freq_cor, gradient_delay_us, channel_mixing_matrix, frequency_drift=nothing)
 
     is_dw = density_weighted === :auto ? is_density_weighted(main_scan) : Bool(density_weighted)
     if is_dw
@@ -430,12 +433,15 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
 
     if !isnothing(provenance)
         plan = with_denoise_options(
-            reconstruction_plan(:deuterium, scan_info; ice, do_freq_cor,
+            reconstruction_plan(:deuterium, scan_info; ice, do_freq_cor, do_noise_decorrelation,
+                data_channels=get_channel_size(main_scan, shared),
                 gradient_delay_us, zero_fill, density_weighted=is_dw, kw...),
             denoise_provenance(csi_list, denoise))
         kw_call = merge((; ice, do_freq_cor, gradient_delay_us, zero_fill, denoise),
                         gyromagnetic_ratio === :auto ? (;) : (; gyromagnetic_ratio),
                         density_weighted === :auto ? (;) : (; density_weighted),
+                        n_compressed_coils === :from_dat ? (;) : (; n_compressed_coils),
+                        do_noise_decorrelation === :auto ? (;) : (; do_noise_decorrelation),
                         NamedTuple(kw))
         write_provenance(provenance, deuterium_provenance(plan, scan_info, csi_list;
             call=reproduce_block("reconstruct_deuterium", scan_info[:filename], kw_call),

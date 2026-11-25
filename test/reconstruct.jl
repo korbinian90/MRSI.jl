@@ -155,6 +155,47 @@ end
     @test_throws ArgumentError MRSI.coil_compression_and_noise_decorrelation(scan_info, :from_dat, true)
 end
 
+@testitem "noise decorrelation divides one channel by the noise sigma, as ICE does" begin
+    # one ADC: 4 points read_adc drops, 18 points before point 19, then noise of magnitude m
+    m, n_noise = 2.0f0, 1000
+    adc = vcat(fill(ComplexF32(1e3), 4 + 18), [m * cis(Float32(2pi * k / 7)) for k in 1:n_noise])
+    file = tempname()
+    write(file, adc)
+    noise = MRSI.ScanInfo(Dict{Symbol,Any}(:filename => file, :n_channels => 1),
+                          Dict{Symbol,Any}(:headers => [(; data_position=(0, length(adc)))]))
+    general = Dict{Symbol,Any}(:n_channels => 1, :n_compressed_coils => 1)
+    scan_info = MRSI.MeasurementInfo(Dict(:ONLINE => MRSI.ScanInfo(general, Dict{Symbol,Any}()), :NOISADJSCAN => noise))
+
+    # sigma^2 = 0.5 * mean |n|^2 from point 19
+    @test only(MRSI.coil_compression_and_noise_decorrelation(scan_info)) ≈ sqrt(2) / m rtol = 1e-6
+    rm(file)
+end
+
+@testitem "reconstruct_deuterium noise-decorrelates as ICE does" begin
+    file = "$(@__DIR__)/data/test.dat"
+    info = MRSI.read_scan_info(file)
+    noise = MRSI.read_flat(info[:NOISADJSCAN])[19:end, :]
+    @test size(noise, 2) == 1
+    sigma = sqrt(0.5 * sum(abs2, ComplexF64.(noise)) / length(noise))
+
+    decorrelated = MRSI.reconstruct_deuterium(file)[:ONLINE][1]
+    plain = MRSI.reconstruct_deuterium(file; do_noise_decorrelation=false)[:ONLINE][1]
+    @test decorrelated ≈ plain / sigma rtol = 1e-5
+    @test MRSI.reconstruct_deuterium(file; channel_mixing_matrix=channel_mixing_matrix(file))[:ONLINE][1] == decorrelated
+
+    # the record names the channels the reconstruction kept, not the 0 that switches compression off
+    record = tempname() * ".json"
+    MRSI.reconstruct_deuterium(file; n_compressed_coils=0, provenance=record)
+    json = read(record, String)
+    @test occursin("from the NOISADJSCAN", json)
+    @test !occursin("compressed to 0", json)
+    rm(record)
+
+    # without a NOISADJSCAN it warns and skips, as ICE does
+    online_only = MRSI.MeasurementInfo(Dict(:ONLINE => info[:ONLINE]))
+    @test (@test_logs (:warn, r"No NOISADJSCAN") match_mode = :any MRSI.reconstruct_deuterium(online_only)[:ONLINE][1]) == plain
+end
+
 @testitem "plan: noise decorrelation follows the NOISADJSCAN unless asked for" begin
     @test MRSI.applies_noise_decorrelation(:auto, true)
     @test !MRSI.applies_noise_decorrelation(:auto, false)
