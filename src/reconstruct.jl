@@ -11,7 +11,7 @@ Coil combine is performed automatically for AC datasets. Set `combine=true` (def
 Set `ref_point_for_combine=5` (default) to choose the reference point for coil combination.
 Set `coil_weights` to the result of `coil_combine_weights(refscan)` to combine with those instead of deriving new ones from the reference scan.
 Set `coil_reference=:auto` (default) to take the coil reference as the online reconstruction does: the reference scan, else the prescan at FID point 2 brought onto the MRSI grid (see `prescan_coil_reference`), else a single channel is passed on unchanged, and several channels without a reference are an error. `:refscan` and `:prescan` insist on one of them.
-Set `combine_method=:musical` (default) for sensitivity-corrected MUSICAL, or `:phase_only` to apply only the refscan phase (`|weights|=1`) — matches `MRSI_Reconstruction.m` single-channel "Phase VC" branch.
+Set `combine_method=:musical` (default) for sensitivity-corrected MUSICAL, or `:phase_only` to apply only the refscan phase (`|weights|=1`), which matches the MATLAB reference `MRSI_Reconstruction.m` single-channel "Phase VC" branch.
 Set `online=false` (default) to read radii for density compensation from headers, or `true` to use calculated radii.
 Set `old_headers=:auto` (default) to detect the header layout from the data; `false` forces the newer layout, `true` the older one with part and circle stored in LIN.
 Set `strict=false` (default) to leave out circles the acquisition did not finish and to zero-fill an incomplete last repetition, with a warning; `true` raises instead. A last repetition of a measurement that did not end regularly (stopped, failed or cut) is dropped with a warning either way.
@@ -246,7 +246,7 @@ function reconstruct_uncombined(scan_info::MeasurementInfo; scans=[:mrsi, :refer
     return reco_scans
 end
 
-# The prescan goes to FIRE without the Hamming windows; they only shape the MRSI data.
+# The prescan goes to FIRE without the Hamming windows, as on the scanner; they only shape the MRSI data.
 unfiltered_prescan_kw(kw) = merge(kw, Dict{Symbol,Any}(:do_hamming_filter => false, :do_hamming_filter_z => false))
 
 function reconstruct_online(scan_info::MeasurementInfo; online=true, prescan=true,
@@ -353,7 +353,9 @@ protocol, see `is_density_weighted`) are dispatched to
   the protocol switches it off, as the online reconstruction does. `[0,0,0]` disables it; pass a complex
   vector to apply your own.
 - `do_freq_cor=true` (default) applies the frequency-offset correction;
-- Noise decorrelation and coil compression are skipped (single channel).
+- `do_noise_decorrelation=:auto` (default) noise-decorrelates with the noise scan where the
+  measurement has one, and `n_compressed_coils=:from_dat` compresses as the protocol asks, both
+  as the online reconstruction does; see `reconstruct`.
 - `denoise=false` (default) leaves the reconstruction untouched, which is what
   keeps this path numerically identical to the online reconstruction. `denoise=true`
   applies tensor MP-PCA with the settings of the MATLAB reference MRSI_Reconstruction.m
@@ -368,6 +370,8 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
         gradient_delay = nothing,
         online = true,
         do_freq_cor = true,
+        n_compressed_coils = :from_dat,
+        do_noise_decorrelation = :auto,
         zero_fill = false,
         denoise = false,
         provenance = nothing,
@@ -394,13 +398,12 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
         gradient_delay_us = scan_info[:protocol_do_grad_delay_correction] ? GRADIENT_DELAY_US : NO_GRADIENT_DELAY_US
     end
 
-    # Single 2H channel + no drift readouts: coil compression / noise decorrelation and
-    # frequency-drift correction are prescan-path (handle_prescans) options that do
-    # not apply here. Rather than expose dead knobs, this function bypasses that path
-    # and forces the off-states directly: identity channel mixing and
-    # frequency_drift=nothing.
-    shared = (; do_fov_shift=true, do_freq_cor, gradient_delay_us,
-              channel_mixing_matrix=I(main_scan[:n_channels]), frequency_drift=nothing)
+    # Noise decorrelation and coil compression as on the 1H path, and as the online reconstruction applies them
+    # to every nucleus. No drift readouts, so no frequency drift correction.
+    channel_mixing_matrix = get(kw, :channel_mixing_matrix) do
+        coil_compression_and_noise_decorrelation(scan_info, n_compressed_coils, do_noise_decorrelation)
+    end
+    shared = (; do_fov_shift=true, do_freq_cor, gradient_delay_us, channel_mixing_matrix, frequency_drift=nothing)
 
     is_dw = density_weighted === :auto ? is_density_weighted(main_scan) : Bool(density_weighted)
     if is_dw
@@ -429,12 +432,15 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
 
     if !isnothing(provenance)
         plan = with_denoise_options(
-            reconstruction_plan(:deuterium, scan_info; online, do_freq_cor,
+            reconstruction_plan(:deuterium, scan_info; online, do_freq_cor, do_noise_decorrelation,
+                data_channels=get_channel_size(main_scan, shared),
                 gradient_delay_us, zero_fill, density_weighted=is_dw, kw...),
             denoise_provenance(csi_list, denoise))
         kw_call = merge((; online, do_freq_cor, gradient_delay_us, zero_fill, denoise),
                         gyromagnetic_ratio === :auto ? (;) : (; gyromagnetic_ratio),
                         density_weighted === :auto ? (;) : (; density_weighted),
+                        n_compressed_coils === :from_dat ? (;) : (; n_compressed_coils),
+                        do_noise_decorrelation === :auto ? (;) : (; do_noise_decorrelation),
                         NamedTuple(kw))
         write_provenance(provenance, deuterium_provenance(plan, scan_info, csi_list;
             call=reproduce_block("reconstruct_deuterium", scan_info[:filename], kw_call),
@@ -491,7 +497,7 @@ end
 """
     reconstruct_like_MATLAB_full(scan_info;ref_point_for_combine=4, do_hamming_filter_z=:matlab, combine_method=nothing, final_scale=1.0e5, fov_shift_rotation=:matlab_legacy, kspace_window=:hamming, ...)
 
-Reconstruct using defaults that match the full Part1 `MRSI_Reconstruction.m`
+Reconstruct using defaults that match the full Part1 of the MATLAB reference `MRSI_Reconstruction.m`
 output (the pipeline that produces `CombinedCSI.mat`), which windows with Hamming
 whatever the protocol states.
 

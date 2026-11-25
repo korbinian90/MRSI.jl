@@ -7,7 +7,7 @@ reference scan alone, so they can be computed once and reused: a water reference
 can combine a metabolite scan measured without one of its own.
 
 The normalisation belongs to applying the weights, not to deriving them, so what
-comes back is the plain `conj(refscan_pt)`. That is the same array
+comes back is the plain `conj(refscan_pt)`. That is the same array the MATLAB reference pipeline's
 `MRSI_Reconstruction.m` stores as `weights.Data` in `WaterReference.mat`, so the
 two pipelines can read and write each other's weights. Note it uses FID point 4
 (`ref_point_for_combine=4`), while the default here is the online reconstruction's point 5.
@@ -15,9 +15,9 @@ two pipelines can read and write each other's weights. Note it uses FID point 4
 `combine_method`:
 - `:musical` (default): sensitivity-corrected MUSICAL, `data * conj(refscan_pt) / sum_c |refscan_pt|^2`.
 - `:phase_only`: weights normalized to unit magnitude before combining, `data * exp(-i*phase(refscan_pt))`,
-  then scaled by `1/n_channels`. Matches `MRSI_Reconstruction.m:966-970` "Phase VC" branch which
+  then scaled by `1/n_channels`. Matches the "Phase VC" branch of the MATLAB reference `MRSI_Reconstruction.m`, which
   fires for single-channel acquisitions (volume-coil scans). Reproduces a `CombinedCSI.mat`
-  written by the full MATLAB pipeline only when the dataset has `n_channels == 1`.
+  written by the MATLAB reference pipeline only when the dataset has `n_channels == 1`.
 """
 function coil_combine_weights(refscan; ref_point_for_combine=5, combine_method=:musical)
     n = size(refscan, 4)

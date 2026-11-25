@@ -29,30 +29,18 @@ Nothing else needs installing. Julia fetches its own dependencies in step 2.
 
 ## 2. Install
 
-The repository is private, so Julia needs an SSH key it can use without prompting:
-[generate one and add it to the agent](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/generating-a-new-ssh-key-and-adding-it-to-the-ssh-agent),
-then [add it to your GitHub account](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/adding-a-new-ssh-key-to-your-github-account).
-
 ```julia-repl
 julia> ] # enters the package manager
-(@v1.11) pkg> add "git@github.com:korbinian90/MRSI.jl.git"
+(@v1.11) pkg> add https://github.com/korbinian90/MRSI.jl
 ```
 
 and the package that reads `.dat` files, from the same repository:
 
 ```julia-repl
-julia> import Pkg; Pkg.add(url="git@github.com:korbinian90/MRSI.jl.git", subdir="lib/MRSITwix")
+julia> import Pkg; Pkg.add(url="https://github.com/korbinian90/MRSI.jl", subdir="lib/MRSITwix")
 ```
 
-The quotes are needed because the URL contains `@`. Dependencies install
-automatically, a few minutes the first time.
-
-If the clone fails, Julia's own git client probably cannot see your key. Point it at
-yours and repeat the `add`:
-
-```julia-repl
-julia> ENV["JULIA_PKG_USE_CLI_GIT"] = "true"
-```
+Dependencies install automatically, a few minutes the first time.
 
 Optional, to write `.mat` files: `pkg> add MAT`
 
@@ -82,7 +70,7 @@ julia --threads=auto -e 'using MRSI, MRSITwix; include(joinpath(pkgdir(MRSI), "e
 
 `--threads=auto` matters either way: reconstruction and denoising both use every
 core, and without it you get one. Start julia itself with `julia --threads=auto`
-when working in the REPL. On your density-weighted 7T dataset the script prints:
+when working in the REPL. On a density-weighted 7T dataset the script prints:
 
 ```
 grid              22 x 22 x 21
@@ -119,7 +107,7 @@ from 16 cores; see section 7 for keeping a session open.
 ## 4. What you get
 
 `csi` has dimensions **(x, y, z, FID, repetition)**, the same order as `csi.Data`
-in your `MRSI_Reconstruction.m`. The library itself returns one volume per
+in the MATLAB reference `MRSI_Reconstruction.m`. The library itself returns one volume per
 repetition, each `(x, y, z, FID, coil)`; the script drops the singleton 2H coil
 axis and stacks the repetitions last.
 
@@ -132,6 +120,10 @@ spectra = MRSI.fftshift(MRSI.fft(csi, 4), 4)
 
 The ppm axis is built assuming the carrier sits on the HDO water line at 4.8 ppm.
 Adjust that reference in the script if your protocol places it elsewhere.
+
+The amplitudes are in units of the noise standard deviation of the noise scan, as in
+the online reconstruction. `do_noise_decorrelation=false`
+keeps raw ADC units.
 
 Two things are handled automatically and need no flags:
 
@@ -147,8 +139,8 @@ Two things are handled automatically and need no flags:
 
 ## 5. Denoising
 
-`denoise=true` runs tensor MP-PCA, the same `denoise_recursive_tensor.m` you sent,
-with the settings from your `MRSI_Reconstruction.m` (an `nx/4` cubic patch,
+`denoise=true` runs tensor MP-PCA, the same as the MATLAB `denoise_recursive_tensor.m`,
+with the settings from `MRSI_Reconstruction.m` (an `nx/4` cubic patch,
 tensor modes `{t, rep, xy, z}`):
 
 ```julia
@@ -158,11 +150,11 @@ csi_list = reconstruct_deuterium(dat; denoise=true)[:mrsi]
 All repetitions are denoised together as one `(x, y, z, FID, rep)` array, exactly
 as in `MRSI_Reconstruction.m`. That matters: the repetitions are the most
 redundant axis in a dynamic series, so denoising them one at a time gives away
-most of the effect. The port was checked against your MATLAB code on both of your
+most of the effect. The port was checked against the MATLAB code on two
 datasets and agrees to 8e-15, so it is the same numbers, not an approximation. On
 the single-repetition density-weighted volume it removes about 9 % of the norm at a
 median estimated SNR gain of 1.5, and takes about 10 seconds on 16 cores. A series
-with more repetitions costs more: your 8-repetition set takes about a minute.
+with more repetitions costs more: an 8-repetition set takes about a minute.
 
 It is **off by default** on purpose, so the Julia and online reconstructions stay
 bit-comparable. Turn it on when you want denoised output.
@@ -250,7 +242,7 @@ https://code.visualstudio.com/docs/languages/julia
   not loaded.
 - **Reconstruction looks like noise** - check the `density weighted` line matches
   what you acquired, and that `FID points` is what you expect. That number comes
-  from `alICEProgramPara[7]` (`YAPS.alICEProgramPara[6]` in xbuilder) and falls
+  from `alICEProgramPara[7]` (entry 6 when counted from 0, as in the raw data header) and falls
   back to deriving it from the ADC data when the protocol leaves it at 0.
 - **Only one repetition in the output** - `[:mrsi]` is a list with one volume
   per repetition; `[:mrsi][1]` takes only the first. The script stacks them all.
