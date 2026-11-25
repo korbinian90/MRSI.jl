@@ -183,6 +183,14 @@ end
     @test decorrelated ≈ plain / sigma rtol = 1e-5
     @test MRSI.reconstruct_deuterium(file; channel_mixing_matrix=channel_mixing_matrix(file))[:ONLINE][1] == decorrelated
 
+    # the record names the channels the reconstruction kept, not the 0 that switches compression off
+    record = tempname() * ".json"
+    MRSI.reconstruct_deuterium(file; n_compressed_coils=0, provenance=record)
+    json = read(record, String)
+    @test occursin("from the NOISADJSCAN", json)
+    @test !occursin("compressed to 0", json)
+    rm(record)
+
     # without a NOISADJSCAN it warns and skips, as ICE does
     online_only = MRSI.MeasurementInfo(Dict(:ONLINE => info[:ONLINE]))
     @test (@test_logs (:warn, r"No NOISADJSCAN") match_mode = :any MRSI.reconstruct_deuterium(online_only)[:ONLINE][1]) == plain

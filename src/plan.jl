@@ -365,7 +365,7 @@ function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoi
         z_apodization=!density_weighted && windowed && applies_z_apodization(mode_z, n_part),
         matlab_z_apodization=!density_weighted && windowed && applies_matlab_z_apodization(mode_z, n_part),
 
-        n_compressed_coils=scan_info[:n_compressed_coils],
+        n_compressed_coils=n_data_channels,
         do_noise_decorrelation=applies_noise_decorrelation(opt(:do_noise_decorrelation, :auto),
                                                            haskey(scan_info, :NOISADJSCAN)),
         frequency_drift_correction=drift_correction,

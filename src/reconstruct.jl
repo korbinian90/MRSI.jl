@@ -434,6 +434,7 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
     if !isnothing(provenance)
         plan = with_denoise_options(
             reconstruction_plan(:deuterium, scan_info; ice, do_freq_cor, do_noise_decorrelation,
+                data_channels=get_channel_size(main_scan, shared),
                 gradient_delay_us, zero_fill, density_weighted=is_dw, kw...),
             denoise_provenance(csi_list, denoise))
         kw_call = merge((; ice, do_freq_cor, gradient_delay_us, zero_fill, denoise),
