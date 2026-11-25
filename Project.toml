@@ -17,6 +17,12 @@ SHA = "ea8e919c-243c-51af-8825-aaa63cd721ce"
 Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
 TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
 
+[weakdeps]
+TensorMPPCA = "a9e48835-2318-40d8-97c9-26a26ad1ebbc"
+
+[extensions]
+MRSITensorMPPCAExt = "TensorMPPCA"
+
 [compat]
 FFTW = "1.9"
 ImageFiltering = "0.7.8"
@@ -25,4 +31,8 @@ PaddedViews = "0.5"
 ProgressMeter = "1.10"
 Rotations = "1.7"
 Statistics = "1.8"
+TensorMPPCA = "0.1"
 julia = "1.8"
+
+[extras]
+TensorMPPCA = "a9e48835-2318-40d8-97c9-26a26ad1ebbc"
