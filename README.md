@@ -1,5 +1,7 @@
 # MRSI
 
+Research use only. Not a medical device. Not intended for diagnosis, treatment or clinical decisions.
+
 Package for CRT MRSI reconstruction with low RAM requirement.
 
 ## Implemented steps
@@ -22,30 +24,24 @@ Package for CRT MRSI reconstruction with low RAM requirement.
 
 1. [Download](https://julialang.org/downloads/) and install a recent version of Julia (1.11+ recommended)
 
-2. The repository is private, so Julia needs git credentials it can use without prompting. An SSH key is the least trouble: [generate one and add it to the agent](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/generating-a-new-ssh-key-and-adding-it-to-the-ssh-agent), then [add it to your GitHub account](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/adding-a-new-ssh-key-to-your-github-account).
+2. Add the package:
 
 ```julia-repl
 julia> ] # enters the package manager
-(@v1.11) pkg> add "git@github.com:korbinian90/MRSI.jl.git"
+(@v1.11) pkg> add https://github.com/korbinian90/MRSI.jl
 ```
 
-The quotes are needed because the URL contains `@`. All dependencies install automatically.
+All dependencies install automatically.
 
 DAT files need the adapter package MRSITwix from the same repository, added after MRSI:
 
 ```julia-repl
-julia> import Pkg; Pkg.add(url="git@github.com:korbinian90/MRSI.jl.git", subdir="lib/MRSITwix")
+julia> import Pkg; Pkg.add(url="https://github.com/korbinian90/MRSI.jl", subdir="lib/MRSITwix")
 ```
-
-Julia ships its own git client, which does not always find an ssh-agent or an ed25519 key. If the clone fails, tell it to use yours instead and repeat the `add`:
-
-```julia-repl
-julia> ENV["JULIA_PKG_USE_CLI_GIT"] = "true"
-```
-
-HTTPS works too if you already have a credential helper, for example the [GitHub CLI](https://cli.github.com/) (`gh auth login`, then `gh auth setup-git`) or [Git Credential Manager](https://github.com/git-ecosystem/git-credential-manager): `pkg> add https://github.com/korbinian90/MRSI.jl`.
 
 There are no releases yet, so this tracks the `main` branch. `pkg> update MRSI` moves to the newest commit on it.
+
+Third-party code is acknowledged in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Quick Start
 
@@ -63,7 +59,7 @@ info = read_scan_info(dat_file)
 info[:mrsi][:dwelltime]
 twix = read_twix_protocol(dat_file)
 twix["MeasYaps"]["sKSpace"]["lBaseResolution"]
-twix["Meas"]["alICEProgramPara"][20] # 1-based indexing in julia, corresponds to entry 19 in xbuilder
+twix["Meas"]["alICEProgramPara"][20] # 1-based indexing in julia, corresponds to entry 19 (0-based) in the raw data header
 
 # a DAT file as an MRD stream file; the core reconstructs that without MRSITwix
 convert_to_mrd(dat_file, "path-to-file/file.mrd")
@@ -253,10 +249,10 @@ julia --project=.
 
 ```julia-repl
 julia> ] # enters the package manager
-(mrsi-work) pkg> dev "git@github.com:korbinian90/MRSI.jl.git"
+(mrsi-work) pkg> dev https://github.com/korbinian90/MRSI.jl
 ```
 
-Same credentials as the install above, and `pkg> dev C:/path/to/MRSI.jl` uses a clone you already have. Then, with `--project=.` from that folder:
+`pkg> dev C:/path/to/MRSI.jl` uses a clone you already have. Then, with `--project=.` from that folder:
 
 Update that checkout with `git pull` in `~/.julia/dev/MRSI`, then `pkg> update`.
 

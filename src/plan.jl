@@ -294,7 +294,7 @@ function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoi
 
     n_part = scan[:n_part]
     density_weighted = haskey(kw, :density_weighted) ? kw[:density_weighted] : is_density_weighted(scan)
-    deuterium = pipeline === :deuterium   # single nucleus, and bypasses the prescan path
+    deuterium = pipeline === :deuterium   # single nucleus, no coil combination or drift correction
 
     # reconstruct_online takes its defaults from the protocol's correction switches.
     # Resolving that here rather than in the entry point is the point of the
@@ -365,9 +365,9 @@ function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoi
         z_apodization=!density_weighted && windowed && applies_z_apodization(mode_z, n_part),
         matlab_z_apodization=!density_weighted && windowed && applies_matlab_z_apodization(mode_z, n_part),
 
-        n_compressed_coils=deuterium ? scan[:n_channels] : scan_info[:n_compressed_coils],
-        do_noise_decorrelation=!deuterium && applies_noise_decorrelation(opt(:do_noise_decorrelation, :auto),
-                                                                         haskey(scan_info, :noise)),
+        n_compressed_coils=n_data_channels,
+        do_noise_decorrelation=applies_noise_decorrelation(opt(:do_noise_decorrelation, :auto),
+                                                           haskey(scan_info, :noise)),
         frequency_drift_correction=drift_correction,
         frequency_drift_estimator=isnothing(drift_correction) ? nothing :
                                   opt(:frequency_drift_estimator, FREQUENCY_DRIFT_DEFAULTS.estimator),

@@ -1,7 +1,7 @@
 @testsnippet CRTLayouts begin
     using MRSI, Logging
 
-    # Header values of the 16 circles of a 32 x 32 oldADC scan (an early CRT build): the k start points and the temporal interleaves.
+    # Header values of the 16 circles of a 32 x 32 oldADC scan: the k start points and the temporal interleaves.
     const RADIUS_PARAMS = [53 1497 0 -1865; 159 3194 0 -3077; 265 5323 0 -5129; 372 8923 0 9328;
         477 9659 0 1466; 584 1130 0 -2111; 693 519 0 -1026; 799 7413 0 -3799;
         906 2958 0 -3027; 1012 9623 0 -8460; 1119 5562 0 -3575; 1226 3100 0 3935;

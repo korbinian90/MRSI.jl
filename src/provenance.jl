@@ -323,29 +323,8 @@ function kspace_steps(o)
     return steps, skipped
 end
 
-"""Steps `reconstruct_deuterium` performs, in order."""
-function deuterium_steps(o)
-    steps, skipped = kspace_steps(o)
-
-    single_channel = o.n_channels == 1 ? "single 2H channel, nothing to combine" :
-                     "the 2H path does not coil-combine ($(o.n_channels) channels kept separate)"
-    push!(skipped, Skipped("Frequency drift correction",
-        o.has_freqdrift ? "prescan path bypassed on the 2H route" : "no drift readouts in this measurement"))
-    push!(skipped, Skipped("RF coil combination", single_channel))
-    push!(skipped, Skipped("Noise decorrelation and coil compression",
-        "prescan path bypassed on the 2H route"))
-
-    append!(steps, denoise_steps(o))
-    isnothing(o.denoise_options) && push!(skipped, Skipped("Denoising", "denoise=false"))
-    append!(steps, zero_fill_steps(o))
-
-    return steps, skipped
-end
-
-"""Steps `reconstruct_online` performs, in order."""
-function online_steps(o)
-    steps, skipped = kspace_steps(o)
-
+"""Noise decorrelation and coil compression, which both pipelines apply."""
+function channel_mixing_steps!(steps, skipped, o)
     # the plan resolved whether the optional noise scan allows it
     decorrelated = o.do_noise_decorrelation
     compressed = o.n_compressed_coils < o.n_channels
@@ -358,6 +337,31 @@ function online_steps(o)
             o.has_noise ? "do_noise_decorrelation=false" : "no noise scan in the measurement"))
     end
     compressed || push!(skipped, Skipped("Coil compression", "no compression requested"))
+    return nothing
+end
+
+"""Steps `reconstruct_deuterium` performs, in order."""
+function deuterium_steps(o)
+    steps, skipped = kspace_steps(o)
+
+    single_channel = o.n_channels == 1 ? "single 2H channel, nothing to combine" :
+                     "the 2H path does not coil-combine ($(o.n_channels) channels kept separate)"
+    push!(skipped, Skipped("Frequency drift correction",
+        o.has_freqdrift ? "prescan path bypassed on the 2H route" : "no drift readouts in this measurement"))
+    push!(skipped, Skipped("RF coil combination", single_channel))
+    channel_mixing_steps!(steps, skipped, o)
+
+    append!(steps, denoise_steps(o))
+    isnothing(o.denoise_options) && push!(skipped, Skipped("Denoising", "denoise=false"))
+    append!(steps, zero_fill_steps(o))
+
+    return steps, skipped
+end
+
+"""Steps `reconstruct_online` performs, in order."""
+function online_steps(o)
+    steps, skipped = kspace_steps(o)
+    channel_mixing_steps!(steps, skipped, o)
 
     if isnothing(o.frequency_drift_correction)
         push!(skipped, Skipped("Frequency drift correction",

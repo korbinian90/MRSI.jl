@@ -162,6 +162,45 @@ end
     @test_throws ArgumentError MRSI.coil_compression_and_noise_decorrelation(scan_info, :from_dat, true)
 end
 
+@testitem "noise decorrelation divides one channel by the noise sigma, as the online reconstruction does" begin
+    # 18 points before point 19, then noise of magnitude m
+    m, n_noise = 2.0f0, 1000
+    samples = reshape(vcat(fill(ComplexF32(1e3), 18), [m * cis(Float32(2pi * k / 7)) for k in 1:n_noise]), :, 1)
+    noise = MRSI.ScanInfo(Dict{Symbol,Any}(:filename => nothing, :n_channels => 1),
+                          Dict{Symbol,Any}(:headers => [MRSI.Readout(; type=:noise, n_samples=size(samples, 1), data=samples)]))
+    general = Dict{Symbol,Any}(:n_channels => 1, :n_compressed_coils => 1)
+    scan_info = MRSI.MeasurementInfo(Dict(:mrsi => MRSI.ScanInfo(general, Dict{Symbol,Any}()), :noise => noise))
+
+    # sigma^2 = 0.5 * mean |n|^2 from point 19
+    @test only(MRSI.coil_compression_and_noise_decorrelation(scan_info)) ≈ sqrt(2) / m rtol = 1e-6
+end
+
+@testitem "reconstruct_deuterium noise-decorrelates as the online reconstruction does" begin
+    using MRSITwix
+    file = "$(@__DIR__)/data/test.dat"
+    info = MRSITwix.read_scan_info(file)
+    noise = MRSI.read_flat(info[:noise])[19:end, :]
+    @test size(noise, 2) == 1
+    sigma = sqrt(0.5 * sum(abs2, ComplexF64.(noise)) / length(noise))
+
+    decorrelated = MRSI.reconstruct_deuterium(file)[:mrsi][1]
+    plain = MRSI.reconstruct_deuterium(file; do_noise_decorrelation=false)[:mrsi][1]
+    @test decorrelated ≈ plain / sigma rtol = 1e-5
+    @test MRSI.reconstruct_deuterium(file; channel_mixing_matrix=MRSI.channel_mixing_matrix(file))[:mrsi][1] == decorrelated
+
+    # the record names the channels the reconstruction kept, not the 0 that switches compression off
+    record = tempname() * ".json"
+    MRSI.reconstruct_deuterium(file; n_compressed_coils=0, provenance=record)
+    json = read(record, String)
+    @test occursin("from the noise scan", json)
+    @test !occursin("compressed to 0", json)
+    rm(record)
+
+    # without a noise scan it warns and skips, as the online reconstruction does
+    online_only = MRSI.MeasurementInfo(Dict(:mrsi => info[:mrsi]))
+    @test (@test_logs (:warn, r"No noise scan") match_mode = :any MRSI.reconstruct_deuterium(online_only)[:mrsi][1]) == plain
+end
+
 @testitem "plan: noise decorrelation follows the noise scan unless asked for" begin
     @test MRSI.applies_noise_decorrelation(:auto, true)
     @test !MRSI.applies_noise_decorrelation(:auto, false)
