@@ -16,9 +16,10 @@ function reconstruct_stream(io::IO; spill_file=tempname(), kw...)
         end
         info = measurement_info(parameters, readouts; filename=spill_file, kw...)
         results = early_results(early, info)
-        @debug "Stream reconstruction: done while the stream arrived: " *
-               "computed [$(join(sort(collect(keys(results.computed))), ", "))], prescan images $(!isnothing(results.prescan)), " *
-               "MRSI repetitions [$(join(sort(collect(keys(results.grids))), ", "))]"
+        empty!(early.grids) # the accepted ones are in results, the rejected ones are released
+        computed = [k for k in (:channel_mixing_matrix, :frequency_drift) if !isnothing(getfield(results, k))]
+        @debug "Stream reconstruction: done while the stream arrived: computed [$(join(computed, ", "))], " *
+               "prescan images $(!isnothing(results.prescan)), MRSI repetitions [$(join(sort(collect(keys(results.grids))), ", "))]"
         return reconstruct_online(info, results; kw...)
     finally
         # the work still reads the spill file after a failure
@@ -40,7 +41,7 @@ mutable struct EarlyWork
     info::Union{MeasurementInfo,Nothing}  # noise and prescan complete, the other scans as far as they arrived
     online::Bool
     options::Dict{Symbol,Any}             # of `online_options`
-    circle_options::Dict{Symbol,Any}      # of `handle_prescans`, without the drift
+    circle_options::Dict{Symbol,Any}      # of `handle_prescans`, without a drift that is estimated
     n_prescan_readouts::Int               # noise and prescan readouts at the start
     prescan::Union{Task,Nothing}          # the prescan images
     estimate::Any                         # of one drift readout, nothing without drift correction
@@ -89,10 +90,11 @@ function start!(w::EarlyWork, parameters, readouts)
         w.online, w.options = online_options(w.info; options_kw(w.kw)...)
         handle_prescans(w.info; w.options...)
     end
-    w.circle_options = delete!(kw, :frequency_drift)
     if !isnothing(kw[:frequency_drift_correction]) && haskey(w.info, :freqdrift)
         w.estimate = drift_estimator(w.info; kw...)
+        delete!(kw, :frequency_drift) # each circle takes the drift readouts before it, see `drift_so_far`
     end
+    w.circle_options = kw
     if haskey(w.info, :prescan) && get(w.kw, :prescan, true)
         w.prescan = Threads.@spawn prescan_images(w.info, w.online, kw)
     end
@@ -132,9 +134,9 @@ function is_complete(readouts, info)
 end
 
 # The drift correction from the drift readouts so far: a circle uses the last one before it, and a later one changes
-# no earlier value
+# no earlier value. Without the correction, the caller's `frequency_drift`, if any.
 function drift_so_far(w::EarlyWork)
-    isnothing(w.estimate) && return nothing
+    isnothing(w.estimate) && return get(w.circle_options, :frequency_drift, nothing)
     reference = checked_reference(get(w.circle_options, :frequency_drift_reference, FREQUENCY_DRIFT_DEFAULTS.reference))
     return (w.circle_options[:frequency_drift_correction], frequency_drift(w.drift_readouts, w.estimates, reference))
 end
@@ -154,6 +156,7 @@ function add_early_circles!(w::EarlyWork)
             add_circles!(first(grid), circles; w.circle_options..., online=w.online, kspace_window, frequency_drift,
                          show_progress=false)
             append!(get!(w.added, rep, []), circle_key.(circles))
+            @debug "Stream reconstruction: added $(length(circles)) circles of repetition $rep"
         end
     end
     return w.grids
@@ -181,14 +184,11 @@ function early_results(w::EarlyWork, info)
                   without(info[:mrsi].general, :ended_regularly) == w.info[:mrsi].general
     same_inputs || return EarlyResults()
 
-    computed = Dict{Symbol,Any}(:channel_mixing_matrix => w.circle_options[:channel_mixing_matrix])
     final_drift = haskey(info, :freqdrift) && !isnothing(w.circle_options[:frequency_drift_correction])
     same_drift = final_drift == !isnothing(w.estimate) &&
                  (!final_drift || [h.order for h in info[:freqdrift][:headers]] == [h.order for h in w.drift_readouts])
-    if final_drift && same_drift
-        warn_edge_peaks(w.estimates)
-        computed[:frequency_drift] = drift_so_far(w)
-    end
+    frequency_drift = final_drift && same_drift ? drift_so_far(w) : nothing
+    final_drift && same_drift && warn_edge_peaks(w.estimates)
 
     grids = Dict{Int,Any}()
     if !isnothing(worker_done) && same_drift
@@ -199,7 +199,7 @@ function early_results(w::EarlyWork, info)
             sort(w.added[rep]; by=first, alg=Base.Sort.DEFAULT_STABLE) == batch && (grids[rep] = grid)
         end
     end
-    return EarlyResults(; computed, prescan, grids)
+    return EarlyResults(; channel_mixing_matrix=w.circle_options[:channel_mixing_matrix], frequency_drift, prescan, grids)
 end
 
 # The value of a finished task, nothing for no task or a failed one

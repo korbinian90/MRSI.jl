@@ -61,7 +61,17 @@ function override_larmor_frequency!(scan_info::MeasurementInfo, larmor_frequency
     return scan_info
 end
 
-function handle_prescans(scan_info::MeasurementInfo; frequency_drift_correction=FREQUENCY_DRIFT_DEFAULTS.correction, n_compressed_coils=:from_dat, do_noise_decorrelation=:auto, old_headers=false, kw...)
+# What a stream reconstruction finished before the stream ended, each part checked to be what the whole
+# measurement gives: the channel mixing matrix and frequency drift of `handle_prescans`, the prescan images, and per
+# repetition the MRSI grid (see `reconstruct(::ScanInfo)`)
+Base.@kwdef struct EarlyResults
+    channel_mixing_matrix::Any = nothing
+    frequency_drift::Any = nothing
+    prescan::Any = nothing
+    grids::Dict{Int,Any} = Dict{Int,Any}()
+end
+
+function handle_prescans(scan_info::MeasurementInfo, early=EarlyResults(); frequency_drift_correction=FREQUENCY_DRIFT_DEFAULTS.correction, n_compressed_coils=:from_dat, do_noise_decorrelation=:auto, old_headers=false, kw...)
     kw = Dict{Symbol,Any}(kw...) # required to modify kw
     haskey(kw, :frequency_drift_reference) && (kw[:frequency_drift_reference] = renamed_reference(kw[:frequency_drift_reference]))
     kw[:frequency_drift_correction] = frequency_drift_correction # stays in kw, where the provenance reads the options used
@@ -71,15 +81,16 @@ function handle_prescans(scan_info::MeasurementInfo; frequency_drift_correction=
 
     if haskey(scan_info, :freqdrift) && !isnothing(frequency_drift_correction)
         @info "Using frequency drift correction: $frequency_drift_correction"
-        haskey(kw, :frequency_drift) ||
-            (kw[:frequency_drift] = (frequency_drift_correction, get_frequency_drift_with_positions(scan_info; kw...)))
+        kw[:frequency_drift] = isnothing(early.frequency_drift) ?
+            (frequency_drift_correction, get_frequency_drift_with_positions(scan_info; kw...)) : early.frequency_drift
     else
         @info "No frequency drift correction"
-        delete!(kw, :frequency_drift)
     end
 
     if !haskey(kw, :channel_mixing_matrix)
-        kw[:channel_mixing_matrix] = coil_compression_and_noise_decorrelation(scan_info, n_compressed_coils, do_noise_decorrelation, old_headers)
+        kw[:channel_mixing_matrix] = isnothing(early.channel_mixing_matrix) ?
+            coil_compression_and_noise_decorrelation(scan_info, n_compressed_coils, do_noise_decorrelation, old_headers) :
+            early.channel_mixing_matrix
     end
 
     return kw
@@ -272,20 +283,10 @@ unfiltered_prescan_kw(kw) = merge(kw, Dict{Symbol,Any}(:do_hamming_filter => fal
 
 reconstruct_online(scan_info::MeasurementInfo; kw...) = reconstruct_online(scan_info, EarlyResults(); kw...)
 
-# What a stream reconstruction finished before the stream ended, each part checked to be what the whole
-# measurement gives: computed options (`channel_mixing_matrix`, `frequency_drift`), the prescan images, and per
-# repetition the MRSI grid (see `reconstruct(::ScanInfo)`)
-Base.@kwdef struct EarlyResults
-    computed::Dict{Symbol,Any} = Dict{Symbol,Any}()
-    prescan::Any = nothing
-    grids::Dict{Int,Any} = Dict{Int,Any}()
-end
-
 function reconstruct_online(scan_info::MeasurementInfo, early::EarlyResults; prescan=true,
         provenance=nothing, hash_input=false, larmor_frequency=nothing, kw...)
     online, kw = online_options(scan_info; larmor_frequency, kw...)
-    merge!(kw, early.computed)
-    kw = handle_prescans(scan_info; kw...)
+    kw = handle_prescans(scan_info, early; kw...)
 
     reco_scans = Dict{Symbol, Any}()
     if haskey(scan_info, :prescan) && prescan

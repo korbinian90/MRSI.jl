@@ -12,12 +12,23 @@ using TestItemRunner
         open(source -> MRSI.write_mrd(io, parameters, readouts, source), file)
         return take!(io)
     end
+    # The log messages of all tasks, debug included
+    struct Messages <: AbstractLogger
+        lock::ReentrantLock
+        list::Vector{String}
+    end
+    Messages() = Messages(ReentrantLock(), String[])
+    Logging.min_enabled_level(::Messages) = Logging.Debug
+    Logging.shouldlog(::Messages, _...) = true
+    Logging.handle_message(m::Messages, level, message, _...; __...) = lock(() -> push!(m.list, string(message)), m.lock)
+    logged(m::Messages) = lock(() -> copy(m.list), m.lock)
+
     # The stream reconstruction and its batch reconstruction, and what the stream reconstruction did while the
     # stream arrived (its debug message)
     function both(bytes; kw...)
-        logger = Test.TestLogger(; min_level=Logging.Debug)
-        streamed = with_logger(() -> reconstruct_stream(IOBuffer(bytes); kw...), logger)
-        early = only(l.message for l in logger.logs if startswith(string(l.message), "Stream reconstruction: done"))
+        messages = Messages()
+        streamed = with_logger(() -> reconstruct_stream(IOBuffer(bytes); kw...), messages)
+        early = only(m for m in logged(messages) if startswith(m, "Stream reconstruction: done"))
         batch = with_logger(() -> reconstruct_online(MRSI.read_mrd(IOBuffer(bytes); kw...); kw...), NullLogger())
         return streamed, batch, early
     end
@@ -28,6 +39,17 @@ end
     @test streamed == batch
     @test occursin("MRSI repetitions [1]", early)
     @test streamed[:mrsi] == reconstruct_online(MRSITwix.read_scan_info(file))[:mrsi]
+end
+
+@testitem "stream reconstruction: circles are added before the stream ends" setup = [StreamVariants] begin
+    bytes, pipe, messages, spill = stream(readouts), Base.BufferStream(), Messages(), tempname()
+    write(pipe, bytes[1:end-2]) # all but the close message
+    task = Threads.@spawn with_logger(() -> reconstruct_stream(pipe; spill_file=spill), messages)
+    @test timedwait(() -> any(startswith("Stream reconstruction: added"), logged(messages)), 300) === :ok
+    write(pipe, bytes[end-1:end])
+    close(pipe)
+    @test fetch(task) == both(bytes)[2]
+    @test !isfile(spill)
 end
 
 @testitem "stream reconstruction: a partition whose circles arrive out of order is added at the end" setup = [StreamVariants] begin
@@ -79,6 +101,14 @@ end
         @test occursin("computed [channel_mixing_matrix, frequency_drift]", early) && occursin("MRSI repetitions [1]", early)
         @test streamed[:mrsi] != both(bytes; frequency_drift_correction=nothing)[1][:mrsi]
     end
+    # a caller's drift: replaced by the estimate with the correction on, applied as given with it off
+    given = (:per_TI, MRSI.FrequencyDrift([1], [50.0]))
+    @test both(bytes; frequency_drift_correction=:per_circle, frequency_drift=given)[1:2] ==
+          both(bytes; frequency_drift_correction=:per_circle)[1:2]
+    streamed, batch, early = both(bytes; frequency_drift_correction=nothing, frequency_drift=given)
+    @test streamed == batch
+    @test occursin("computed [channel_mixing_matrix]", early) && occursin("MRSI repetitions [1]", early)
+    @test streamed[:mrsi] != both(bytes; frequency_drift_correction=nothing)[1][:mrsi]
     # a first drift readout after the start of the work: the circles are added at the end
     late = with_drift((r, i) -> r.type === :mrsi && r.adc == 1 && r.TI == 1)
     streamed, batch, early = both(late; frequency_drift_correction=:per_circle)
