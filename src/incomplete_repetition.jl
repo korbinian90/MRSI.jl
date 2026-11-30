@@ -1,5 +1,5 @@
-# A measurement that stops inside a repetition (cut file, user stop, failure), handled as ICE's
-# The scanner-side accumulation does it: a circle the acquisition did not finish stays out of the volume, and
+# A measurement that stops inside a repetition (cut file, user stop, failure), handled as the
+# on-scanner reconstruction does it: a circle the acquisition did not finish stays out of the volume, and
 # a last repetition that lacks circles of the protocol's spherical layout is zero-filled with a
 # warning after a regular acquisition end, and dropped after a stop or failure.
 

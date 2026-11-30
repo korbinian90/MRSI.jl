@@ -60,7 +60,7 @@ end
 The chemical shift of each bin of the zero-filled spectrum, ascending, in the
 ordering the correction is applied in (the spectrum comes from an ifft), or
 `nothing` when the spectrum covers the lipids or is not a proton MRSI spectrum.
-The condition is the MATLAB reconstruction's: the lower edge lies between 1.1 and 1.95 ppm and the
+The condition is the one of the MATLAB reference pipeline: the lower edge lies between 1.1 and 1.95 ppm and the
 spectrum has more than 80 points, which leaves MUSICAL alone.
 """
 function chemical_shift_axis(info, vecsize; center_around_ppm=4.65)

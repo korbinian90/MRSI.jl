@@ -321,29 +321,8 @@ function kspace_steps(o)
     return steps, skipped
 end
 
-"""Steps `reconstruct_deuterium` performs, in order."""
-function deuterium_steps(o)
-    steps, skipped = kspace_steps(o)
-
-    single_channel = o.n_channels == 1 ? "single 2H channel, nothing to combine" :
-                     "the 2H path does not coil-combine ($(o.n_channels) channels kept separate)"
-    push!(skipped, Skipped("Frequency drift correction",
-        o.has_phascor ? "prescan path bypassed on the 2H route" : "no PHASCOR prescan in this measurement"))
-    push!(skipped, Skipped("RF coil combination", single_channel))
-    push!(skipped, Skipped("Noise decorrelation and coil compression",
-        "prescan path bypassed on the 2H route"))
-
-    append!(steps, denoise_steps(o))
-    isnothing(o.denoise_options) && push!(skipped, Skipped("Denoising", "denoise=false"))
-    append!(steps, zero_fill_steps(o))
-
-    return steps, skipped
-end
-
-"""Steps `reconstruct_like_ICE` performs, in order."""
-function ice_steps(o)
-    steps, skipped = kspace_steps(o)
-
+"""Noise decorrelation and coil compression, which both pipelines apply."""
+function channel_mixing_steps!(steps, skipped, o)
     # the plan resolved whether the optional NOISADJSCAN allows it
     decorrelated = o.do_noise_decorrelation
     compressed = o.n_compressed_coils < o.n_channels
@@ -356,6 +335,31 @@ function ice_steps(o)
             o.has_noisadjscan ? "do_noise_decorrelation=false" : "no NOISADJSCAN in the measurement"))
     end
     compressed || push!(skipped, Skipped("Coil compression", "no compression requested"))
+    return nothing
+end
+
+"""Steps `reconstruct_deuterium` performs, in order."""
+function deuterium_steps(o)
+    steps, skipped = kspace_steps(o)
+
+    single_channel = o.n_channels == 1 ? "single 2H channel, nothing to combine" :
+                     "the 2H path does not coil-combine ($(o.n_channels) channels kept separate)"
+    push!(skipped, Skipped("Frequency drift correction",
+        o.has_phascor ? "prescan path bypassed on the 2H route" : "no PHASCOR prescan in this measurement"))
+    push!(skipped, Skipped("RF coil combination", single_channel))
+    channel_mixing_steps!(steps, skipped, o)
+
+    append!(steps, denoise_steps(o))
+    isnothing(o.denoise_options) && push!(skipped, Skipped("Denoising", "denoise=false"))
+    append!(steps, zero_fill_steps(o))
+
+    return steps, skipped
+end
+
+"""Steps `reconstruct_like_ICE` performs, in order."""
+function ice_steps(o)
+    steps, skipped = kspace_steps(o)
+    channel_mixing_steps!(steps, skipped, o)
 
     if isnothing(o.frequency_drift_correction)
         push!(skipped, Skipped("Frequency drift correction",

@@ -1,5 +1,7 @@
 # MRSI
 
+Research use only. Not a medical device. Not intended for diagnosis, treatment or clinical decisions.
+
 Package for CRT MRSI reconstruction with low RAM requirement.
 
 ## Implemented steps
@@ -21,24 +23,18 @@ Package for CRT MRSI reconstruction with low RAM requirement.
 
 1. [Download](https://julialang.org/downloads/) and install a recent version of Julia (1.11+ recommended)
 
-2. The repository is private, so Julia needs git credentials it can use without prompting. An SSH key is the least trouble: [generate one and add it to the agent](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/generating-a-new-ssh-key-and-adding-it-to-the-ssh-agent), then [add it to your GitHub account](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/adding-a-new-ssh-key-to-your-github-account).
+2. Add the package:
 
 ```julia-repl
 julia> ] # enters the package manager
-(@v1.11) pkg> add "git@github.com:korbinian90/MRSI.jl.git"
+(@v1.11) pkg> add https://github.com/korbinian90/MRSI.jl
 ```
 
-The quotes are needed because the URL contains `@`. All dependencies install automatically.
-
-Julia ships its own git client, which does not always find an ssh-agent or an ed25519 key. If the clone fails, tell it to use yours instead and repeat the `add`:
-
-```julia-repl
-julia> ENV["JULIA_PKG_USE_CLI_GIT"] = "true"
-```
-
-HTTPS works too if you already have a credential helper, for example the [GitHub CLI](https://cli.github.com/) (`gh auth login`, then `gh auth setup-git`) or [Git Credential Manager](https://github.com/git-ecosystem/git-credential-manager): `pkg> add https://github.com/korbinian90/MRSI.jl`.
+All dependencies install automatically.
 
 There are no releases yet, so this tracks the `main` branch. `pkg> update MRSI` moves to the newest commit on it.
+
+Third-party code is acknowledged in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Quick Start
 
@@ -56,7 +52,7 @@ info = read_scan_info(dat_file)
 info[:ONLINE][:dwelltime]
 twix = read_twix_protocol(dat_file)
 twix["MeasYaps"]["sKSpace"]["lBaseResolution"]
-twix["Meas"]["alICEProgramPara"][20] # 1-based indexing in julia, corresponds to entry 19 in xbuilder
+twix["Meas"]["alICEProgramPara"][20] # 1-based indexing in julia, corresponds to entry 19 (0-based) in the raw data header
 ```
 
 Saving to NIfTI
@@ -98,6 +94,18 @@ csi = reconstruct_deuterium(dat_file)[:ONLINE][1]  # (x, y, z, FID, coil)
 [examples/dmi/README.md](examples/dmi/README.md) is a step-by-step guide for new
 Julia users; [examples/dmi/reconstruct_dmi.jl](examples/dmi/reconstruct_dmi.jl) is
 a minimal runnable script.
+
+The denoising is in a package of its own, [lib/TensorMPPCA](lib/TensorMPPCA), because
+it is under another licence (see [Licence](#licence)). MRSI does not install or load
+it; `denoise` and `denoise_tmppca` work once it is loaded next to MRSI:
+
+```julia
+using Pkg
+Pkg.add(url="https://github.com/korbinian90/MRSI.jl", subdir="lib/TensorMPPCA")
+
+using MRSI, TensorMPPCA
+csi_list = reconstruct_deuterium(dat_file; denoise=true)[:ONLINE]
+```
 
 ## Coil combination
 
@@ -238,10 +246,10 @@ julia --project=.
 
 ```julia-repl
 julia> ] # enters the package manager
-(mrsi-work) pkg> dev "git@github.com:korbinian90/MRSI.jl.git"
+(mrsi-work) pkg> dev https://github.com/korbinian90/MRSI.jl
 ```
 
-Same credentials as the install above, and `pkg> dev C:/path/to/MRSI.jl` uses a clone you already have. Then, with `--project=.` from that folder:
+`pkg> dev C:/path/to/MRSI.jl` uses a clone you already have. Then, with `--project=.` from that folder:
 
 Update that checkout with `git pull` in `~/.julia/dev/MRSI`, then `pkg> update`.
 
@@ -251,6 +259,15 @@ using MRSI
 # <modify something in ~/.julia/dev/MRSI/src>
 image = reconstruct("path-to-dat-file/file.dat")   # uses the changed code
 ```
+
+## Licence
+
+MRSI.jl is MIT licensed, see [LICENSE](LICENSE). That covers everything in this
+repository except the folder [lib/TensorMPPCA](lib/TensorMPPCA): the tensor MP-PCA
+denoiser is a port of GPL-3.0 code, so it is a separate package under GPL-3.0 with
+its own licence file. MRSI.jl does not depend on it and never loads it. The glue in
+`ext/MRSITensorMPPCAExt.jl`, which runs only once a user loads TensorMPPCA, is part
+of MRSI.jl and MIT licensed.
 
 ## Questions
 
