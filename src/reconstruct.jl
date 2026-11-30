@@ -361,6 +361,7 @@ protocol, see `is_density_weighted`) are dispatched to
   applies tensor MP-PCA with the settings of the MATLAB reference MRSI_Reconstruction.m
   (a `nx/4` cubic patch, modes `{t, rep, xy, z}`, all repetitions denoised
   together); pass a NamedTuple to override any `denoise_tmppca` keyword.
+  Denoising needs the package TensorMPPCA loaded next to MRSI.
 """
 function reconstruct_deuterium(scan_info::MeasurementInfo;
         gyromagnetic_ratio = :auto,
@@ -379,6 +380,7 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
         kw...)
     online, kw = renamed_options(online, kw)
 
+    denoise === false || tmppca_loaded() || error(TMPPCA_NOT_LOADED)
     main_scan = scan_info[:mrsi]
 
     # Radii / k-space scaling are nucleus-dependent.

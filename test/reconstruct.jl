@@ -250,6 +250,21 @@ end
     @test occursin("density_weighted=true", record)   # the reproduction command keeps the override
 end
 
+@testitem "denoising without TensorMPPCA names the package to load" begin
+    using MRSITwix
+    file = "$(@__DIR__)/data/test.dat"
+    csi_list = MRSI.reconstruct_deuterium(file)[:mrsi]
+
+    # off needs nothing
+    @test MRSI.denoise_reconstruction(csi_list, false) === csi_list
+    @test isnothing(MRSI.denoise_provenance(csi_list, false))
+
+    @test_throws "TensorMPPCA" MRSI.reconstruct_deuterium(file; denoise=true)
+    @test_throws "TensorMPPCA" MRSI.denoise_reconstruction(csi_list, true)
+    @test_throws "TensorMPPCA" MRSI.denoise_provenance(csi_list, true)
+    @test_throws "TensorMPPCA" denoise_tmppca(first(csi_list), (2, 2, 1))
+end
+
 @testitem "fov_shift_rotation defaults to :siemens and is passed on" begin
     using MRSITwix
     file = "$(@__DIR__)/data/test.dat"
