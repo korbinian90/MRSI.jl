@@ -20,7 +20,7 @@ using TestItemRunner
     Messages() = Messages(ReentrantLock(), String[])
     Logging.min_enabled_level(::Messages) = Logging.Debug
     Logging.shouldlog(::Messages, _...) = true
-    Logging.handle_message(m::Messages, level, message, _...; __...) = lock(() -> push!(m.list, string(message)), m.lock)
+    Logging.handle_message(m::Messages, level, message, args...; kwargs...) = lock(() -> push!(m.list, string(message)), m.lock)
     logged(m::Messages) = lock(() -> copy(m.list), m.lock)
 
     # The stream reconstruction and its batch reconstruction, and what the stream reconstruction did while the
