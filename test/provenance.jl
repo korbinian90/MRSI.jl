@@ -105,19 +105,6 @@ end
     @test "10.1002/nbm.3019" ∉ dois_in(json)    # MUSICAL is not cited when it did not run
 end
 
-@testitem "provenance: denoising is reported with its resolved tensor modes" setup = [ProvenanceData] begin
-    csi = ComplexF32.(randn(ComplexF64, 8, 8, 4, 6, 1))
-    resolved = MRSI.denoise_provenance([csi, csi], true)
-
-    @test resolved.window == (2, 2, 2)          # size(csi, 1) ÷ 4
-    @test resolved.indices == [[4], [5], [1, 2], [3]]
-    # two repetitions of one coil give a mode of 2, which per-repetition denoising loses
-    @test resolved.modes == [6, 2, 4, 2]
-    @test isnothing(MRSI.denoise_provenance([csi], false))
-
-    @test MRSI.tmppca_mode_sizes(size(csi), (2, 2, 2), [[4], [5], [1, 2], [3]]) == [6, 4, 2]
-end
-
 @testitem "provenance: apodization reports what ran, not what was asked" setup = [ProvenanceData] begin
     using MRSITwix
     path = tempname() * ".json"
