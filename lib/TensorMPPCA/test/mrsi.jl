@@ -71,3 +71,24 @@ end
 
     @test MRSI.tmppca_mode_sizes(size(csi), (2, 2, 2), [[4], [5], [1, 2], [3]]) == [6, 4, 2]
 end
+
+@testitem "mrsi: the provenance of a denoised run names and loads TensorMPPCA" begin
+    import MRSI, MRSITwix
+
+    file = joinpath(pkgdir(MRSI), "test", "data", "test.dat")
+    path = tempname() * ".json"
+    denoised = MRSI.reconstruct_deuterium(file; denoise=(; window=(2, 2, 1)), zero_fill=true, provenance=path)
+    json = read(path, String)
+    rm(path)
+
+    version = string(pkgversion(TensorMPPCA))
+    @test MRSI.tmppca_version() == version
+    @test occursin("\"TensorMPPCA\": \"$version\"", json)
+    # the tensor modes of the denoised FIDs, not of the zero-filled output
+    n_fid = MRSITwix.read_scan_info(file)[:mrsi][:n_fid]
+    @test occursin("giving tensor modes [$n_fid, ", json)
+
+    replay = unescape_string(match(r"\"Julia\": \"(using .*)\"", json).captures[1])
+    @test startswith(replay, "using MRSI, TensorMPPCA; reconstruct_deuterium(")
+    @test Core.eval(Module(), Meta.parse(replay))[:mrsi] == denoised[:mrsi]
+end

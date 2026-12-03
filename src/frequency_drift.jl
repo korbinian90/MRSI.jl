@@ -32,8 +32,9 @@ Drift in Hz of every drift readout, with the place of each in the acquisition or
 `frequency_drift_reference`:
 - `:first_freqdrift_readouts`: the estimate minus the mean of the first 5 drift readouts; while fewer
   than 5 exist, the mean of those that do, so a value never depends on a later drift readout.
-  The estimate itself is not a physical quantity (it depends on the estimator and on what
-  else lies in the search window), the change since the start is.
+  This removes a constant offset of the estimate (it depends on the estimator and on what
+  else lies in the search window); contamination that changes over the scan, or a switch
+  to another peak, can still bias the drift.
 - `:absolute`: the estimate as it is.
 """
 function get_frequency_drift_with_positions(scan_info::MeasurementInfo; freq_drift_precision=2*16384,

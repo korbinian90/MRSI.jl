@@ -40,7 +40,7 @@ end
     @test_throws ArgumentError coil_combine_weights(refscan; combine_method=:nonsense)
 end
 
-@testitem "resample_matrix is a Fourier interpolation, as the online reconstruction's resampling" begin
+@testitem "resample_matrix is a Fourier interpolation" begin
     using MRSI, LinearAlgebra
     using MRSI: resample_matrix, position_in_plane
     no_window(s, n) = 1.0
@@ -56,7 +56,7 @@ end
         @test resample_matrix(n_in, 8, position_in_plane, no_window) * cispi.(2s .* pos(n_in)) ≈ cispi.(2s .* pos(8))
     end
 
-    # the online reconstruction's matrix: a frequency pair has weight 2, the band edge 2s == n_in weight 1
+    # Hamming-windowed Fourier interpolation matrix: a frequency pair has weight 2, the band edge 2s == n_in weight 1
     ice_window(s, n) = 0.54 + 0.46 * cos(2pi * s / n)
     function ice_resample(n_in, n_out)
         return [(ice_window(0, n_out) + sum((2s == n_in ? 1.0 : 2.0) * ice_window(s, n_out) *
@@ -80,14 +80,14 @@ end
         end
         return fft_slice_dim(cropped; dims=1)
     end
-    # the online reconstruction's z window of the frequency pair -+s of an n grid
+    # Hamming window along z of the frequency pair -+s of an n grid
     ice_window_z(s, n) = n == 1 ? 1.0 : 0.54 + 0.46 * cos(2pi * (-0.5 + (n ÷ 2 + s) / (n - 1)))
     for p_in in (8, 9, 63), p_out in filter(p -> p <= p_in, (1, 3, 5, 7, 9))
         # a signal band-limited to the output partitions comes out exactly
         kz_data = ComplexF64[2abs(kz(p, p_in)) <= p_out ? cis(0.3p) * (1 + 0.2p) : 0 for p in 1:p_in]
         expected = [sum(kz_data[p] * cispi(-2kz(p, p_in) * position_slice(o, p_out)) for p in 1:p_in) for o in 1:p_out]
         @test crop(kz_data, p_in, p_out, ones(p_out)) ≈ expected
-        # with the MRSI's z window it equals the online reconstruction's resampling of the reconstructed slices with its window
+        # with the MRSI's z window it equals resampling the reconstructed slices with that window
         kz_data = ComplexF64[cis(0.3p) * (1 + 0.2p) for p in 1:p_in]
         resampled = resample_matrix(p_in, p_out, position_slice, ice_window_z) * fft_slice_dim(kz_data; dims=1)
         kernel = p_out == 1 ? ones(1) : vec(hamming_filter_kernel_z(p_out))

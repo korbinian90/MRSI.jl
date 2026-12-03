@@ -8,7 +8,8 @@ reconstruct_online(f::AbstractString; kw...) = reconstruct_online(read_scan_info
 
 reconstruct_deuterium(f::AbstractString; old_headers=:auto, gyromagnetic_ratio=:auto, density_weighted=:auto, strict=false, kw...) =
     reconstruct_deuterium(read_scan_info(f; old_headers, strict, gyromagnetic_ratio=(gyromagnetic_ratio === :auto ? nothing : gyromagnetic_ratio));
-                          gyromagnetic_ratio, density_weighted, kw...)
+                          gyromagnetic_ratio, density_weighted,
+                          (old_headers === :auto ? (;) : (; old_headers))..., kw...)   # in kw, so the replay reads the headers alike
 
 reconstruct_like_MATLAB_full(f::AbstractString; old_headers=:auto, kw...) =
     reconstruct_like_MATLAB_full(read_scan_info(f; old_headers, kw...); old_headers, kw...)
