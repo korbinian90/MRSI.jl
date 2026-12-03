@@ -151,8 +151,11 @@ function dependency_versions()
     return versions
 end
 
-function software_info()
+function software_info(; denoised=false)
     commit, dirty = git_state()
+    dependencies = dependency_versions()
+    # a weak dependency the user loads, so its version comes from the loaded package
+    denoised && push!(dependencies, "TensorMPPCA" => tmppca_version())
     return obj(
         "Name" => "MRSI.jl",
         "Version" => package_version(),
@@ -160,7 +163,7 @@ function software_info()
         "GitDirty" => dirty,            # null when git was unavailable
         "Julia" => string(VERSION),
         "Platform" => string(Sys.MACHINE),
-        "Dependencies" => dependency_versions(),
+        "Dependencies" => dependencies,
     )
 end
 
@@ -254,6 +257,10 @@ function kspace_steps(o)
         "Concentric ring trajectory; circle radii $(o.online ? "calculated analytically" : "read from the readout headers") (online=$(o.online)). $(o.n_fid) FID points, $(o.n_rep) repetition(s), $(o.n_channels) channel(s). Header fixes: $(isempty(o.old_headers_applied) ? "none" : join(o.old_headers_applied, "; ")).",
         ["crt"]))
 
+    # both act on each readout as it is read, before any k-space step
+    frequency_drift_steps!(steps, skipped, o)
+    channel_mixing_steps!(steps, skipped, o)
+
     if o.do_fov_shift
         push!(steps, Step("FOV shift",
             "Phase ramp to the prescribed FOV offset, $(o.fov_shift_rotation) rotation" *
@@ -323,6 +330,27 @@ function kspace_steps(o)
     return steps, skipped
 end
 
+"""Frequency drift correction, which only `reconstruct_online` applies."""
+function frequency_drift_steps!(steps, skipped, o)
+    if o.pipeline == pipeline_name(:deuterium)
+        push!(skipped, Skipped("Frequency drift correction",
+            o.has_freqdrift ? "prescan path bypassed on the 2H route" : "no drift readouts in this measurement"))
+    elseif isnothing(o.frequency_drift_correction)
+        push!(skipped, Skipped("Frequency drift correction",
+            o.has_freqdrift ? "frequency_drift_correction=nothing" : "no drift readouts"))
+    else
+        estimator = o.frequency_drift_estimator === :summed_power ?
+                    "the peak of the channel-summed power spectrum, refined by a power centroid" :
+                    "the per-channel spectral peaks, trimmed mean over the channels"
+        reference = o.frequency_drift_reference === :first_freqdrift_readouts ?
+                    "relative to the mean of the first $FREQDRIFT_REFERENCE_READOUTS drift readouts" : "as absolute frequency"
+        push!(steps, Step("Frequency and phase correction",
+            "Frequency drift correction, mode $(o.frequency_drift_correction), fitted on the drift readouts: $estimator, $reference.",
+            ["keywords"]))
+    end
+    return nothing
+end
+
 """Noise decorrelation and coil compression, which both pipelines apply."""
 function channel_mixing_steps!(steps, skipped, o)
     # the plan resolved whether the optional noise scan allows it
@@ -346,10 +374,7 @@ function deuterium_steps(o)
 
     single_channel = o.n_channels == 1 ? "single 2H channel, nothing to combine" :
                      "the 2H path does not coil-combine ($(o.n_channels) channels kept separate)"
-    push!(skipped, Skipped("Frequency drift correction",
-        o.has_freqdrift ? "prescan path bypassed on the 2H route" : "no drift readouts in this measurement"))
     push!(skipped, Skipped("RF coil combination", single_channel))
-    channel_mixing_steps!(steps, skipped, o)
 
     append!(steps, denoise_steps(o))
     isnothing(o.denoise_options) && push!(skipped, Skipped("Denoising", "denoise=false"))
@@ -361,28 +386,6 @@ end
 """Steps `reconstruct_online` performs, in order."""
 function online_steps(o)
     steps, skipped = kspace_steps(o)
-    channel_mixing_steps!(steps, skipped, o)
-
-    if isnothing(o.frequency_drift_correction)
-        push!(skipped, Skipped("Frequency drift correction",
-            o.has_freqdrift ? "frequency_drift_correction=nothing" : "no drift readouts"))
-    else
-        estimator = o.frequency_drift_estimator === :summed_power ?
-                    "the peak of the channel-summed power spectrum, refined by a power centroid" :
-                    "the per-channel spectral peaks, trimmed mean over the channels"
-        reference = o.frequency_drift_reference === :first_freqdrift_readouts ?
-                    "relative to the mean of the first $FREQDRIFT_REFERENCE_READOUTS drift readouts" : "as absolute frequency"
-        push!(steps, Step("Frequency and phase correction",
-            "Frequency drift correction, mode $(o.frequency_drift_correction), fitted on the drift readouts: $estimator, $reference.",
-            ["keywords"]))
-    end
-
-    if o.matlab_z_apodization
-        push!(steps, Step("Apodization",
-            "$(window_label(o)) filter along z$(z_kernel_note(o)) applied after the transform and before coil combination" *
-            (o.kspace_window === :hamming ? ", matching MRSI_Reconstruction.m." : "."),
-            ["keywords"]))
-    end
 
     if isnothing(o.lipid_decon)
         push!(skipped, Skipped("Nuisance peak removal", "lipid_decon=nothing"))
@@ -390,6 +393,13 @@ function online_steps(o)
         push!(steps, Step("Nuisance peak removal",
             "Lipid decontamination, $(o.lipid_decon) regularization against a lipid basis from the skull region.",
             ["lipid"]))
+    end
+
+    if o.matlab_z_apodization
+        push!(steps, Step("Apodization",
+            "$(window_label(o)) filter along z$(z_kernel_note(o)) applied after the transform and before coil combination" *
+            (o.kspace_window === :hamming ? ", matching MRSI_Reconstruction.m." : "."),
+            ["keywords"]))
     end
 
     source = o.coil_source
@@ -505,7 +515,7 @@ Assemble the sidecar. `steps` and `skipped` come from a pipeline's step builder,
 so the record describes the run that produced the data rather than the defaults.
 """
 function provenance_record(pipeline, scan_info, scan, steps, skipped;
-    options=nothing, output=nothing, hash_input=false, density_weighted=false, n_fid=nothing)
+    options=nothing, output=nothing, hash_input=false, density_weighted=false, n_fid=nothing, denoised=false)
     time = iso8601(now())
     version = something(package_version(), "unknown")
     return obj(
@@ -513,7 +523,7 @@ function provenance_record(pipeline, scan_info, scan, steps, skipped;
         "Description" => "Reconstruction provenance for MRSI.jl. ProcessingApplied follows the NIfTI-MRS convention; see Citations.",
         "GeneratedAt" => time,
         "Pipeline" => string(pipeline),
-        "Software" => software_info(),
+        "Software" => software_info(; denoised),
         "Input" => input_info(scan_info[:filename]; hash=hash_input),
         "Acquisition" => acquisition_info(scan_info, scan; density_weighted, n_fid),
         "Output" => output,
@@ -535,10 +545,12 @@ function denoise_provenance(csi_list, denoise)
         opt_shrink=get(options, :opt_shrink, true))
 end
 
-function reproduce_block(pipeline, file, options)
+function reproduce_block(pipeline, file, options; denoised=false)
     shown = join(("$k=$(repr(v))" for (k, v) in pairs(options) if k !== :Julia), ", ")
+    # the denoising lives in TensorMPPCA, which MRSI never loads itself
+    packages = denoised ? "MRSI, TensorMPPCA" : "MRSI"
     return obj(
-        "Julia" => "using MRSI; $pipeline(raw\"$file\"; $shown)",
+        "Julia" => "using $packages; $pipeline(raw\"$file\"; $shown)",
         "Options" => obj((string(k) => v isa Union{Number,AbstractString,Bool,Nothing} ? v : string(v)
                           for (k, v) in pairs(options))...),
         "Note" => "Options not listed were at their library defaults for the recorded Version and GitCommit.",
@@ -564,8 +576,8 @@ end
     deuterium_provenance(plan, scan_info, csi_list; call, hash_input)
 
 Provenance record for a `reconstruct_deuterium` run. Every value the steps report
-comes from `plan`, which is what drove the reconstruction, so the record cannot
-describe something other than what ran.
+comes from `plan`, which is assembled after the reconstruction from the resolved
+options and the decision helpers the reconstruction shares.
 """
 deuterium_provenance(plan, scan_info, csi_list; call=nothing, hash_input=false) =
     pipeline_provenance(deuterium_steps, plan, scan_info, csi_list, call, hash_input)
@@ -582,5 +594,5 @@ function pipeline_provenance(build_steps, plan, scan_info, csi_list, call, hash_
     steps, skipped = build_steps(plan)
     return provenance_record(plan.pipeline, scan_info, scan_info[:mrsi], steps, skipped;
         options=call, output=output_info(csi_list), hash_input,
-        density_weighted=plan.density_weighted, n_fid=plan.n_fid)
+        density_weighted=plan.density_weighted, n_fid=plan.n_fid, denoised=!isnothing(plan.denoise_options))
 end

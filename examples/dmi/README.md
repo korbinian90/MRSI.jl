@@ -3,9 +3,9 @@
 Getting started guide for reconstructing 2H CRT-MRSI data, written for someone who
 has never used Julia. Everything below takes about 15 minutes the first time.
 
-This is the same reconstruction the online pipeline runs on the scanner. The two are
-verified against each other on both 7T DMI datasets (equidistant and density
-weighted) and agree to within numerical precision.
+The online reconstruction on the scanner follows the same steps. With the default
+settings (`denoise=false`) the two were compared on two 7T DMI test datasets
+(equidistant and density weighted) and agreed to within numerical precision.
 
 
 ## 1. Install Julia
@@ -79,18 +79,18 @@ larmor frequency  45.625552 MHz
 gyromagnetic ratio  6.536 MHz/T (2H = 6.536, 1H = 42.577)
 density weighted  true
 repetitions       1
-wrote meas_MID00020_..._provenance.json
+wrote scan_provenance.json
 csi (22, 22, 21, 96, 1)  = (x, y, z, FID, repetition), same order as csi.Data in MRSI_Reconstruction.m
 spectral width    380.23 Hz over 96 points
 central voxel peak at 4.89 ppm
-wrote meas_MID00020_..._csi.mat
+wrote scan_csi.mat
 ```
 
 The `.mat` goes into the directory you ran the command from (pass a second
 argument to choose another one). It loads straight into MATLAB:
 
 ```matlab
-d = load('meas_MID00020_..._csi.mat');
+d = load('scan_csi.mat');
 size(d.csi)     % 22 22 21 96   (MATLAB drops the trailing singleton repetition dim)
 ```
 
@@ -165,8 +165,8 @@ the single-repetition density-weighted volume it removes about 9 % of the norm a
 median estimated SNR gain of 1.5, and takes about 10 seconds on 16 cores. A series
 with more repetitions costs more: an 8-repetition set takes about a minute.
 
-It is **off by default** on purpose, so the Julia and online reconstructions stay
-bit-comparable. Turn it on when you want denoised output.
+It is **off by default** on purpose, so the output stays comparable with the online
+reconstruction, which does not denoise. Turn it on when you want denoised output.
 
 Denoising is threaded, so start julia with `--threads=auto`. Reconstruction is
 threaded too. On the 8-repetition `22x22x21x96` dataset, on 16

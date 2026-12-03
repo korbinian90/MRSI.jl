@@ -3,7 +3,7 @@
 
 # Dwells in ns the sequence fixes and no header carries
 const FREQDRIFT_DWELLTIME_NS = 90_000
-const NOISE_DWELLTIME_NS = 10_000   # lPrescansNoise_ADC_dwelltime
+const NOISE_DWELLTIME_NS = 10_000
 
 """
     read_scan_info(filename; old_headers=:auto, gyromagnetic_ratio=nothing, strict=false)
