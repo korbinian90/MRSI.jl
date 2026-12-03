@@ -444,11 +444,13 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
         kw_call = merge((; ice, do_freq_cor, gradient_delay_us, zero_fill, denoise),
                         gyromagnetic_ratio === :auto ? (;) : (; gyromagnetic_ratio),
                         density_weighted === :auto ? (;) : (; density_weighted),
+                        isnothing(n_fid) ? (;) : (; n_fid),
                         n_compressed_coils === :from_dat ? (;) : (; n_compressed_coils),
                         do_noise_decorrelation === :auto ? (;) : (; do_noise_decorrelation),
                         NamedTuple(kw))
         write_provenance(provenance, deuterium_provenance(plan, scan_info, csi_list;
-            call=reproduce_block("reconstruct_deuterium", scan_info[:filename], kw_call),
+            call=reproduce_block("reconstruct_deuterium", scan_info[:filename], kw_call;
+                denoised=!isnothing(plan.denoise_options)),
             hash_input))
     end
 

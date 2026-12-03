@@ -227,20 +227,22 @@ end
         result, read(path, String)
     end
 
-    # options that the prescan step and the file reader consume are recorded as well
-    ice, json = record(reconstruct_like_ICE; do_noise_decorrelation=false)
+    # options that the prescan step and the file reader consume are recorded as well;
+    # reconstruct_like_ICE does not denoise, so its replay needs no TensorMPPCA
+    ice, json = record(reconstruct_like_ICE; do_noise_decorrelation=false, denoise=true)
+    @test startswith(replay(json), "using MRSI; reconstruct_like_ICE(")
     @test occursin("do_noise_decorrelation=false", replay(json))
     @test !occursin("from the NOISADJSCAN", json)
     @test Core.eval(Module(), Meta.parse(replay(json)))[:ONLINE] == ice[:ONLINE]
 
-    deuterium, json = record(reconstruct_deuterium; old_headers=false)
+    deuterium, json = record(reconstruct_deuterium; old_headers=false, n_fid=136)
     @test startswith(replay(json), "using MRSI; reconstruct_deuterium(")
     @test occursin("old_headers=false", replay(json))
+    @test occursin("n_fid=136", replay(json))
     @test Core.eval(Module(), Meta.parse(replay(json)))[:ONLINE] == deuterium[:ONLINE]
 
-    # the denoising lives in TensorMPPCA, which the replay has to load
-    julia(options) = Dict(MRSI.reproduce_block("reconstruct_deuterium", "scan.dat", options))["Julia"]
-    @test startswith(julia((; denoise=true)), "using MRSI, TensorMPPCA; ")
-    @test startswith(julia((; denoise=(; window=(2, 2, 1)))), "using MRSI, TensorMPPCA; ")
-    @test startswith(julia((; denoise=false)), "using MRSI; ")
+    # the denoising lives in TensorMPPCA, which the replay loads only when it denoised
+    julia(denoised) = Dict(MRSI.reproduce_block("reconstruct_deuterium", "scan.dat", (; denoise=denoised); denoised))["Julia"]
+    @test startswith(julia(true), "using MRSI, TensorMPPCA; ")
+    @test startswith(julia(false), "using MRSI; ")
 end

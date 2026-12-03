@@ -543,10 +543,10 @@ function denoise_provenance(csi_list, denoise)
         opt_shrink=get(options, :opt_shrink, true))
 end
 
-function reproduce_block(pipeline, file, options)
+function reproduce_block(pipeline, file, options; denoised=false)
     shown = join(("$k=$(repr(v))" for (k, v) in pairs(options) if k !== :Julia), ", ")
     # the denoising lives in TensorMPPCA, which MRSI never loads itself
-    packages = get(options, :denoise, false) === false ? "MRSI" : "MRSI, TensorMPPCA"
+    packages = denoised ? "MRSI, TensorMPPCA" : "MRSI"
     return obj(
         "Julia" => "using $packages; $pipeline(raw\"$file\"; $shown)",
         "Options" => obj((string(k) => v isa Union{Number,AbstractString,Bool,Nothing} ? v : string(v)
