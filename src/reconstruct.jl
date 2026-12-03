@@ -277,6 +277,8 @@ function reconstruct_like_ICE(scan_info::MeasurementInfo; ice=true, prescan=true
     # fail before the navigator fit and the coil compression when several channels have no coil reference
     resolved_coil_weight_source(scan_info, kw[:combine], get(kw, :coil_weights, nothing), get(kw, :coil_reference, :auto),
                                 data_channels(scan_info; kw...))
+    # handle_prescans consumes these, but the record and the replay need them
+    prescan_options = (; (k => kw[k] for k in (:n_compressed_coils, :do_noise_decorrelation, :old_headers) if haskey(kw, k))...)
     kw = handle_prescans(scan_info; kw...)
 
     reco_scans = Dict{Symbol, Any}()
@@ -300,7 +302,7 @@ function reconstruct_like_ICE(scan_info::MeasurementInfo; ice=true, prescan=true
     if !isnothing(provenance)
         # kw has already been through handle_prescans, so drop the two entries that
         # are computed data rather than settings
-        passed = Base.structdiff(NamedTuple(kw), (; frequency_drift=0, channel_mixing_matrix=0))
+        passed = merge(Base.structdiff(NamedTuple(kw), (; frequency_drift=0, channel_mixing_matrix=0)), prescan_options)
         # An explicit keyword, so it is not in kw; the replay needs it.
         isnothing(larmor_frequency) || (passed = merge(passed, (; larmor_frequency)))
         plan = reconstruction_plan(:ice, scan_info; ice, data_channels=get_channel_size(scan_info[:ONLINE], kw), passed...)
@@ -361,7 +363,8 @@ protocol, see `is_density_weighted`) are dispatched to
 """
 reconstruct_deuterium(f::AbstractString; old_headers=:auto, gyromagnetic_ratio=:auto, density_weighted=:auto, strict=false, kw...) =
     reconstruct_deuterium(read_scan_info(f; old_headers, strict, gyromagnetic_ratio=(gyromagnetic_ratio === :auto ? nothing : gyromagnetic_ratio));
-                          gyromagnetic_ratio, density_weighted, kw...)
+                          gyromagnetic_ratio, density_weighted,
+                          (old_headers === :auto ? (;) : (; old_headers))..., kw...)   # in kw, so the replay reads the headers alike
 function reconstruct_deuterium(scan_info::MeasurementInfo;
         gyromagnetic_ratio = :auto,
         density_weighted = :auto,

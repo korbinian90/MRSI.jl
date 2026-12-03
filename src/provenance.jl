@@ -542,8 +542,10 @@ end
 
 function reproduce_block(pipeline, file, options)
     shown = join(("$k=$(repr(v))" for (k, v) in pairs(options) if k !== :Julia), ", ")
+    # the denoising lives in TensorMPPCA, which MRSI never loads itself
+    packages = get(options, :denoise, false) === false ? "MRSI" : "MRSI, TensorMPPCA"
     return obj(
-        "Julia" => "using MRSI; $pipeline(raw\"$file\"; $shown)",
+        "Julia" => "using $packages; $pipeline(raw\"$file\"; $shown)",
         "Options" => obj((string(k) => v isa Union{Number,AbstractString,Bool,Nothing} ? v : string(v)
                           for (k, v) in pairs(options))...),
         "Note" => "Options not listed were at their library defaults for the recorded Version and GitCommit.",

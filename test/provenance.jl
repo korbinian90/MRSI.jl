@@ -218,3 +218,29 @@ end
         "Denoising", "Zero-filling"]
     @test only(filter(s -> s.method == "Frequency drift correction", skipped)).reason == "prescan path bypassed on the 2H route"
 end
+
+@testitem "provenance: the recorded command replays the run" setup = [ProvenanceData] begin
+    replay(json) = unescape_string(match(r"\"Julia\": \"(using .*)\"", json).captures[1])
+    record(reco; kw...) = mktemp() do path, io
+        close(io)
+        result = reco(datfile; provenance=path, kw...)
+        result, read(path, String)
+    end
+
+    # options that the prescan step and the file reader consume are recorded as well
+    ice, json = record(reconstruct_like_ICE; do_noise_decorrelation=false)
+    @test occursin("do_noise_decorrelation=false", replay(json))
+    @test !occursin("from the NOISADJSCAN", json)
+    @test Core.eval(Module(), Meta.parse(replay(json)))[:ONLINE] == ice[:ONLINE]
+
+    deuterium, json = record(reconstruct_deuterium; old_headers=false)
+    @test startswith(replay(json), "using MRSI; reconstruct_deuterium(")
+    @test occursin("old_headers=false", replay(json))
+    @test Core.eval(Module(), Meta.parse(replay(json)))[:ONLINE] == deuterium[:ONLINE]
+
+    # the denoising lives in TensorMPPCA, which the replay has to load
+    julia(options) = Dict(MRSI.reproduce_block("reconstruct_deuterium", "scan.dat", options))["Julia"]
+    @test startswith(julia((; denoise=true)), "using MRSI, TensorMPPCA; ")
+    @test startswith(julia((; denoise=(; window=(2, 2, 1)))), "using MRSI, TensorMPPCA; ")
+    @test startswith(julia((; denoise=false)), "using MRSI; ")
+end
