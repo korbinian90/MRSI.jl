@@ -1,19 +1,16 @@
-# Every decision a reconstruction makes, resolved once before it starts.
+# The decisions of a reconstruction, resolved for the provenance record.
 #
 # Two kinds of thing get settled here. What the caller asked for, and what the
 # measurement allows: whether the headers use the old layout, whether the
 # acquisition is density weighted, how many FID points were really acquired,
 # which prescans exist. Both end up as plain fields on a `ReconstructionPlan`.
 #
-# The point is that the plan is what the pipeline branches on and what the
-# provenance record prints, so the two cannot disagree. Where a decision still
-# lives inside the recon, the plan calls the same predicate the recon calls
-# rather than restating the rule: see `applies_z_apodization` below, and
-# `uses_old_headers`, `is_density_weighted`, `denoise_options`, `applies_noise_decorrelation`,
-# `coil_weight_source`, `check_B0_reference`.
-#
-# A rule restated in two places is the bug this file exists to prevent. Six of
-# them reached the provenance record before it did.
+# The entry points build the plan after the reconstruction, from the options it
+# resolved, and the provenance record prints it. To keep the two in step, the plan
+# calls the same predicate the recon calls rather than restating the rule: see
+# `applies_z_apodization` below, and `uses_old_headers`, `is_density_weighted`,
+# `denoise_options`, `applies_noise_decorrelation`, `coil_weight_source`,
+# `check_B0_reference`. A rule restated in two places can drift apart.
 
 """
     applies_z_apodization(do_hamming_filter_z, n_part)
@@ -296,9 +293,8 @@ function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoi
     density_weighted = haskey(kw, :density_weighted) ? kw[:density_weighted] : is_density_weighted(scan)
     deuterium = pipeline === :deuterium   # single nucleus, no coil combination or drift correction
 
-    # reconstruct_like_ICE takes its defaults from the protocol, mirroring ICE's
-    # `m_b*Correction = !alICEProgramPara[N]`. Resolving that here rather than in the
-    # entry point is the point of the plan: one place decides, everything else reads.
+    # reconstruct_like_ICE takes its defaults from the protocol: a correction is on
+    # when its `alICEProgramPara[N]` flag is 0. The plan applies the same rule for the record.
     protocol(key) = !deuterium && haskey(scan_info, key) && scan_info[key]
     ice_default(key, on, off) = deuterium ? off : (protocol(key) ? on : off)
     # the gradient delay switch holds for both pipelines

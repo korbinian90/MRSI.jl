@@ -562,8 +562,8 @@ end
     deuterium_provenance(plan, scan_info, csi_list; call, hash_input)
 
 Provenance record for a `reconstruct_deuterium` run. Every value the steps report
-comes from `plan`, which is what drove the reconstruction, so the record cannot
-describe something other than what ran.
+comes from `plan`, which is assembled after the reconstruction from the resolved
+options and the decision helpers the reconstruction shares.
 """
 deuterium_provenance(plan, scan_info, csi_list; call=nothing, hash_input=false) =
     pipeline_provenance(deuterium_steps, plan, scan_info, csi_list, call, hash_input)
