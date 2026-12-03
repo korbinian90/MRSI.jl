@@ -1,0 +1,16 @@
+cff-version: 1.2.0
+message: "If you use MRSI.jl, please cite it as below. The provenance file of a run lists the papers behind the methods it applied."
+type: software
+title: "MRSI.jl"
+abstract: "Vienna CRT MRSI reconstruction in Julia with low RAM requirement."
+authors:
+  - family-names: Eckstein
+    given-names: Korbinian
+repository-code: "https://github.com/korbinian90/MRSI.jl"
+url: "https://korbinian90.github.io/MRSI.jl/dev/"
+license: MIT
+keywords:
+  - MRSI
+  - magnetic resonance spectroscopic imaging
+  - image reconstruction
+  - Julia
