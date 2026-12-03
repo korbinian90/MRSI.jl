@@ -137,8 +137,7 @@ A sequence states the k-space window in one ICE program slot, `alICEProgramPara[
 Any other value is an error. With a stated window the circle count `alFree[0]` alone decides the layout:
 equidistant at half the grid, density weighted otherwise; the Density selection is not read. Hamming and Hann
 are meant for equidistant sampling: with another circle count `read_scan_info` warns and the scan is
-reconstructed density weighted with the window in plane, or raises with `strict=true` (a release build of ICE
-refuses it). Every entry point takes the stated window unless `kspace_window` (`:hamming`, `:hann`, `:none`) is
+reconstructed density weighted with the window in plane, or raises with `strict=true`. Every entry point takes the stated window unless `kspace_window` (`:hamming`, `:hann`, `:none`) is
 given; `reconstruct_like_MATLAB_full` keeps Hamming, as Part1 does. The plan and the provenance record name where
 the window came from.
 
@@ -157,7 +156,8 @@ The behaviour before these defaults is `frequency_drift_estimator=:channel_peaks
 frequency_drift_correction=:per_TI`.
 
 The absolute navigator frequency depends on the estimator and on what else lies in the search window (at 3T scalp
-lipid does, 3.4 ppm below water), the change since the start does not, hence the relative reference. If lipid is
+lipid does, 3.4 ppm below water). The relative reference removes a constant offset of the estimate; contamination
+that changes over the scan, or a switch to another peak, can still bias the drift. If lipid is
 stronger than the water at the lower edge of the search window, the strongest line is that edge and the
 reconstruction warns; the correction then has no valid value for those navigators.
 
