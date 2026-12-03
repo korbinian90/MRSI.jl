@@ -188,9 +188,10 @@ write a JSON sidecar next to the output describing the run:
 reconstruct_deuterium(dat_file; denoise=true, provenance="reco_provenance.json")
 ```
 
-It records the MRSI.jl version and git commit, the Julia and dependency versions,
-the input file with its size and modification time, the acquisition parameters, and
-an ordered list of every processing step that ran, with the values it used. Steps
+It records the MRSI.jl version and git commit, the Julia and dependency versions
+(TensorMPPCA's too when it denoised), the input file with its size and modification
+time, the acquisition parameters, a Julia command that replays the run, and an
+ordered list of every processing step that ran, with the values it used. Steps
 deliberately skipped are listed separately with the reason, and the papers behind
 the methods that ran are collected with their DOIs.
 

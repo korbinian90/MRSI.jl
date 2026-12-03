@@ -425,6 +425,8 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
 
     # denoise the acquired FIDs, before any spectral zero fill
     csi_list = denoise_reconstruction(csi_list, denoise)
+    # the record's tensor modes are those of the denoised FIDs, not of the zero-filled output
+    denoise_record = isnothing(provenance) ? nothing : denoise_provenance(csi_list, denoise)
 
     if zero_fill
         csi_list = map(csi_list) do csi
@@ -438,7 +440,7 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
             reconstruction_plan(:deuterium, scan_info; ice, do_freq_cor, do_noise_decorrelation,
                 data_channels=get_channel_size(main_scan, shared),
                 gradient_delay_us, zero_fill, density_weighted=is_dw, kw...),
-            denoise_provenance(csi_list, denoise))
+            denoise_record)
         kw_call = merge((; ice, do_freq_cor, gradient_delay_us, zero_fill, denoise),
                         gyromagnetic_ratio === :auto ? (;) : (; gyromagnetic_ratio),
                         density_weighted === :auto ? (;) : (; density_weighted),
