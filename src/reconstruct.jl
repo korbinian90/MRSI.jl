@@ -5,7 +5,7 @@ Reconstructs a CRT-MRSI dat file in the SIEMENS format.
 
 Set `mmap` to `:auto` (default: map to a temporary file if the array does not fit into free memory), `false` (RAM), `true` (always map), or a folder for the temporary file.
 Set `datatype` to the desired output type (default: `ComplexF32`).
-Coil combine is performed automatically for AC datasets. Set `combine=true` (default) or `false` to force coil combination (including normalization by the patrefscan).
+Coil combine is performed automatically for AC datasets. Set `combine=true` (default) to combine the channels (including normalization by the patrefscan), or `false` to keep them separate.
 Set `ref_point_for_combine=5` (default) to choose the reference point for coil combination.
 Set `coil_weights` to the result of `coil_combine_weights(refscan)` to combine with those instead of deriving new ones from the patrefscan.
 Set `coil_reference=:auto` (default) to take the coil reference as ICE does: the patrefscan, else the PATREFANDIMASCAN at FID point 2 brought onto the MRSI grid (see `prescan_coil_reference`), else a single channel is passed on unchanged, and several channels without a reference are an error. `:refscan` and `:prescan` insist on one of them.
@@ -28,8 +28,8 @@ Set `larmor_frequency` to reconstruct as if measured at that Larmor frequency in
 Set `do_dens_comp=true` (default) to apply density compensation.
 Set `conj_in_beginning=true` (default) to conjugate k-space data at the beginning.
 Set `zero_fill=false` (default) to disable zero-filling; set to `true` to enable.
-For lipid decontamination, pass the filenames of Float32 raw files via `lipid_mask` and `brain_mask`, or use `lipid_mask=:from_spectrum`. If nothing is provided, a full mask is used.
-Set settings for lipid decontamination: `L2_beta=0.1f0`, `L1_n_loops=5`.
+For lipid decontamination the lipid mask is derived from the spectra. Pass a `brain_mask` array, or leave it out to derive one from the PATREFSCAN; without a PATREFSCAN `brain_mask` is required.
+Set settings for lipid decontamination: `L2_beta=0.2f0`, `L1_n_loops=5`.
 
     csi = reconstruct(filename; options...)
 """
@@ -251,11 +251,8 @@ function reconstruct_like_ICE(scan_info::MeasurementInfo; ice=true, prescan=true
         provenance=nothing, hash_input=false, larmor_frequency=nothing, kw...)
     override_larmor_frequency!(scan_info, larmor_frequency)
     # DAT protocol as default; caller can still override by passing the kwarg.
-    # Mirrors the on-scanner reconstruction (each correction is on when its
-    # `alICEProgramPara[N]` flag is 0), but only when the caller hasn't expressed a preference. Julia 1-indexed
-    # [13..15] = ICE 0-indexed [12..14]: freq_offset, freq_drift, grad_delay.
-    # Without these defaults, Julia's :per_TI default ran drift fits on DATs
-    # where ICE has drift disabled — see feedback_ice_julia_bisection_strategy.
+    # Each correction is on when its `alICEProgramPara[N]` flag is 0. Julia 1-indexed
+    # [13..15] = 0-indexed [12..14]: freq_offset, freq_drift, grad_delay.
     kw = Dict{Symbol,Any}(kw...)
     if !haskey(kw, :frequency_drift_correction) && !scan_info[:protocol_do_freq_drift_correction]
         kw[:frequency_drift_correction] = nothing
@@ -280,6 +277,8 @@ function reconstruct_like_ICE(scan_info::MeasurementInfo; ice=true, prescan=true
     # fail before the navigator fit and the coil compression when several channels have no coil reference
     resolved_coil_weight_source(scan_info, kw[:combine], get(kw, :coil_weights, nothing), get(kw, :coil_reference, :auto),
                                 data_channels(scan_info; kw...))
+    # handle_prescans consumes these, but the record and the replay need them
+    prescan_options = (; (k => kw[k] for k in (:n_compressed_coils, :do_noise_decorrelation, :old_headers) if haskey(kw, k))...)
     kw = handle_prescans(scan_info; kw...)
 
     reco_scans = Dict{Symbol, Any}()
@@ -303,7 +302,7 @@ function reconstruct_like_ICE(scan_info::MeasurementInfo; ice=true, prescan=true
     if !isnothing(provenance)
         # kw has already been through handle_prescans, so drop the two entries that
         # are computed data rather than settings
-        passed = Base.structdiff(NamedTuple(kw), (; frequency_drift=0, channel_mixing_matrix=0))
+        passed = merge(Base.structdiff(NamedTuple(kw), (; frequency_drift=0, channel_mixing_matrix=0)), prescan_options)
         # An explicit keyword, so it is not in kw; the replay needs it.
         isnothing(larmor_frequency) || (passed = merge(passed, (; larmor_frequency)))
         plan = reconstruction_plan(:ice, scan_info; ice, data_channels=get_channel_size(scan_info[:ONLINE], kw), passed...)
@@ -355,8 +354,8 @@ protocol, see `is_density_weighted`) are dispatched to
 - `do_noise_decorrelation=:auto` (default) noise-decorrelates with the NOISADJSCAN where the
   measurement has one, and `n_compressed_coils=:from_dat` compresses as the protocol asks, both
   as in ICE; see `reconstruct`.
-- `denoise=false` (default) leaves the reconstruction untouched, which is what
-  keeps this path numerically identical to the ICE pipeline. `denoise=true`
+- `denoise=false` (default) skips denoising, so the output stays comparable with
+  the online reconstruction, which does not denoise. `denoise=true`
   applies tensor MP-PCA with the settings of the MATLAB reference MRSI_Reconstruction.m
   (a `nx/4` cubic patch, modes `{t, rep, xy, z}`, all repetitions denoised
   together); pass a NamedTuple to override any `denoise_tmppca` keyword.
@@ -364,7 +363,8 @@ protocol, see `is_density_weighted`) are dispatched to
 """
 reconstruct_deuterium(f::AbstractString; old_headers=:auto, gyromagnetic_ratio=:auto, density_weighted=:auto, strict=false, kw...) =
     reconstruct_deuterium(read_scan_info(f; old_headers, strict, gyromagnetic_ratio=(gyromagnetic_ratio === :auto ? nothing : gyromagnetic_ratio));
-                          gyromagnetic_ratio, density_weighted, kw...)
+                          gyromagnetic_ratio, density_weighted,
+                          (old_headers === :auto ? (;) : (; old_headers))..., kw...)   # in kw, so the replay reads the headers alike
 function reconstruct_deuterium(scan_info::MeasurementInfo;
         gyromagnetic_ratio = :auto,
         density_weighted = :auto,
@@ -425,6 +425,8 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
 
     # denoise the acquired FIDs, before any spectral zero fill
     csi_list = denoise_reconstruction(csi_list, denoise)
+    # the record's tensor modes are those of the denoised FIDs, not of the zero-filled output
+    denoise_record = isnothing(provenance) ? nothing : denoise_provenance(csi_list, denoise)
 
     if zero_fill
         csi_list = map(csi_list) do csi
@@ -438,15 +440,17 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
             reconstruction_plan(:deuterium, scan_info; ice, do_freq_cor, do_noise_decorrelation,
                 data_channels=get_channel_size(main_scan, shared),
                 gradient_delay_us, zero_fill, density_weighted=is_dw, kw...),
-            denoise_provenance(csi_list, denoise))
+            denoise_record)
         kw_call = merge((; ice, do_freq_cor, gradient_delay_us, zero_fill, denoise),
                         gyromagnetic_ratio === :auto ? (;) : (; gyromagnetic_ratio),
                         density_weighted === :auto ? (;) : (; density_weighted),
+                        isnothing(n_fid) ? (;) : (; n_fid),
                         n_compressed_coils === :from_dat ? (;) : (; n_compressed_coils),
                         do_noise_decorrelation === :auto ? (;) : (; do_noise_decorrelation),
                         NamedTuple(kw))
         write_provenance(provenance, deuterium_provenance(plan, scan_info, csi_list;
-            call=reproduce_block("reconstruct_deuterium", scan_info[:filename], kw_call),
+            call=reproduce_block("reconstruct_deuterium", scan_info[:filename], kw_call;
+                denoised=!isnothing(plan.denoise_options)),
             hash_input))
     end
 
@@ -501,11 +505,12 @@ reconstruct_like_MATLAB_full(f::AbstractString; old_headers=:auto, kw...) =
     reconstruct_like_MATLAB_full(read_scan_info(f; old_headers, kw...); old_headers, kw...)
 
 """
-    reconstruct_like_MATLAB_full(file; ref_point_for_combine=4, do_hamming_filter_z=:matlab, combine_method=nothing, final_scale=1.0e5, fov_shift_rotation=:matlab_legacy, kspace_window=:hamming, ...)
+    reconstruct_like_MATLAB_full(file; ref_point_for_combine=4, do_hamming_filter_z=:matlab, combine_method=:matlab, final_scale=1.0e5, fov_shift_rotation=:matlab_legacy, kspace_window=:hamming, ...)
 
 Reconstruct using defaults that match the full Part1 of the MATLAB reference `MRSI_Reconstruction.m`
 output (the pipeline that produces `CombinedCSI.mat`), which windows with Hamming
-whatever the protocol states.
+whatever the protocol states. `combine_method=:matlab` takes `:phase_only` for a single
+channel and `:musical` otherwise.
 
 Warning: For single-channel there is a scale difference, since AutoScale is not implemented.
 """

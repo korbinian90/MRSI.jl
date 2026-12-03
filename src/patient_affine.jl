@@ -1,21 +1,23 @@
-## Build a 4×4 voxel→patient affine for NIfTI sform/qform, sourced from the
-## same protocol fields (sSliceArray position + normal, dInPlaneRot, FOV)
-## that the scanner's DICOM geometry uses. Without this, every NIfTI written downstream gets
-## an identity-rotation affine and won't overlay on a structural T1/MPRAGE.
+## Build a 4×4 voxel→patient affine for NIfTI sform/qform from the protocol
+## geometry (sSliceArray position + normal, dInPlaneRot, FOV). Without this, every
+## NIfTI written downstream gets an identity-rotation affine and won't overlay on a
+## structural T1/MPRAGE.
 ##
-## Convention: returns a matrix in **Siemens raw axis order (Cor, Sag, Tra)**
-## that maps integer voxel index (0-indexed) → patient-frame mm. Most viewers
-## treat sform_code=1 (scanner anatomical) as RAS, so a caller that wants
-## strict NIfTI-RAS overlay against an MNI-space T1 may need to apply the
-## (Cor,Sag,Tra) → (R,A,S) sign flip. For MRSI ↔ structural overlay where
-## both files originate from the same DAT, this convention is self-consistent.
+## Convention: the default returns raw (Cor, Sag, Tra) coordinates, mapping the
+## integer voxel index (0-indexed) to patient-frame mm. Use `axis_convention=:ras`
+## for a NIfTI affine: it swaps the first two coordinates and flips their signs.
+## Neither registers the image to MNI space.
+##
+## The orientation class and the slice basis follow spec2nii (`class_ori`,
+## `calc_prs`, BSD 3-Clause, see THIRD_PARTY_NOTICES.md).
 
 """
     siemens_orientation_class(sag, cor, tra)
 
 Classify a slice normal given as Siemens (Sag, Cor, Tra) components as
-`:sagittal`, `:coronal` or `:transverse`. Ties compare with exact `==`.
-Same convention as spec2nii's `class_ori`.
+`:sagittal`, `:coronal` or `:transverse`. Follows the branch structure of
+spec2nii's `class_ori`, with exact equality (`==`) for ties where spec2nii uses
+`np.isclose`, so near-ties can classify differently.
 """
 function siemens_orientation_class(sag, cor, tra)
     abs_sag, abs_cor, abs_tra = abs(sag), abs(cor), abs(tra)
@@ -53,7 +55,7 @@ end
 
 Rotation from patient (Cor, Sag, Tra) to the Siemens slice basis, taking
 `slice_normal` to `[0, 0, 1]`; its rows are the phase, -read and normal directions.
-Same convention as spec2nii's `calc_prs`.
+Follows spec2nii's `calc_prs`.
 """
 function slice_basis_rotation(slice_normal)
     normal = slice_normal ./ norm(slice_normal)
@@ -88,7 +90,7 @@ slice_aligned_rotation(slice_normal, in_plane_rotation) =
                          axis_convention=:siemens, scan_type=:ONLINE)
 
 Compute the 4×4 voxel→patient-frame affine matrix for a reconstructed CSI
-volume, matching the geometry of the scanner's DICOM output.
+volume from the protocol geometry.
 
 If `matrix_size` and `voxel_size` are not supplied they are derived from
 `scan_info[scan_type]` (default `:ONLINE`). Pass them explicitly when the
@@ -104,8 +106,9 @@ output grid differs from the recon-time grid (e.g. zerofilled output).
 - `scan_type::Symbol` — which scan_info block to source defaults from.
 
 # Returns
-4×4 `Matrix{Float64}` suitable for assignment to `NIVolume`'s sform/qform or
-`nibabel.Nifti1Image`'s affine.
+4×4 `Matrix{Float64}`. With `axis_convention=:ras` it can be assigned to
+`NIVolume`'s sform/qform or `nibabel.Nifti1Image`'s affine; the default
+`:siemens` gives raw Cor/Sag/Tra coordinates.
 """
 function build_patient_affine(scan_info;
                               matrix_size::Union{Nothing,NTuple{3,Int}} = nothing,
@@ -131,10 +134,8 @@ function build_patient_affine(scan_info;
     vx, vy, vz = voxel_size
     Nx, Ny, Nz = matrix_size
 
-    # `:position` is the SLICE-CENTER patient-frame coord (Cor, Sag, Tra).
-    # ImagePositionPatient in DICOM is the CENTER of voxel (0,0,0) of the
-    # first slice. Offset is therefore half the in-plane FOV (along each
-    # in-plane voxel axis) and zero in the slice direction (first slice).
+    # `:position` is the slab centre in patient-frame (Cor, Sag, Tra). Voxel
+    # (0,0,0) lies half the centre-to-centre extent away along all three voxel axes.
     pos_center = Vector{Float64}(scan_info[:position])
     pos_voxel000 = pos_center .- R_voxel_to_patient * [vx * (Nx - 1) / 2,
                                                        vy * (Ny - 1) / 2,

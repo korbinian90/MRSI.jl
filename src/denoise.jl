@@ -18,3 +18,10 @@ tmppca_mode_sizes(args...) = error(TMPPCA_NOT_LOADED)
 
 tmppca_loaded() = isdefined(Base, :get_extension) &&
                   !isnothing(Base.get_extension(@__MODULE__, :MRSITensorMPPCAExt))
+
+"""Version of the loaded TensorMPPCA, or `nothing` when it is not loaded."""
+function tmppca_version()
+    tmppca_loaded() || return nothing
+    version = pkgversion(Base.get_extension(@__MODULE__, :MRSITensorMPPCAExt).TensorMPPCA)
+    return isnothing(version) ? nothing : string(version)
+end

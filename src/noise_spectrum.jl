@@ -1,4 +1,4 @@
-# The noise ADC dwell in ns. The sequence fixes it (csi_fid, lPrescansNoise_ADC_dwelltime); no header carries it.
+# The ADC dwell of the noise readouts in ns (10 us), fixed by the supported sequence; no header carries it.
 const NOISE_DWELLTIME_NS = 10_000
 
 """

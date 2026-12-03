@@ -9,7 +9,8 @@ Magn Reson Med 2023, [doi:10.1002/mrm.29478](https://doi.org/10.1002/mrm.29478).
 
 The reference implementation is licensed under GPL-3.0, and so is this port: see
 [LICENSE](LICENSE). That is why it is a package of its own. MRSI.jl is MIT
-licensed, does not depend on this package and does not load it.
+licensed and lists this package only as an optional weak dependency, which it never
+loads itself.
 
 ## Use with MRSI.jl
 
