@@ -193,3 +193,28 @@ end
     @test !occursin("Hann", default)
     @test field(default, "kspace_window") === nothing
 end
+
+@testitem "provenance: steps are listed in the order they run" setup = [ProvenanceData] begin
+    info = read_scan_info(datfile)
+    with(plan; kw...) = MRSI.ReconstructionPlan(; (f => get(kw, f, getfield(plan, f)) for f in fieldnames(MRSI.ReconstructionPlan))...)
+    label(s) = s.method == "Frequency and phase correction" ? join(split(s.details)[1:2], " ") : s.method
+    # every optional step on except the k-space window, which would only repeat "Apodization"
+    shared = (; has_phascor=true, do_noise_decorrelation=true, do_freq_cor=true, do_hamming_filter=false, zero_fill=true)
+
+    ice = with(reconstruction_plan(:ice, info); shared...,
+        frequency_drift_correction=MRSI.FREQUENCY_DRIFT_DEFAULTS.correction,
+        frequency_drift_estimator=MRSI.FREQUENCY_DRIFT_DEFAULTS.estimator,
+        frequency_drift_reference=MRSI.FREQUENCY_DRIFT_DEFAULTS.reference,
+        lipid_decon=:L2, matlab_z_apodization=true, do_B0_correction=true)
+    @test label.(first(MRSI.ice_steps(ice))) == ["Raw data reading", "Frequency drift",
+        "Noise decorrelation and coil compression", "FOV shift", "Conjugation", "Frequency offset",
+        "Density compensation", "Fourier transform", "Fourier transform", "Nuisance peak removal",
+        "Apodization", "RF coil combination", "B0 correction", "Zero-filling"]
+
+    denoise = (; window=(2, 2, 1), indices=[[4], [5], [1, 2], [3]], modes=[144, 4], opt_shrink=true)
+    steps, skipped = MRSI.deuterium_steps(with(reconstruction_plan(:deuterium, info); shared..., denoise_options=denoise))
+    @test label.(steps) == ["Raw data reading", "Noise decorrelation and coil compression", "FOV shift",
+        "Conjugation", "Frequency offset", "Density compensation", "Fourier transform", "Fourier transform",
+        "Denoising", "Zero-filling"]
+    @test only(filter(s -> s.method == "Frequency drift correction", skipped)).reason == "prescan path bypassed on the 2H route"
+end

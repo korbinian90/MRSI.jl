@@ -252,6 +252,10 @@ function kspace_steps(o)
         "Siemens TWIX (VD/VE). Concentric ring trajectory; circle radii $(o.ice ? "calculated analytically" : "read from the MDH headers") (ice=$(o.ice)). $(o.n_fid) FID points, $(o.n_rep) repetition(s), $(o.n_channels) channel(s). Header fixes: $(isempty(o.old_headers_applied) ? "none" : join(o.old_headers_applied, "; ")).",
         ["crt"]))
 
+    # both act on each readout as it is read, before any k-space step
+    frequency_drift_steps!(steps, skipped, o)
+    channel_mixing_steps!(steps, skipped, o)
+
     if o.do_fov_shift
         push!(steps, Step("FOV shift",
             "Phase ramp to the prescribed FOV offset, $(o.fov_shift_rotation) rotation" *
@@ -321,6 +325,27 @@ function kspace_steps(o)
     return steps, skipped
 end
 
+"""Frequency drift correction, which only `reconstruct_like_ICE` applies."""
+function frequency_drift_steps!(steps, skipped, o)
+    if o.pipeline == pipeline_name(:deuterium)
+        push!(skipped, Skipped("Frequency drift correction",
+            o.has_phascor ? "prescan path bypassed on the 2H route" : "no PHASCOR prescan in this measurement"))
+    elseif isnothing(o.frequency_drift_correction)
+        push!(skipped, Skipped("Frequency drift correction",
+            o.has_phascor ? "frequency_drift_correction=nothing" : "no PHASCOR prescan"))
+    else
+        estimator = o.frequency_drift_estimator === :summed_power ?
+                    "the peak of the channel-summed power spectrum, refined by a power centroid" :
+                    "the per-channel spectral peaks, trimmed mean over the channels"
+        reference = o.frequency_drift_reference === :first_navigators ?
+                    "relative to the mean of the first $DRIFT_REFERENCE_NAVIGATORS navigators" : "as absolute frequency"
+        push!(steps, Step("Frequency and phase correction",
+            "Frequency drift correction, mode $(o.frequency_drift_correction), fitted on the PHASCOR navigator: $estimator, $reference.",
+            ["keywords"]))
+    end
+    return nothing
+end
+
 """Noise decorrelation and coil compression, which both pipelines apply."""
 function channel_mixing_steps!(steps, skipped, o)
     # the plan resolved whether the optional NOISADJSCAN allows it
@@ -344,10 +369,7 @@ function deuterium_steps(o)
 
     single_channel = o.n_channels == 1 ? "single 2H channel, nothing to combine" :
                      "the 2H path does not coil-combine ($(o.n_channels) channels kept separate)"
-    push!(skipped, Skipped("Frequency drift correction",
-        o.has_phascor ? "prescan path bypassed on the 2H route" : "no PHASCOR prescan in this measurement"))
     push!(skipped, Skipped("RF coil combination", single_channel))
-    channel_mixing_steps!(steps, skipped, o)
 
     append!(steps, denoise_steps(o))
     isnothing(o.denoise_options) && push!(skipped, Skipped("Denoising", "denoise=false"))
@@ -359,28 +381,6 @@ end
 """Steps `reconstruct_like_ICE` performs, in order."""
 function ice_steps(o)
     steps, skipped = kspace_steps(o)
-    channel_mixing_steps!(steps, skipped, o)
-
-    if isnothing(o.frequency_drift_correction)
-        push!(skipped, Skipped("Frequency drift correction",
-            o.has_phascor ? "frequency_drift_correction=nothing" : "no PHASCOR prescan"))
-    else
-        estimator = o.frequency_drift_estimator === :summed_power ?
-                    "the peak of the channel-summed power spectrum, refined by a power centroid" :
-                    "the per-channel spectral peaks, trimmed mean over the channels"
-        reference = o.frequency_drift_reference === :first_navigators ?
-                    "relative to the mean of the first $DRIFT_REFERENCE_NAVIGATORS navigators" : "as absolute frequency"
-        push!(steps, Step("Frequency and phase correction",
-            "Frequency drift correction, mode $(o.frequency_drift_correction), fitted on the PHASCOR navigator: $estimator, $reference.",
-            ["keywords"]))
-    end
-
-    if o.matlab_z_apodization
-        push!(steps, Step("Apodization",
-            "$(window_label(o)) filter along z$(z_kernel_note(o)) applied after the transform and before coil combination" *
-            (o.kspace_window === :hamming ? ", matching MRSI_Reconstruction.m." : "."),
-            ["keywords"]))
-    end
 
     if isnothing(o.lipid_decon)
         push!(skipped, Skipped("Nuisance peak removal", "lipid_decon=nothing"))
@@ -388,6 +388,13 @@ function ice_steps(o)
         push!(steps, Step("Nuisance peak removal",
             "Lipid decontamination, $(o.lipid_decon) regularization against a lipid basis from the skull region.",
             ["lipid"]))
+    end
+
+    if o.matlab_z_apodization
+        push!(steps, Step("Apodization",
+            "$(window_label(o)) filter along z$(z_kernel_note(o)) applied after the transform and before coil combination" *
+            (o.kspace_window === :hamming ? ", matching MRSI_Reconstruction.m." : "."),
+            ["keywords"]))
     end
 
     source = o.coil_source
