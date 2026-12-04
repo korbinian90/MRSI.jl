@@ -541,7 +541,7 @@ function provenance_record(pipeline, scan_info, scan, steps, skipped;
         "GeneratedAt" => time,
         "Pipeline" => string(pipeline),
         "Software" => software_info(; denoised),
-        "Input" => input_info(scan_info[:filename]; hash=hash_input),
+        "Input" => input_info(input_file(scan_info); hash=hash_input),
         "Acquisition" => acquisition_info(scan_info, scan; density_weighted, n_fid),
         "Output" => output,
         "ProcessingApplied" => step_objects(steps, time, version),
@@ -572,6 +572,16 @@ held in memory, so the record has no replay command. Each source of readouts add
 replay_input(data, file) = nothing
 
 replay_source(scan_info) = replay_input(first(scan_info[:mrsi][:headers]).data, scan_info[:filename])
+
+"""
+    input_file(data, file)
+
+The input file of the record, given the sample handle of a readout and the file the samples are read from: `nothing`
+where that file is no input of the measurement.
+"""
+input_file(data, file) = file
+
+input_file(scan_info) = input_file(first(scan_info[:mrsi][:headers]).data, scan_info[:filename])
 
 function reproduce_block(pipeline, source, options; denoised=false)
     shown = join(("$k=$(repr(v))" for (k, v) in pairs(options) if k !== :Julia), ", ")

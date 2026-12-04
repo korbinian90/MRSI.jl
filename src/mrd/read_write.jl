@@ -24,6 +24,14 @@ function read_samples(io, d::StreamData, r::Readout)
 end
 replay_input(::StreamData, file::AbstractString) = (packages=("MRSI",), input="read_mrd(raw\"$file\")")
 
+# The samples of a readout in the spill file of a stream reconstruction: a temporary file of samples only, so the
+# provenance record has neither an input file nor a replay command
+struct SpillData
+    position::Int
+end
+read_samples(io, d::SpillData, r::Readout) = read_samples(io, StreamData(d.position), r)
+input_file(::SpillData, _) = nothing
+
 """
     parameters, readouts = read_stream(io; lazy=false, spill=nothing, on_readout=nothing)
 
@@ -58,7 +66,7 @@ spilled(::Nothing, data) = data
 function spilled(spill::IO, data)
     position = Int(Base.position(spill))
     write(spill, little_endian(data))
-    return StreamData(position)
+    return SpillData(position)
 end
 
 """

@@ -129,3 +129,18 @@ end
     @test haskey(streamed, :prescan)
     @test occursin("prescan images true", early) && occursin("MRSI repetitions [1]", early)
 end
+
+@testitem "stream reconstruction: the provenance has no input file and no replay, as for a stream in memory" setup = [StreamVariants] begin
+    bytes, spill = stream(readouts), tempname()
+    function record(f)
+        path = tempname()
+        with_logger(() -> f(path), NullLogger())
+        return read(path, String)
+    end
+    streamed = record(path -> reconstruct_stream(IOBuffer(bytes); spill_file=spill, provenance=path, hash_input=true))
+    memory = record(path -> reconstruct_online(MRSI.read_mrd(IOBuffer(bytes)); provenance=path, hash_input=true))
+    for json in (streamed, memory)
+        @test occursin("\"Input\": null", json) && occursin("\"Julia\": null", json)
+    end
+    @test !occursin(basename(spill), streamed)
+end
