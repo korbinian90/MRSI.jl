@@ -233,6 +233,7 @@ Base.@kwdef struct ReconstructionPlan
     n_rep::Int
     n_channels::Int
     vec_size::Int
+    field_strength::Union{Nothing,Float64}   # tesla, from the transmit frequency; nothing without one
     density_weighted::Bool
     old_headers_applied::Vector{String}
     has_phascor::Bool
@@ -285,6 +286,10 @@ const RECON_DEFAULTS = (; ice=false, do_fov_shift=true, fov_shift_rotation=:siem
 """The `kspace_window` without that option: the one the protocol states, else Hamming."""
 default_kspace_window(scan_info) = something(protocol_kspace_window(scan_info), RECON_DEFAULTS.kspace_window)
 
+"""B0 in tesla from the transmit frequency and the nucleus, `nothing` without a frequency in the header."""
+field_strength_tesla(scan_info) = haskey(scan_info, :larmor_frequency) ?
+    scan_info[:larmor_frequency] / 1e6 / gyromagnetic_ratio(scan_info) : nothing
+
 function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoise=false, kw...)
     scan = scan_info[:ONLINE]
     opt(key, default) = get(kw, key, default)
@@ -325,6 +330,7 @@ function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoi
         grid=(scan[:n_frequency], scan[:n_frequency], n_part),
         n_fid=scan[:n_fid], n_rep=scan[:n_rep], n_channels=scan[:n_channels],
         vec_size=scan[:vec_size],
+        field_strength=field_strength_tesla(scan_info),
         density_weighted,
         old_headers_applied=old_headers_applied(scan),
         has_phascor,

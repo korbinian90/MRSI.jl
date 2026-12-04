@@ -193,8 +193,16 @@ end
 const CITATIONS = Dict{String,NTuple{2,String}}(
     "crt" => ("Hingerl L, Bogner W, Moser P, Považan M, Hangel G, Heckova E, Gruber S, Trattnig S, Strasser B. Density-weighted concentric circle trajectories for high resolution brain magnetic resonance spectroscopic imaging at 7T. Magn Reson Med. 2018;79(6):2874-2885.",
         "10.1002/mrm.26987"),
+    "crt3d" => ("Hingerl L, Strasser B, Moser P, Hangel G, Motyka S, Heckova E, Gruber S, Trattnig S, Bogner W. Clinical High-Resolution 3D-MR Spectroscopic Imaging of the Human Brain at 7 T. Invest Radiol. 2020;55(4):239-248.",
+        "10.1097/RLI.0000000000000626"),
+    "crt3t" => ("Moser P, Eckstein K, Hingerl L, Weber M, Motyka S, Strasser B, van der Kouwe A, Robinson S, Trattnig S, Bogner W. Intra-session and inter-subject variability of 3D-FID-MRSI using single-echo volumetric EPI navigators at 3T. Magn Reson Med. 2020;83(6):1920-1929.",
+        "10.1002/mrm.28076"),
+    "dmi" => ("Niess F, Strasser B, Hingerl L, Bader V, Frese S, Clarke WT, Duguid A, Niess E, Motyka S, Krššák M, Trattnig S, Scherer T, Lanzenberger R, Bogner W. Whole-brain deuterium metabolic imaging via concentric ring trajectory readout enables assessment of regional variations in neuronal glucose metabolism. Hum Brain Mapp. 2024;45(6):e26686.",
+        "10.1002/hbm.26686"),
     "musical" => ("Strasser B, Chmelik M, Robinson SD, Hangel G, Gruber S, Trattnig S, Bogner W. Coil combination of multichannel MRSI data at 7 T: MUSICAL. NMR Biomed. 2013;26(12):1796-1805.",
         "10.1002/nbm.3019"),
+    "imusical" => ("Moser P, Bogner W, Hingerl L, Heckova E, Hangel G, Motyka S, Trattnig S, Strasser B. Non-Cartesian GRAPPA and coil combination using interleaved calibration data - application to concentric-ring MRSI of the human brain at 7T. Magn Reson Med. 2019;82(5):1587-1603.",
+        "10.1002/mrm.27822"),
     "tmppca" => ("Olesen JL, Ianus A, Østergaard L, Shemesh N, Jespersen SN. Tensor denoising of multidimensional MRI data. Magn Reson Med. 2023;89(3):1160-1172.",
         "10.1002/mrm.29478"),
     "mppca" => ("Veraart J, Novikov DS, Christiaens D, Ades-Aron B, Sijbers J, Fieremans E. Denoising of diffusion MRI using random matrix theory. NeuroImage. 2016;142:394-406.",
@@ -253,7 +261,7 @@ function kspace_steps(o)
 
     push!(steps, Step("Raw data reading",
         "Siemens TWIX (VD/VE). Concentric ring trajectory; circle radii $(o.ice ? "calculated analytically" : "read from the MDH headers") (ice=$(o.ice)). $(o.n_fid) FID points, $(o.n_rep) repetition(s), $(o.n_channels) channel(s). Header fixes: $(isempty(o.old_headers_applied) ? "none" : join(o.old_headers_applied, "; ")).",
-        ["crt"]))
+        o.pipeline == pipeline_name(:deuterium) ? ["crt", "dmi"] : ["crt"]))
 
     # both act on each readout as it is read, before any k-space step
     frequency_drift_steps!(steps, skipped, o)
@@ -323,9 +331,17 @@ function kspace_steps(o)
     push!(steps, Step("Fourier transform",
         o.density_weighted ?
         "Non-uniform DFT along z over the $(o.grid[3]) measured partition coordinates, which do not lie on the uniform grid an FFT assumes." :
-        "FFT along z over $(o.grid[3]) partitions."))
+        "FFT along z over $(o.grid[3]) partitions.",
+        crt_3d_citations(o)))
 
     return steps, skipped
+end
+
+# The 3D proton sequence (7 T) and its 3 T version; the 2H route cites its own paper on raw data reading.
+function crt_3d_citations(o)
+    (o.grid[3] > 1 && o.pipeline != pipeline_name(:deuterium)) || return String[]
+    at_3t = !isnothing(o.field_strength) && 2.5 < o.field_strength < 3.5
+    return at_3t ? ["crt3d", "crt3t"] : ["crt3d"]
 end
 
 """Frequency drift correction, which only `reconstruct_like_ICE` applies."""
@@ -410,7 +426,8 @@ function ice_steps(o)
         description = source === :supplied ? "weights supplied by the caller, derived from another scan" :
                       source === :refscan ? "$method from the PATREFSCAN at FID point $(o.ref_point_for_combine)" :
                       "$method from the PATREFANDIMASCAN at FID point $PRESCAN_REFERENCE_POINT, on the MRSI grid"
-        push!(steps, Step("RF coil combination", uppercasefirst(description) * ".", ["musical"]))
+        push!(steps, Step("RF coil combination", uppercasefirst(description) * ".",
+            source === :refscan ? ["musical", "imusical"] : ["musical"]))
     end
 
     if o.do_B0_correction
