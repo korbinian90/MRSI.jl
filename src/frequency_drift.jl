@@ -1,14 +1,11 @@
-# The navigator (PHASCOR) ADC dwell in ns. The sequence fixes it; no header carries it.
-const NAVIGATOR_DWELLTIME_NS = 90_000
-
 # Options of the frequency drift correction. The first of each list is the default.
-const FREQUENCY_DRIFT_DEFAULTS = (; correction=:per_circle, estimator=:summed_power, reference=:first_navigators)
+const FREQUENCY_DRIFT_DEFAULTS = (; correction=:per_circle, estimator=:summed_power, reference=:first_freqdrift_readouts)
 const FREQUENCY_DRIFT_CORRECTIONS = (:per_circle, :per_TI, :per_circle_mean)
 const FREQUENCY_DRIFT_ESTIMATORS = (:summed_power, :channel_peaks)
-const FREQUENCY_DRIFT_REFERENCES = (:first_navigators, :absolute)
+const FREQUENCY_DRIFT_REFERENCES = (:first_freqdrift_readouts, :absolute)
 
-# Navigators whose mean is the zero of `:first_navigators`
-const DRIFT_REFERENCE_NAVIGATORS = 5
+# Drift readouts whose mean is the zero of `:first_freqdrift_readouts`
+const FREQDRIFT_REFERENCE_READOUTS = 5
 # `:summed_power` refines the peak by the power centroid within this distance of it
 const DRIFT_CENTROID_HALFWIDTH_HZ = 150
 # The first bin of the search window at this fraction of the peak: the peak is a line cut by the window, not water
@@ -21,9 +18,9 @@ end
 
 """
     get_frequency_drift_with_positions(scan_info; frequency_drift_estimator=:summed_power,
-                                       frequency_drift_reference=:first_navigators)
+                                       frequency_drift_reference=:first_freqdrift_readouts)
 
-Drift in Hz of every PHASCOR navigator, with the file position of each.
+Drift in Hz of every drift readout, with the place of each in the acquisition order.
 
 `frequency_drift_estimator`:
 - `:summed_power`: the peak of the spectral power summed over the channels, searched from
@@ -33,8 +30,8 @@ Drift in Hz of every PHASCOR navigator, with the file position of each.
 - `:channel_peaks`: the spectral peak of each channel, 20 % trimmed mean over the channels.
 
 `frequency_drift_reference`:
-- `:first_navigators`: the estimate minus the mean of the first 5 navigators; while fewer
-  than 5 exist, the mean of those that do, so a value never depends on a later navigator.
+- `:first_freqdrift_readouts`: the estimate minus the mean of the first 5 drift readouts; while fewer
+  than 5 exist, the mean of those that do, so a value never depends on a later drift readout.
   This removes a constant offset of the estimate (it depends on the estimator and on what
   else lies in the search window); contamination that changes over the scan, or a switch
   to another peak, can still bias the drift.
@@ -43,25 +40,27 @@ Drift in Hz of every PHASCOR navigator, with the file position of each.
 function get_frequency_drift_with_positions(scan_info::MeasurementInfo; freq_drift_precision=2*16384,
         frequency_drift_estimator=FREQUENCY_DRIFT_DEFAULTS.estimator,
         frequency_drift_reference=FREQUENCY_DRIFT_DEFAULTS.reference, kw...)
+    frequency_drift_reference = renamed_reference(frequency_drift_reference)
     check_frequency_drift_option(:frequency_drift_reference, frequency_drift_reference, FREQUENCY_DRIFT_REFERENCES)
     drift = freq_fit_Hz(scan_info; freq_drift_precision, frequency_drift_estimator)
-    if frequency_drift_reference === :first_navigators
+    if frequency_drift_reference === :first_freqdrift_readouts
         drift = drift_relative_to_first(drift)
     end
-    positions = [first(h.data_position) for h in scan_info[:PHASCOR][:headers]]
+    positions = [h.order for h in scan_info[:freqdrift][:headers]]
     return FrequencyDrift(positions, drift)
 end
 
 function freq_fit_Hz(scan_info::MeasurementInfo; freq_drift_precision=2*16384, frequency_drift_estimator=FREQUENCY_DRIFT_DEFAULTS.estimator)
     check_frequency_drift_option(:frequency_drift_estimator, frequency_drift_estimator, FREQUENCY_DRIFT_ESTIMATORS)
-    data = MRSI.read_direct(scan_info[:PHASCOR])
+    data = MRSI.read_direct(scan_info[:freqdrift])
     larmor_frequency = scan_info[:larmor_frequency]
+    dwelltime = sequence_dwelltime(scan_info, :freqdrift_dwelltime, "drift readout")
     if frequency_drift_estimator === :channel_peaks
-        return spec_max_freq.(data; larmor_frequency, len=freq_drift_precision)
+        return spec_max_freq.(data; larmor_frequency, dwelltime, len=freq_drift_precision)
     end
-    peaks = summed_power_peak.(data; larmor_frequency, len=freq_drift_precision)
+    peaks = summed_power_peak.(data; larmor_frequency, dwelltime, len=freq_drift_precision)
     n_edge = count(p -> p.at_window_start, peaks)
-    n_edge > 0 && @warn "Frequency drift: $n_edge of $(length(peaks)) navigators have their strongest line at the lower edge " *
+    n_edge > 0 && @warn "Frequency drift: $n_edge of $(length(peaks)) drift readouts have their strongest line at the lower edge " *
         "of the search window, where the spectrum is as strong as at its peak: a line below the window (lipid), not water. " *
         "Their drift is not the water frequency, and the correction with it is wrong."
     return [p.drift for p in peaks]
@@ -72,7 +71,7 @@ function check_frequency_drift_option(name, value, choices)
     throw(ArgumentError("$name must be one of $(join(repr.(choices), ", ")), got $(repr(value))"))
 end
 
-"""Refuse an unknown drift option now, rather than after the navigators were read."""
+"""Refuse an unknown drift option now, rather than after the drift readouts were read."""
 function check_frequency_drift_options(; correction, estimator, reference)
     isnothing(correction) || check_frequency_drift_option(:frequency_drift_correction, correction, FREQUENCY_DRIFT_CORRECTIONS)
     check_frequency_drift_option(:frequency_drift_estimator, estimator, FREQUENCY_DRIFT_ESTIMATORS)
@@ -80,7 +79,7 @@ function check_frequency_drift_options(; correction, estimator, reference)
 end
 
 # Each value minus the mean of the first `n` values, or of all before it while fewer than `n` exist.
-drift_relative_to_first(drift, n=DRIFT_REFERENCE_NAVIGATORS) =
+drift_relative_to_first(drift, n=FREQDRIFT_REFERENCE_READOUTS) =
     [d - mean(@view drift[1:min(i, n)]) for (i, d) in pairs(drift)]
 
 function zerofilling(d, len=16384)
@@ -99,7 +98,7 @@ function drift_search_range(len, larmor_frequency, dwelltime, max_drift_ppm)
     return round(Int, max(1, mid - drift_range)):len
 end
 
-function spec_max_freq(data; larmor_frequency, dwelltime=NAVIGATOR_DWELLTIME_NS, len=16384, max_drift_ppm=1.7)
+function spec_max_freq(data; larmor_frequency, dwelltime, len=16384, max_drift_ppm=1.7)
     filled = zerofilling(data, len)
     spec = fftshift(fft(filled))
     mid = (length(spec) ÷ 2) + 1
@@ -112,14 +111,14 @@ end
 """
     spec_summed_power_freq(data; larmor_frequency)
 
-Drift in Hz of one navigator `data[sample, channel]`: the peak of the power spectrum summed
+Drift in Hz of one drift readout `data[sample, channel]`: the peak of the power spectrum summed
 over the channels, in double precision, refined by a power centroid.
 """
 spec_summed_power_freq(data; kwargs...) = summed_power_peak(data; kwargs...).drift
 
 # The drift of `spec_summed_power_freq`, and whether the first bin of the search window is as strong as its peak.
 # Then the edge of the window cuts a stronger line below it (lipid) and the peak is not water.
-function summed_power_peak(data::AbstractVecOrMat; larmor_frequency, dwelltime=NAVIGATOR_DWELLTIME_NS, len=16384, max_drift_ppm=1.7,
+function summed_power_peak(data::AbstractVecOrMat; larmor_frequency, dwelltime, len=16384, max_drift_ppm=1.7,
         centroid_halfwidth_Hz=DRIFT_CENTROID_HALFWIDTH_HZ)
     dt = dwelltime / 1e9
     n = size(data, 1)
@@ -132,7 +131,7 @@ function summed_power_peak(data::AbstractVecOrMat; larmor_frequency, dwelltime=N
     power = fftshift(power)
     search_range = drift_search_range(len, larmor_frequency, dwelltime, max_drift_ppm)
     window = @view power[search_range]
-    any(>(0), window) || error("The navigator holds no signal in the search window")
+    any(>(0), window) || error("The drift readout holds no signal in the search window")
 
     peak = argmax(window)
     halfwidth = round(Int, centroid_halfwidth_Hz * dt * len)
@@ -205,11 +204,11 @@ end
 
 function get_frequency_drift_for_adc(frequency_drift, head)
     positions = frequency_drift.positions
-    adc_pos = first(head.data_position)
-    
+    adc_pos = head.order
+
     idx = findlast(p -> p <= adc_pos, positions) # TODO time and maybe replace with binary search
     if isnothing(idx)
-        @warn "ADC at file position $adc_pos precedes the first navigator ($(first(positions))): no drift correction for it" maxlog=2
+        @warn "Readout $adc_pos in the acquisition order precedes the first drift readout ($(first(positions))): no drift correction for it" maxlog=2
         return 0.0
     end
     

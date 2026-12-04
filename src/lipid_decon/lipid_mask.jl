@@ -92,26 +92,3 @@ function clip_to_spectrum(bins, n_points)
     first_bin <= last_bin || throw(ArgumentError("The fat window (points $(first(bins)) to $(last(bins))) lies outside the acquired spectrum of $n_points points"))
     return first_bin:last_bin
 end
-
-function get_masks(csi, info; brain_mask=nothing, lipid_mask=nothing, kw...)
-    sz = size(csi)[1:3]
-    brain = if ispath(brain_mask)
-        read_raw(brain_mask, sz) .!= 0        
-    else
-        intensity_mask(info[:filename])
-    end
-    lipid = if ispath(lipid_mask)
-        read_raw(lipid_mask, sz) .!= 0
-    else
-        lipid_mask_from_mrsi(csi, info)
-    end
-    return brain, lipid
-end
-
-function read_raw(fn, sz; datatype=Float32)
-    raw = ones(datatype, sz)
-    if !isnothing(fn)
-        read!(fn, raw)
-    end
-    return raw
-end

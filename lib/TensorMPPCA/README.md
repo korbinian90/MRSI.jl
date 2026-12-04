@@ -22,9 +22,9 @@ Pkg.add(url="https://github.com/korbinian90/MRSI.jl", subdir="lib/TensorMPPCA")
 Loading it next to MRSI switches the denoising on (Julia 1.9 or newer):
 
 ```julia
-using MRSI, TensorMPPCA
+using MRSI, MRSITwix, TensorMPPCA
 
-csi_list = reconstruct_deuterium(dat_file; denoise=true)[:ONLINE]
+csi_list = reconstruct_deuterium(dat_file; denoise=true)[:mrsi]
 denoised, sigma2, p, snr_gain = denoise_tmppca(csi_list[1], (3, 3, 3))
 ```
 

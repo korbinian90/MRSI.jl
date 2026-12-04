@@ -4,7 +4,7 @@
 #
 # Writes <datname>_csi.mat into the current directory. See examples/dmi/README.md.
 
-using MRSI
+using MRSI, MRSITwix
 
 if isempty(ARGS)
     error("usage: julia --project=. examples/dmi/reconstruct_dmi.jl <meas.dat> [outdir]")
@@ -14,7 +14,7 @@ outdir = length(ARGS) >= 2 ? ARGS[2] : pwd()
 
 ## 1. What is in the file
 info = read_scan_info(dat)
-scan = info[:ONLINE]
+scan = info[:mrsi]
 
 println("grid              ", scan[:n_frequency], " x ", scan[:n_frequency], " x ", scan[:n_part])
 # alICEProgramPara[7] is 0 on protocols older than 2026-07-17; read_scan_info then
@@ -31,7 +31,7 @@ println("density weighted  ", MRSI.is_density_weighted(scan))
 # `provenance` writes a JSON sidecar naming every processing step that ran, the
 # software version and git commit, the acquisition, and the papers to cite.
 provenance_file = joinpath(outdir, replace(basename(dat), r"\.dat$" => "") * "_provenance.json")
-@time csi_list = reconstruct_deuterium(dat; provenance=provenance_file)[:ONLINE]
+@time csi_list = reconstruct_deuterium(dat; provenance=provenance_file)[:mrsi]
 println("repetitions       ", length(csi_list))
 println("wrote ", provenance_file)
 
@@ -47,7 +47,7 @@ println("csi ", size(csi), "  = (x, y, z, FID, repetition), same order as csi.Da
 # minute for eight, so start julia with --threads. Needs the package TensorMPPCA,
 # see examples/dmi/README.md.
 # using TensorMPPCA
-# csi_list = reconstruct_deuterium(dat; denoise=true)[:ONLINE]
+# csi_list = reconstruct_deuterium(dat; denoise=true)[:mrsi]
 
 ## 3. Spectrum of the central voxel
 # csi holds FIDs (time domain). The spectrum is an FFT along dimension 4.

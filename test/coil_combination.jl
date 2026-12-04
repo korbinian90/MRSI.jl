@@ -96,8 +96,9 @@ end
 end
 
 @testitem "the resampled transform is the transform onto the circle's grid, then the resample" begin
+    using MRSITwix
     using MRSI
-    info = read_scan_info("$(@__DIR__)/data/test.dat")[:ONLINE]
+    info = read_scan_info("$(@__DIR__)/data/test.dat")[:mrsi]
     circle = MRSI.sort_into_circles(info)[end]
     n = info[:n_frequency]
     resample = MRSI.resample_matrix(n, n ÷ 2, MRSI.position_in_plane, (s, m) -> MRSI.hamming_filter(s / m))
@@ -112,27 +113,28 @@ end
     @test MRSI.fourier_transform(kdata, circle, MRSI.GRADIENT_DELAY_US, nothing) == native
 end
 
-@testitem "the prescan coil reference, on the MRSI grid and resampled onto it" begin
+@testitem "the prescan coil reference, on the MRSI grid and resampled onto it" setup = [ReadoutCopy] begin
+    using MRSITwix
     using MRSI, LinearAlgebra
     file = "$(@__DIR__)/data/test.dat"
-    online = read_scan_info(file)[:ONLINE]
-    @test_throws ArgumentError reconstruct(file; coil_reference=:prescan) # test.dat has no PATREFANDIMASCAN
+    online = read_scan_info(file)[:mrsi]
+    @test_throws ArgumentError reconstruct(file; coil_reference=:prescan) # test.dat has no prescan
 
     n = online[:n_frequency]
     hamming(n_in, n_out) = MRSI.resample_matrix(n_in, n_out, MRSI.position_in_plane, (s, m) -> MRSI.hamming_filter(s / m))
-    unfiltered = (; ice=true, do_hamming_filter=false, do_hamming_filter_z=false)
+    unfiltered = (; online=true, do_hamming_filter=false, do_hamming_filter_z=false)
 
-    # the scan itself as the prescan: also on the MRSI grid it is reconstructed unfiltered and windowed as ICE does,
+    # the scan itself as the prescan: also on the MRSI grid it is reconstructed unfiltered and windowed as the online reconstruction does,
     # in plane separable, not like the circles' radial window
-    on_grid = MRSI.MeasurementInfo(Dict(:ONLINE => online, :PATREFANDIMASCAN => online))
+    on_grid = MRSI.MeasurementInfo(Dict(:mrsi => online, :prescan => online))
     native = reconstruct(online; unfiltered...)
-    reference = MRSI.prescan_coil_reference(on_grid; ice=true)
+    reference = MRSI.prescan_coil_reference(on_grid; online=true)
     @test size(reference) == size(native)
     for t in (1, 2, 50)
         @test reference[:, :, 1, t, 1] ≈ hamming(n, n) * native[:, :, 1, t, 1] * transpose(hamming(n, n)) rtol = 1e-4
     end
-    @test MRSI.prescan_coil_reference(on_grid; ice=true, do_hamming_filter=false) ≈ native rtol = 1e-4
-    @test reference ≈ reconstruct(online; ice=true) rtol = 0.15 # the radial window it approximates
+    @test MRSI.prescan_coil_reference(on_grid; online=true, do_hamming_filter=false) ≈ native rtol = 1e-4
+    @test reference ≈ reconstruct(online; online=true) rtol = 0.15 # the radial window it approximates
 
     # an MRSI grid of half the size, holding the inner half of the circles
     function subscan(scan, n_frequency, n_circles)
@@ -146,26 +148,26 @@ end
     end
     coarse = subscan(online, n ÷ 2, n ÷ 4)
 
-    # off the grid: unfiltered on its own grid, resampled with the MRSI's in-plane window, and scaled as ICE does by
-    # ((2 * (n_in / 2) - 1) / (2 * (n_out / 2) - 1))^2, here (15 / 7)^2, which the density compensations give for ICE's radii
-    off_grid = MRSI.MeasurementInfo(Dict(:ONLINE => coarse, :PATREFANDIMASCAN => online))
-    reference = MRSI.prescan_coil_reference(off_grid; ice=true)
+    # off the grid: unfiltered on its own grid, resampled with the MRSI's in-plane window, and scaled as the online reconstruction does by
+    # ((2 * (n_in / 2) - 1) / (2 * (n_out / 2) - 1))^2, here (15 / 7)^2, which the density compensations give for the online reconstruction's radii
+    off_grid = MRSI.MeasurementInfo(Dict(:mrsi => coarse, :prescan => online))
+    reference = MRSI.prescan_coil_reference(off_grid; online=true)
     @test size(reference) == (n ÷ 2, n ÷ 2, size(native)[3:end]...)
     for t in (1, 2, 50)
         @test reference[:, :, 1, t, 1] ≈ (15 / 7)^2 * hamming(n, n ÷ 2) * native[:, :, 1, t, 1] * transpose(hamming(n, n ÷ 2)) rtol = 1e-4
     end
     # memory mapped on request, as the reconstruction's own arrays: the request reaches the allocator, which refuses a
     # file for a folder, and a mapped reference equals the one in memory where the folder can back it
-    @test_throws ArgumentError MRSI.prescan_coil_reference(off_grid; ice=true, mmap=touch(joinpath(mktempdir(), "file")))
+    @test_throws ArgumentError MRSI.prescan_coil_reference(off_grid; online=true, mmap=touch(joinpath(mktempdir(), "file")))
     folder = mktempdir()
     if isnothing(MRSI.backing_problem(folder, 0)) # not on a tmpfs
-        @test MRSI.prescan_coil_reference(off_grid; ice=true, mmap=folder) == reference
+        @test MRSI.prescan_coil_reference(off_grid; online=true, mmap=folder) == reference
     end
 
     # the scale follows the density compensation actually applied: a prescan whose outer circles hold nothing gives
     # the MRSI grid's own reconstruction of the same circles, up to the leakage of the resample
-    inner = MRSI.MeasurementInfo(Dict(:ONLINE => coarse, :PATREFANDIMASCAN => subscan(online, n, n ÷ 4)))
-    for settings in ((; ice=true), (; ice=false), (; ice=true, effective_area=false), (; do_dens_comp=false))
+    inner = MRSI.MeasurementInfo(Dict(:mrsi => coarse, :prescan => subscan(online, n, n ÷ 4)))
+    for settings in ((; online=true), (; online=false), (; online=true, effective_area=false), (; do_dens_comp=false))
         plain = (; settings..., do_hamming_filter=false, do_hamming_filter_z=false)
         x = MRSI.prescan_coil_reference(inner; plain...)
         y = reconstruct(coarse; plain...)
@@ -177,31 +179,30 @@ end
     function moved(scan, n_part, seg) # every readout moved into partition SEG = seg of n_part
         individual = Dict{Symbol,Any}(scan.individual)
         individual[:n_part] = n_part
-        individual[:headers] = [MRSI.ScanHeaderVD(h.mask, h.type, setindex!(copy(h.dims), seg + 1, Int(MRSI.SEG)),
-                                                  h.ice_param, h.data_position) for h in scan[:headers]]
+        individual[:headers] = [changed(h; partition=seg) for h in scan[:headers]]
         return MRSI.ScanInfo(scan.general, individual)
     end
-    @test MRSI.inplane_gain(moved(online, 3, 1), 4; ice=true) == MRSI.inplane_gain(online, 4; ice=true)
+    @test MRSI.inplane_gain(moved(online, 3, 1), 4; online=true) == MRSI.inplane_gain(online, 4; online=true)
     @test_throws ArgumentError MRSI.inplane_gain(online, 0.1) # no circle inside, no scale
     for (prescan, mrsi) in ((moved(online, 3, 1), moved(coarse, 3, 0)), (moved(online, 3, 0), moved(coarse, 3, 1)))
-        info = MRSI.MeasurementInfo(Dict(:ONLINE => mrsi, :PATREFANDIMASCAN => prescan))
-        x = MRSI.prescan_coil_reference(info; ice=true)
+        info = MRSI.MeasurementInfo(Dict(:mrsi => mrsi, :prescan => prescan))
+        x = MRSI.prescan_coil_reference(info; online=true)
         @test all(isfinite, x) && norm(x) > 0
-        @test MRSI.inplane_gain(mrsi, 4; ice=true) / MRSI.inplane_gain(prescan, 4; ice=true) ≈ (15 / 7)^2
+        @test MRSI.inplane_gain(mrsi, 4; online=true) / MRSI.inplane_gain(prescan, 4; online=true) ≈ (15 / 7)^2
     end
 
-    # what ICE refuses: an even number of MRSI partitions, a coarser prescan, a prescan without a second FID point
-    even = MRSI.MeasurementInfo(Dict(:ONLINE => moved(online, 2, 0), :PATREFANDIMASCAN => moved(online, 2, 0)))
-    @test_throws r"even number of partitions \(2\)" MRSI.prescan_coil_reference(even; ice=true)
-    @test_throws r"coarser" MRSI.prescan_coil_reference(MRSI.MeasurementInfo(Dict(:ONLINE => online, :PATREFANDIMASCAN => coarse)); ice=true)
+    # what the online reconstruction refuses: an even number of MRSI partitions, a coarser prescan, a prescan without a second FID point
+    even = MRSI.MeasurementInfo(Dict(:mrsi => moved(online, 2, 0), :prescan => moved(online, 2, 0)))
+    @test_throws r"even number of partitions \(2\)" MRSI.prescan_coil_reference(even; online=true)
+    @test_throws r"coarser" MRSI.prescan_coil_reference(MRSI.MeasurementInfo(Dict(:mrsi => online, :prescan => coarse)); online=true)
     one_point = Dict{Symbol,Any}(online.individual)
     one_point[:n_fid] = 1
-    short = MRSI.MeasurementInfo(Dict(:ONLINE => online, :PATREFANDIMASCAN => MRSI.ScanInfo(online.general, one_point)))
-    @test_throws r"1 FID points" MRSI.prescan_coil_reference(short; ice=true)
+    short = MRSI.MeasurementInfo(Dict(:mrsi => online, :prescan => MRSI.ScanInfo(online.general, one_point)))
+    @test_throws r"1 FID points" MRSI.prescan_coil_reference(short; online=true)
 
     # a prescan without a circle in the central partitions would give a reference of zeros, and so zero output
-    missing_centre = MRSI.MeasurementInfo(Dict(:ONLINE => online, :PATREFANDIMASCAN => moved(online, 5, 2)))
-    @test_throws r"holds no circle in the 1 central partitions" MRSI.prescan_coil_reference(missing_centre; ice=true)
+    missing_centre = MRSI.MeasurementInfo(Dict(:mrsi => online, :prescan => moved(online, 5, 2)))
+    @test_throws r"holds no circle in the 1 central partitions" MRSI.prescan_coil_reference(missing_centre; online=true)
 
     # the reconstruction combines with it at FID point 2
     csi = MRSI.reconstruct_repetition(on_grid, 1; coil_reference=:prescan)
@@ -210,6 +211,7 @@ end
 end
 
 @testitem "weights taken from a file reproduce the reconstruction's own combination" begin
+    using MRSITwix
     using MRSI
     file = "$(@__DIR__)/data/test.dat"
 
@@ -234,6 +236,7 @@ end
 end
 
 @testitem "channel_mixing_matrix is the mixing the reconstruction applies" begin
+    using MRSITwix
     using MRSI
     file = "$(@__DIR__)/data/test.dat"
     mixing = channel_mixing_matrix(file)

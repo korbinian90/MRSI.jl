@@ -25,8 +25,8 @@ end
 
 @testitem "noise spectrum: frequency axis from the noise dwell" setup = [NoiseReadouts] begin
     L = 64
-    dt = MRSI.NOISE_DWELLTIME_NS / 1e9
-    f = MRSI.noise_spectrum_frequencies(L)
+    dt = 10_000 / 1e9
+    f = MRSI.noise_spectrum_frequencies(L, Dict(:noise_dwelltime => 10_000))
     @test f[L ÷ 2 + 1] == 0
     @test f[2] - f[1] ≈ 1 / (L * dt)
     @test f[1] ≈ -1 / (2dt)
@@ -38,9 +38,10 @@ end
 end
 
 @testitem "noise spectrum of a measurement" begin
+    using MRSITwix
     file = "$(@__DIR__)/data/test.dat"
-    scan_info = MRSI.read_scan_info(file)
-    readouts = MRSI.read_direct(scan_info[:NOISADJSCAN])
+    scan_info = MRSITwix.read_scan_info(file)
+    readouts = MRSI.read_direct(scan_info[:noise])
     L = scan_info[:vec_size]
     spectrum = MRSI.noise_spectrum(scan_info)
     @test length(spectrum) == L
@@ -50,24 +51,29 @@ end
     @test spectrum ≈ sqrt.(power ./ (length(readouts) * size(readouts[1], 2) * n)) rtol = 1e-12
     # another length, as a protocol with another vector size gives
     @test length(MRSI.noise_spectrum(scan_info; n_points=512)) == 512
+    # the noise dwell of the measurement; a measurement without one has no axis
+    @test MRSI.noise_spectrum_frequencies(L, scan_info) == MRSI.noise_spectrum_frequencies(L, Dict(:noise_dwelltime => 10_000))
+    @test_throws r"noise dwell" MRSI.noise_spectrum_frequencies(L, Dict(:noise_dwelltime => nothing))
 end
 
 @testitem "noise spectrum: none without noise readouts" setup = [NoiseReadouts] begin
+    using MRSITwix
     file = "$(@__DIR__)/data/test.dat"
-    online_only = MRSI.MeasurementInfo(Dict(:ONLINE => MRSI.read_scan_info(file)[:ONLINE]))
-    @test isnothing(@test_logs (:info, r"No NOISADJSCAN") MRSI.noise_spectrum(online_only))
+    online_only = MRSI.MeasurementInfo(Dict(:mrsi => MRSITwix.read_scan_info(file)[:mrsi]))
+    @test isnothing(@test_logs (:info, r"No noise scan") MRSI.noise_spectrum(online_only))
     @test isnothing(@test_logs (:warn, r"no noise spectrum") MRSI.noise_spectrum([readout(16, 1, 1)], 0))
     @test isnothing(@test_logs (:warn, r"holds no samples") MRSI.noise_spectrum(Matrix{ComplexF32}[], 8))
 end
 
 @testitem "noise spectrum: a measurement of noise readouts only, and one cut short" begin
+    using MRSITwix
     file = "$(@__DIR__)/data/test.dat"
-    info = MRSI.read_scan_info(file)
-    noise_only = MRSI.MeasurementInfo(Dict(:NOISADJSCAN => info[:NOISADJSCAN]))
+    info = MRSITwix.read_scan_info(file)
+    noise_only = MRSI.MeasurementInfo(Dict(:noise => info[:noise]))
     @test MRSI.noise_spectrum(noise_only) == MRSI.noise_spectrum(info)
     # the file ends inside the first noise readout
     short = joinpath(mktempdir(), "short.dat")
-    write(short, read(file, first(info[:NOISADJSCAN][:headers]).data_position[1] + 100))
+    write(short, read(file, first(info[:noise][:headers]).data.position + 100))
     noise_only[:filename] = short
     @test isnothing(@test_logs (:warn, r"cannot be read.*no noise spectrum") MRSI.noise_spectrum(noise_only))
 end

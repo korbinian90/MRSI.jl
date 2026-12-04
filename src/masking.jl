@@ -17,13 +17,6 @@ function brain_mask_from_csi(csi, water, info)
     return smoothed_mask
 end
 
-function intensity_mask(dat_file)
-    info = read_scan_info(dat_file)
-    image = reconstruct(info[:PATREFSCAN])
-
-    return intensity_mask(image)
-end
-
 function intensity_mask(image::AbstractArray)
     summed = sqrt.(sum(abs.(image[:, :, :, 2:end, :]) .^ 2; dims=4:5))[:, :, :]
     cut_to_ellipse!(summed)

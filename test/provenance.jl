@@ -1,6 +1,7 @@
 using TestItemRunner
 
 @testsnippet ProvenanceData begin
+    using MRSITwix
     using MRSI
 
     datfile = "$(@__DIR__)/data/test.dat"
@@ -35,6 +36,7 @@ end
 end
 
 @testitem "provenance: environment and citations" setup = [ProvenanceData] begin
+    using MRSITwix
     software = MRSI.software_info()
     @test Dict(software)["Name"] == "MRSI.jl"
     @test Dict(software)["Version"] == "0.1.0"
@@ -61,18 +63,20 @@ end
 end
 
 @testitem "provenance: RECON_DEFAULTS match the real defaults" setup = [ProvenanceData] begin
+    using MRSITwix
     # the record reports these for options the caller never passed, so passing
     # them explicitly has to leave the reconstruction bit-identical
     @test reconstruct(datfile) == reconstruct(datfile; MRSI.RECON_DEFAULTS...)
 end
 
-@testitem "provenance: sidecar written by reconstruct_like_ICE" setup = [ProvenanceData] begin
+@testitem "provenance: sidecar written by reconstruct_online" setup = [ProvenanceData] begin
+    using MRSITwix
     path = tempname() * ".json"
-    reconstruct_like_ICE(datfile; provenance=path)
+    reconstruct_online(datfile; provenance=path)
     json = read(path, String)
     rm(path)
 
-    @test field(json, "Pipeline") == "reconstruct_like_ICE"
+    @test field(json, "Pipeline") == "reconstruct_online"
     @test field(json, "SchemaVersion") == "1.0"
     @test field(json, "Nucleus") == "1H"
     @test field(json, "Filename") == "test.dat"
@@ -90,8 +94,9 @@ end
 end
 
 @testitem "provenance: skipped steps are recorded with a reason" setup = [ProvenanceData] begin
+    using MRSITwix
     path = tempname() * ".json"
-    reconstruct_like_ICE(datfile; combine=false, provenance=path)
+    reconstruct_online(datfile; combine=false, provenance=path)
     json = read(path, String)
     rm(path)
 
@@ -101,41 +106,44 @@ end
 end
 
 @testitem "provenance: apodization reports what ran, not what was asked" setup = [ProvenanceData] begin
+    using MRSITwix
     path = tempname() * ".json"
-    reconstruct_like_ICE(datfile; provenance=path)
+    reconstruct_online(datfile; provenance=path)
     json = read(path, String)
     rm(path)
 
     # test.dat is 2D, so the z filter cannot run whatever do_hamming_filter_z says
     @test occursin("along z not applicable, single partition", json)
-    @test !occursin("along z ice", json)
+    @test !occursin("along z online", json)
 end
 
 @testitem "provenance: optional prescans are reported as skipped, with the reason" setup = [ProvenanceData] begin
+    using MRSITwix
     info = read_scan_info(datfile)
-    online = MRSI.MeasurementInfo(Dict(:ONLINE => info[:ONLINE]))
+    online = MRSI.MeasurementInfo(Dict(:mrsi => info[:mrsi]))
 
     path = tempname() * ".json"
-    MRSI.reconstruct_like_ICE(online; provenance=path, combine=false)
+    MRSI.reconstruct_online(online; provenance=path, combine=false)
     json = read(path, String)
     rm(path)
 
     # neither step may claim a prescan the measurement does not have
-    @test occursin("no NOISADJSCAN in the measurement", json)
-    @test !occursin("from the NOISADJSCAN", json)
-    @test !occursin("from the PATREFSCAN", json)
+    @test occursin("no noise scan in the measurement", json)
+    @test !occursin("from the noise scan", json)
+    @test !occursin("from the reference scan", json)
 end
 
 @testitem "provenance: the coil reference is named" setup = [ProvenanceData] begin
+    using MRSITwix
     info = read_scan_info(datfile)
-    with_prescan = MRSI.MeasurementInfo(Dict(:ONLINE => info[:ONLINE], :PATREFANDIMASCAN => info[:ONLINE]))
-    online_only = MRSI.MeasurementInfo(Dict(:ONLINE => info[:ONLINE]))
-    combination(scan_info; kw...) = MRSI.ice_steps(reconstruction_plan(:ice, scan_info; kw...))
+    with_prescan = MRSI.MeasurementInfo(Dict(:mrsi => info[:mrsi], :prescan => info[:mrsi]))
+    online_only = MRSI.MeasurementInfo(Dict(:mrsi => info[:mrsi]))
+    combination(scan_info; kw...) = MRSI.online_steps(reconstruction_plan(:online, scan_info; kw...))
 
     steps, _ = combination(info)
-    @test occursin("PATREFSCAN at FID point 5", only(filter(s -> s.method == "RF coil combination", steps)).details)
+    @test occursin("reference scan at FID point 5", only(filter(s -> s.method == "RF coil combination", steps)).details)
     steps, _ = combination(with_prescan)
-    @test occursin("PATREFANDIMASCAN at FID point 2", only(filter(s -> s.method == "RF coil combination", steps)).details)
+    @test occursin("prescan at FID point 2", only(filter(s -> s.method == "RF coil combination", steps)).details)
 
     # a single channel without a reference is passed on, which is no combination and cites no method
     steps, skipped = combination(online_only)
@@ -144,9 +152,10 @@ end
 end
 
 @testitem "provenance: FOV shift step names the rotation mode" setup = [ProvenanceData] begin
+    using MRSITwix
     info = read_scan_info(datfile)
     for mode in (:siemens, :matlab_legacy)
-        plan = reconstruction_plan(:ice, info; fov_shift_rotation=mode)
+        plan = reconstruction_plan(:online, info; fov_shift_rotation=mode)
         steps, skipped = MRSI.kspace_steps(plan)
         fov_step = only(filter(s -> s.method == "FOV shift", steps))
         @test occursin(string(mode), fov_step.details)
@@ -154,32 +163,34 @@ end
 end
 
 @testitem "provenance: the apodization step names the window that ran" setup = [ProvenanceData] begin
+    using MRSITwix
     info = read_scan_info(datfile)
-    online = info[:ONLINE]
-    three_d = MRSI.MeasurementInfo(Dict(:ONLINE => MRSI.ScanInfo(online.general, merge(online.individual, Dict(:n_part => 5)))))
-    apodization(plan) = [s.details for s in first(MRSI.ice_steps(plan)) if s.method == "Apodization"]
+    online = info[:mrsi]
+    three_d = MRSI.MeasurementInfo(Dict(:mrsi => MRSI.ScanInfo(online.general, merge(online.individual, Dict(:n_part => 5)))))
+    apodization(plan) = [s.details for s in first(MRSI.online_steps(plan)) if s.method == "Apodization"]
 
-    default = apodization(reconstruction_plan(:ice, three_d))
+    default = apodization(reconstruction_plan(:online, three_d))
     @test only(default) == "Hamming filter in plane on, along z on, per-partition scalar in k-space."
 
-    hann = apodization(reconstruction_plan(:ice, three_d; kspace_window=:hann))
+    hann = apodization(reconstruction_plan(:online, three_d; kspace_window=:hann))
     @test only(hann) == "Hann (kspace_window=:hann) filter in plane on, along z on (Hamming kernel), per-partition scalar in k-space."
 
-    matlab = apodization(reconstruction_plan(:ice, three_d; kspace_window=:hann, do_hamming_filter_z=:matlab))
+    matlab = apodization(reconstruction_plan(:online, three_d; kspace_window=:hann, do_hamming_filter_z=:matlab))
     @test any(startswith("Hann (kspace_window=:hann) filter along z (Hamming kernel) applied after the transform"), matlab)
     @test !any(occursin("MRSI_Reconstruction.m"), matlab)
-    matlab_hamming = apodization(reconstruction_plan(:ice, three_d; do_hamming_filter_z=:matlab))
+    matlab_hamming = apodization(reconstruction_plan(:online, three_d; do_hamming_filter_z=:matlab))
     @test any(endswith("matching MRSI_Reconstruction.m."), matlab_hamming)
 
     # the window follows the filters: none on, none named
-    off = apodization(reconstruction_plan(:ice, three_d; kspace_window=:hann, do_hamming_filter=false, do_hamming_filter_z=false))
+    off = apodization(reconstruction_plan(:online, three_d; kspace_window=:hann, do_hamming_filter=false, do_hamming_filter_z=false))
     @test isempty(off)
 end
 
 @testitem "provenance: the sidecar records the window option" setup = [ProvenanceData] begin
+    using MRSITwix
     record(; kw...) = mktemp() do path, io
         close(io)
-        reconstruct_like_ICE(datfile; provenance=path, kw...)
+        reconstruct_online(datfile; provenance=path, kw...)
         read(path, String)
     end
 
@@ -199,14 +210,14 @@ end
     with(plan; kw...) = MRSI.ReconstructionPlan(; (f => get(kw, f, getfield(plan, f)) for f in fieldnames(MRSI.ReconstructionPlan))...)
     label(s) = s.method == "Frequency and phase correction" ? join(split(s.details)[1:2], " ") : s.method
     # every optional step on except the k-space window, which would only repeat "Apodization"
-    shared = (; has_phascor=true, do_noise_decorrelation=true, do_freq_cor=true, do_hamming_filter=false, zero_fill=true)
+    shared = (; has_freqdrift=true, do_noise_decorrelation=true, do_freq_cor=true, do_hamming_filter=false, zero_fill=true)
 
-    ice = with(reconstruction_plan(:ice, info); shared...,
+    online = with(reconstruction_plan(:online, info); shared...,
         frequency_drift_correction=MRSI.FREQUENCY_DRIFT_DEFAULTS.correction,
         frequency_drift_estimator=MRSI.FREQUENCY_DRIFT_DEFAULTS.estimator,
         frequency_drift_reference=MRSI.FREQUENCY_DRIFT_DEFAULTS.reference,
         lipid_decon=:L2, matlab_z_apodization=true, do_B0_correction=true)
-    @test label.(first(MRSI.ice_steps(ice))) == ["Raw data reading", "Frequency drift",
+    @test label.(first(MRSI.online_steps(online))) == ["Raw data reading", "Frequency drift",
         "Noise decorrelation and coil compression", "FOV shift", "Conjugation", "Frequency offset",
         "Density compensation", "Fourier transform", "Fourier transform", "Nuisance peak removal",
         "Apodization", "RF coil combination", "B0 correction", "Zero-filling"]
@@ -223,40 +234,40 @@ end
     info = read_scan_info(datfile)
     with(plan; kw...) = MRSI.ReconstructionPlan(; (f => get(kw, f, getfield(plan, f)) for f in fieldnames(MRSI.ReconstructionPlan))...)
     cited(steps, method) = reduce(vcat, [s.citations for s in steps if s.method == method]; init=String[])
-    z_cited(plan) = last(filter(s -> s.method == "Fourier transform", first(MRSI.ice_steps(plan)))).citations
+    z_cited(plan) = last(filter(s -> s.method == "Fourier transform", first(MRSI.online_steps(plan)))).citations
 
-    ice = reconstruction_plan(:ice, info)
-    @test ice.field_strength ≈ info[:larmor_frequency] / 1e6 / MRSI.GYRO_MAGNETIC_RATIO_OVER_TWO_PI
-    @test ice.proton
-    @test isnothing(MRSI.field_strength_tesla(MRSI.MeasurementInfo(Dict(:ONLINE => MRSI.ScanInfo(Dict(), Dict())))))
+    online = reconstruction_plan(:online, info)
+    @test online.field_strength ≈ info[:larmor_frequency] / 1e6 / MRSI.GYRO_MAGNETIC_RATIO_OVER_TWO_PI
+    @test online.proton
+    @test isnothing(MRSI.field_strength_tesla(MRSI.MeasurementInfo(Dict(:mrsi => MRSI.ScanInfo(Dict(), Dict())))))
     deuterium_header = Dict{Symbol,Any}(:larmor_frequency => 45_700_000, :gyromagnetic_ratio => MRSI.GYRO_MAGNETIC_RATIO_OVER_TWO_PI_2H)
-    @test MRSI.field_strength_tesla(MRSI.MeasurementInfo(Dict(:ONLINE => MRSI.ScanInfo(deuterium_header, Dict())))) ≈ 45.7 / 6.536
+    @test MRSI.field_strength_tesla(MRSI.MeasurementInfo(Dict(:mrsi => MRSI.ScanInfo(deuterium_header, Dict())))) ≈ 45.7 / 6.536
     @test !MRSI.is_proton(MRSI.ScanInfo(deuterium_header, Dict()))
 
-    # the interleaved calibration scan is the PATREFSCAN; a prescan reference is plain MUSICAL
-    @test cited(first(MRSI.ice_steps(ice)), "RF coil combination") == ["musical", "imusical"]
-    @test cited(first(MRSI.ice_steps(with(ice; coil_source=:prescan))), "RF coil combination") == ["musical"]
-    @test cited(first(MRSI.ice_steps(with(ice; coil_source=:supplied))), "RF coil combination") == ["musical"]
+    # the interleaved calibration scan is the reference scan; a prescan reference is plain MUSICAL
+    @test cited(first(MRSI.online_steps(online)), "RF coil combination") == ["musical", "imusical"]
+    @test cited(first(MRSI.online_steps(with(online; coil_source=:prescan))), "RF coil combination") == ["musical"]
+    @test cited(first(MRSI.online_steps(with(online; coil_source=:supplied))), "RF coil combination") == ["musical"]
 
     # 3D proton encoding papers only for more than one partition, the 3 T one only near 3 T
-    @test isempty(z_cited(ice))
-    @test isempty(z_cited(with(ice; field_strength=2.89)))
-    @test z_cited(with(ice; grid=(32, 32, 5))) == ["crt3d"]
-    @test z_cited(with(ice; grid=(32, 32, 5), field_strength=2.89)) == ["crt3d", "crt3t"]
-    @test z_cited(with(ice; grid=(32, 32, 5), field_strength=1.5)) == ["crt3d"]
-    @test z_cited(with(ice; grid=(32, 32, 5), field_strength=nothing)) == ["crt3d"]
-    @test isempty(z_cited(with(ice; grid=(32, 32, 5), field_strength=2.89, proton=false)))
+    @test isempty(z_cited(online))
+    @test isempty(z_cited(with(online; field_strength=2.89)))
+    @test z_cited(with(online; grid=(32, 32, 5))) == ["crt3d"]
+    @test z_cited(with(online; grid=(32, 32, 5), field_strength=2.89)) == ["crt3d", "crt3t"]
+    @test z_cited(with(online; grid=(32, 32, 5), field_strength=1.5)) == ["crt3d"]
+    @test z_cited(with(online; grid=(32, 32, 5), field_strength=nothing)) == ["crt3d"]
+    @test isempty(z_cited(with(online; grid=(32, 32, 5), field_strength=2.89, proton=false)))
 
     # the 2H route cites the deuterium CRT paper instead
     deuterium = with(reconstruction_plan(:deuterium, info); grid=(32, 32, 5), field_strength=2.89)
     steps, _ = MRSI.deuterium_steps(deuterium)
     @test cited(steps, "Raw data reading") == ["crt", "dmi"]
     @test isempty(last(filter(s -> s.method == "Fourier transform", steps)).citations)
-    @test cited(first(MRSI.ice_steps(ice)), "Raw data reading") == ["crt"]
+    @test cited(first(MRSI.online_steps(online)), "Raw data reading") == ["crt"]
 
     # every key a step can cite resolves
-    for plan in (ice, with(ice; grid=(32, 32, 5), field_strength=2.89), deuterium),
-        steps in (first(MRSI.ice_steps(plan)), first(MRSI.deuterium_steps(plan))), s in steps
+    for plan in (online, with(online; grid=(32, 32, 5), field_strength=2.89), deuterium),
+        steps in (first(MRSI.online_steps(plan)), first(MRSI.deuterium_steps(plan))), s in steps
         @test all(k -> haskey(MRSI.CITATIONS, k), s.citations)
     end
 end
@@ -270,21 +281,24 @@ end
     end
 
     # options that the prescan step and the file reader consume are recorded as well;
-    # reconstruct_like_ICE does not denoise, so its replay needs no TensorMPPCA
-    ice, json = record(reconstruct_like_ICE; do_noise_decorrelation=false, denoise=true)
-    @test startswith(replay(json), "using MRSI; reconstruct_like_ICE(")
+    # reconstruct_online does not denoise, so its replay needs no TensorMPPCA;
+    # the filename methods are MRSITwix's, so the replay of a raw file loads it
+    online, json = record(reconstruct_online; do_noise_decorrelation=false, denoise=true)
+    @test startswith(replay(json), "using MRSI, MRSITwix; reconstruct_online(raw\"")
     @test occursin("do_noise_decorrelation=false", replay(json))
-    @test !occursin("from the NOISADJSCAN", json)
-    @test Core.eval(Module(), Meta.parse(replay(json)))[:ONLINE] == ice[:ONLINE]
+    @test !occursin("from the noise scan", json)
+    @test Core.eval(Module(), Meta.parse(replay(json)))[:mrsi] == online[:mrsi]
 
     deuterium, json = record(reconstruct_deuterium; old_headers=false, n_fid=136)
-    @test startswith(replay(json), "using MRSI; reconstruct_deuterium(")
+    @test startswith(replay(json), "using MRSI, MRSITwix; reconstruct_deuterium(raw\"")
     @test occursin("old_headers=false", replay(json))
     @test occursin("n_fid=136", replay(json))
-    @test Core.eval(Module(), Meta.parse(replay(json)))[:ONLINE] == deuterium[:ONLINE]
+    @test Core.eval(Module(), Meta.parse(replay(json)))[:mrsi] == deuterium[:mrsi]
 
     # the denoising lives in TensorMPPCA, which the replay loads only when it denoised
-    julia(denoised) = Dict(MRSI.reproduce_block("reconstruct_deuterium", "scan.dat", (; denoise=denoised); denoised))["Julia"]
-    @test startswith(julia(true), "using MRSI, TensorMPPCA; ")
-    @test startswith(julia(false), "using MRSI; ")
+    source = (packages=("MRSI", "MRSITwix"), input="raw\"scan.dat\"")
+    julia(denoised) = Dict(MRSI.reproduce_block("reconstruct_deuterium", source, (; denoise=denoised); denoised))["Julia"]
+    @test startswith(julia(true), "using MRSI, MRSITwix, TensorMPPCA; reconstruct_deuterium(raw\"scan.dat\"; ")
+    @test startswith(julia(false), "using MRSI, MRSITwix; ")
+    @test isnothing(Dict(MRSI.reproduce_block("reconstruct_online", nothing, (; online=true)))["Julia"])
 end

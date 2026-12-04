@@ -48,11 +48,11 @@ end
 end
 
 @testitem "mrsi: reconstruct_deuterium denoises with the option on" begin
-    import MRSI
+    import MRSI, MRSITwix
 
     file = joinpath(pkgdir(MRSI), "test", "data", "test.dat")
-    plain = MRSI.reconstruct_deuterium(file)[:ONLINE]
-    denoised = MRSI.reconstruct_deuterium(file; denoise=(; window=(2, 2, 1)))[:ONLINE]
+    plain = MRSI.reconstruct_deuterium(file)[:mrsi]
+    denoised = MRSI.reconstruct_deuterium(file; denoise=(; window=(2, 2, 1)))[:mrsi]
     @test denoised == MRSI.denoise_reconstruction(plain, (; window=(2, 2, 1)))
     @test denoised != plain
 end
@@ -73,7 +73,7 @@ end
 end
 
 @testitem "mrsi: the provenance of a denoised run names and loads TensorMPPCA" begin
-    import MRSI
+    import MRSI, MRSITwix
 
     file = joinpath(pkgdir(MRSI), "test", "data", "test.dat")
     path = tempname() * ".json"
@@ -85,10 +85,10 @@ end
     @test MRSI.tmppca_version() == version
     @test occursin("\"TensorMPPCA\": \"$version\"", json)
     # the tensor modes of the denoised FIDs, not of the zero-filled output
-    n_fid = MRSI.read_scan_info(file)[:ONLINE][:n_fid]
+    n_fid = MRSITwix.read_scan_info(file)[:mrsi][:n_fid]
     @test occursin("giving tensor modes [$n_fid, ", json)
 
     replay = unescape_string(match(r"\"Julia\": \"(using .*)\"", json).captures[1])
-    @test startswith(replay, "using MRSI, TensorMPPCA; reconstruct_deuterium(")
-    @test Core.eval(Module(), Meta.parse(replay))[:ONLINE] == denoised[:ONLINE]
+    @test startswith(replay, "using MRSI, MRSITwix, TensorMPPCA; reconstruct_deuterium(")
+    @test Core.eval(Module(), Meta.parse(replay))[:mrsi] == denoised[:mrsi]
 end

@@ -1,0 +1,11 @@
+name = "MRSITwix"
+uuid = "5dff19f9-af18-4392-9ad1-c294b35c9a2a"
+authors = ["Korbinian Eckstein korbinian90@gmail.com"]
+version = "0.1.0"
+
+[deps]
+MRSI = "b8bc1fa0-d22f-41bb-a8bc-234403704bc7"
+
+[compat]
+MRSI = "0.1"
+julia = "1.10"

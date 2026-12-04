@@ -53,6 +53,7 @@ end
 end
 
 @testitem "memory mapped reconstruction equals the in-memory one" begin
+    using MRSITwix
     file = "$(@__DIR__)/data/test.dat"
     folder = mktempdir()
     if isnothing(MRSI.backing_problem(folder, 0)) # not on a tmpfs

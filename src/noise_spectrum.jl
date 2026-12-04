@@ -1,10 +1,7 @@
-# The ADC dwell of the noise readouts in ns (10 us), fixed by the supported sequence; no header carries it.
-const NOISE_DWELLTIME_NS = 10_000
-
 """
     noise_spectrum(scan_info; n_points=<the protocol vector size>)
 
-Mean spectrum of the raw noise readouts (NOISADJSCAN), before noise decorrelation and coil
+Mean spectrum of the raw noise readouts (noise scan), before noise decorrelation and coil
 compression, or `nothing` (with a log line) when there is none or it cannot be read. Each readout
 of every channel is cut into consecutive segments of `n_points` samples (the remainder is dropped;
 a shorter readout is zero-padded to `n_points`). The result is sqrt of the mean of the centred
@@ -12,15 +9,15 @@ a shorter readout is zero-padded to `n_points`). The result is sqrt of the mean 
 the axis of `noise_spectrum_frequencies`.
 """
 function noise_spectrum(scan_info; n_points=nothing)
-    if !haskey(scan_info, :NOISADJSCAN)
-        @info "No NOISADJSCAN in this measurement: no noise spectrum"
+    if !haskey(scan_info, :noise)
+        @info "No noise scan in this measurement: no noise spectrum"
         return nothing
     end
-    noise = scan_info[:NOISADJSCAN]
+    noise = scan_info[:noise]
     readouts = try
         read_direct(noise)
     catch err
-        @warn "The NOISADJSCAN cannot be read ($(sprint(showerror, err))): no noise spectrum"
+        @warn "The noise scan cannot be read ($(sprint(showerror, err))): no noise spectrum"
         return nothing
     end
     return noise_spectrum(readouts, something(n_points, noise[:vec_size]))
@@ -43,11 +40,17 @@ function noise_spectrum(readouts::AbstractVector{<:AbstractMatrix}, n_points)
         end
     end
     if n_segments == 0
-        @warn "The NOISADJSCAN holds no samples: no noise spectrum"
+        @warn "The noise scan holds no samples: no noise spectrum"
         return nothing
     end
     return sqrt.(power ./ n_segments)
 end
 
-"""Offset in Hz from the carrier of each point of `noise_spectrum`, as the readouts are stored."""
-noise_spectrum_frequencies(n_points) = collect(fftshift(fftfreq(n_points, 1e9 / NOISE_DWELLTIME_NS)))
+"""
+    noise_spectrum_frequencies(n_points, scan_info)
+
+Offset in Hz from the carrier of each point of `noise_spectrum`, as the readouts are stored, at the noise dwell of
+the measurement (`scan_info[:noise_dwelltime]`, ns).
+"""
+noise_spectrum_frequencies(n_points, scan_info) =
+    collect(fftshift(fftfreq(n_points, 1e9 / sequence_dwelltime(scan_info, :noise_dwelltime, "noise"))))

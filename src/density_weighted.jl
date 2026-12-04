@@ -2,10 +2,9 @@
 #
 # In a density-weighted acquisition the partitions are not sampled on the uniform
 # k-space grid the slice FFT assumes: each circle carries its own non-integer
-# partition coordinate kz, and the sample spacing is smaller near kz=0. The
-# sequence transports that coordinate per ADC in the MDH ICE program parameters
-# 9/10/11 (sign / pre-decimal / post-decimal), the same split-integer convention
-# already used for the in-plane kx/ky at 0..3.
+# partition coordinate kz, and the sample spacing is smaller near kz=0. Each readout
+# carries that coordinate as sign / integer part / fraction (`Readout.kz`), the same
+# split-integer convention as the in-plane start point (`Readout.kstart`).
 #
 # Two consequences for the reconstruction:
 #  * the slice transform becomes a non-uniform DFT over the measured kz,
@@ -18,28 +17,25 @@
 #    compensate the sampling instead and apodize explicitly. A Hamming or Hann
 #    window the protocol states is applied in plane, on top of the density.
 
-# ICE MDH IceProgramPara 9/10/11 -> julia 1-based ice_param 10/11/12.
-read_z_density_weighted(h::ScanHeaderVD) =
-    (h.ice_param[10] == 1 ? -1 : 1) * parse_to_float(h.ice_param[11], h.ice_param[12])
+read_z_density_weighted(h::Readout) = (h.kz[1] == 1 ? -1 : 1) * parse_to_float(h.kz[2], h.kz[3])
 
-# The protocol's Density selection decides, see `density_selection`. The circle count
-# alFree[0] has to agree: half the grid when equidistant, any other count when
-# weighted. A protocol that states its k-space window (`stated_kspace_window`) is
-# decided by the circle count alone. The kz field does not decide it, equidistant
-# sequences also leave non-integer values in it.
+# The protocol's density selection decides (0 weighted, 1 equidistant). Its circle count
+# has to agree: half the grid when equidistant, any other count when weighted. A
+# protocol that states its k-space window is decided by the circle count alone. The kz
+# field does not decide it, equidistant sequences also leave non-integer values in it.
 function is_density_weighted(info::ScanInfo)
-    n_circles = something(info[:wipMemBlock_alFree_1], 0)
+    n_circles = something(info[:protocol_n_circles], 0)
     if !isnothing(protocol_kspace_window(info))
-        n_circles > 0 || error("The protocol states its k-space window in $KSPACE_WINDOW_FIELD, but no circle count alFree[0]")
+        n_circles > 0 || error("The protocol states its k-space window, but no circle count")
         return n_circles != info[:n_frequency] ÷ 2
     end
     selection = info[:density_selection]
     selection in (0, 1) ||
-        error("The density selection alFree[4] byte 0 is $selection, neither 0 (weighted) nor 1 (equidistant)")
+        error("The density selection is $selection, neither 0 (weighted) nor 1 (equidistant)")
     weighted = selection == 0
     weighted == (n_circles != info[:n_frequency] ÷ 2) ||
         error("The protocol is $(weighted ? "density weighted" : "equidistant"), but its circle count " *
-              "alFree[0] = $n_circles is $(weighted ? "" : "not ")half the grid of $(info[:n_frequency])")
+              "$n_circles is $(weighted ? "" : "not ")half the grid of $(info[:n_frequency])")
     return weighted
 end
 
@@ -53,8 +49,8 @@ scan density weighted, a warning, and the scan is reconstructed density weighted
 function check_stated_kspace_window(info::ScanInfo; strict=false)
     window = protocol_kspace_window(info)
     window in (:hamming, :hann) && is_density_weighted(info) || return nothing
-    message = "$KSPACE_WINDOW_FIELD states the $(window === :hann ? "Hann" : "Hamming") window of equidistant sampling, " *
-              "but the circle count alFree[0] = $(info[:wipMemBlock_alFree_1]) is not half the grid of $(info[:n_frequency])"
+    message = "The protocol states the $(window === :hann ? "Hann" : "Hamming") window of equidistant sampling, " *
+              "but its circle count $(info[:protocol_n_circles]) is not half the grid of $(info[:n_frequency])"
     strict ? error(message) : @warn("$message: reconstructed density weighted, with the window in plane")
     return nothing
 end
@@ -143,12 +139,12 @@ function reconstruct_density_weighted(info::ScanInfo; datatype=ComplexF32, mmap=
     circles = [circle for group in circle_groups for circle in group]
     slices = [i for (i, group) in enumerate(circle_groups) for _ in group]
 
-    # `ice` only selects the 1/n_points_on_circle normalisation here (what ICE
-    # applies); the opt-in effective-area path needs the measured radii instead.
-    # With the default no radius list is used at all, which is what lets ICE
-    # reproduce this weighting from a single circle's MDH.
+    # `online` only selects the 1/n_points_on_circle normalisation here (what the online
+    # reconstruction applies); the opt-in effective-area path needs the measured radii instead.
+    # With the default no radius list is used at all, which is what lets the online
+    # reconstruction reproduce this weighting from a single circle's readout header.
     accumulate_into_grid!(kz_data, slices, circles) do circle
-        reconstruct(circle; datatype, ice=!effective_area, effective_area,
+        reconstruct(circle; datatype, online=!effective_area, effective_area,
                     do_hamming_filter, do_hamming_filter_z=false, kw...)
     end
     sync_mapped!(kz_data, mapped)

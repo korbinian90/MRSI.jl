@@ -76,19 +76,19 @@ end
 
 function scan_info(mask)
     if mask[26]
-        return :NOISADJSCAN
+        return :noise
     elseif mask[24]
-        return :PATREFANDIMASCAN
+        return :prescan
     elseif mask[23]
-        return :PATREFSCAN
+        return :reference
     elseif mask[22]
-        return :PHASCOR
+        return :freqdrift
     elseif mask[6]
         return :SYNCDATA
     elseif mask[2]
         return :RTFEEDBACK
     elseif mask[4]
-        return :ONLINE
+        return :mrsi
     elseif mask[1]
         return :ACQEND
     end

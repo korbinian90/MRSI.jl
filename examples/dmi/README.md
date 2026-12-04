@@ -34,6 +34,12 @@ julia> ] # enters the package manager
 (@v1.11) pkg> add https://github.com/korbinian90/MRSI.jl
 ```
 
+and the package that reads `.dat` files, from the same repository:
+
+```julia-repl
+julia> import Pkg; Pkg.add(url="https://github.com/korbinian90/MRSI.jl", subdir="lib/MRSITwix")
+```
+
 Dependencies install automatically, a few minutes the first time.
 
 Optional, to write `.mat` files: `pkg> add MAT`
@@ -51,15 +57,15 @@ version later:
 Either call the function directly:
 
 ```julia-repl
-julia> using MRSI
-julia> csi_list = reconstruct_deuterium("/path/to/meas.dat")[:ONLINE]
+julia> using MRSI, MRSITwix
+julia> csi_list = reconstruct_deuterium("/path/to/meas.dat")[:mrsi]
 ```
 
 or run the example script that ships with the package, which also prints the
 protocol and writes a `.mat`:
 
 ```sh
-julia --threads=auto -e 'using MRSI; include(joinpath(pkgdir(MRSI), "examples/dmi/reconstruct_dmi.jl"))' /path/to/scan.dat
+julia --threads=auto -e 'using MRSI, MRSITwix; include(joinpath(pkgdir(MRSI), "examples/dmi/reconstruct_dmi.jl"))' /path/to/scan.dat
 ```
 
 `--threads=auto` matters either way: reconstruction and denoising both use every
@@ -115,8 +121,8 @@ spectra = MRSI.fftshift(MRSI.fft(csi, 4), 4)
 The ppm axis is built assuming the carrier sits on the HDO water line at 4.8 ppm.
 Adjust that reference in the script if your protocol places it elsewhere.
 
-The amplitudes are in units of the noise standard deviation of the noise prescan
-(NOISADJSCAN), as in the scanner (ICE) reconstruction. `do_noise_decorrelation=false`
+The amplitudes are in units of the noise standard deviation of the noise scan, as in
+the online reconstruction. `do_noise_decorrelation=false`
 keeps raw ADC units.
 
 Two things are handled automatically and need no flags:
@@ -146,8 +152,8 @@ Pkg.add(url="https://github.com/korbinian90/MRSI.jl", subdir="lib/TensorMPPCA")
 and load it next to MRSI:
 
 ```julia
-using MRSI, TensorMPPCA
-csi_list = reconstruct_deuterium(dat; denoise=true)[:ONLINE]
+using MRSI, MRSITwix, TensorMPPCA
+csi_list = reconstruct_deuterium(dat; denoise=true)[:mrsi]
 ```
 
 All repetitions are denoised together as one `(x, y, z, FID, rep)` array, exactly
@@ -179,7 +185,7 @@ To change the patch size or the mode grouping, pass a named tuple instead of
 `true`:
 
 ```julia
-csi_list = reconstruct_deuterium(dat; denoise=(; window=(3, 3, 3)))[:ONLINE]
+csi_list = reconstruct_deuterium(dat; denoise=(; window=(3, 3, 3)))[:mrsi]
 ```
 
 
@@ -188,7 +194,7 @@ csi_list = reconstruct_deuterium(dat; denoise=(; window=(3, 3, 3)))[:ONLINE]
 Every run can write a JSON sidecar naming what it did:
 
 ```julia
-csi_list = reconstruct_deuterium(dat; denoise=true, provenance="reco_provenance.json")[:ONLINE]
+csi_list = reconstruct_deuterium(dat; denoise=true, provenance="reco_provenance.json")[:mrsi]
 ```
 
 `reconstruct_dmi.jl` writes one next to the `.mat` automatically. It holds the
@@ -224,11 +230,11 @@ julia --threads=auto
 ```
 
 ```julia
-using MRSI
+using MRSI, MRSITwix
 dat = "/path/to/meas.dat"
 
 info = read_scan_info(dat)          # protocol and geometry
-csi_list = reconstruct_deuterium(dat)[:ONLINE]   # one volume per repetition
+csi_list = reconstruct_deuterium(dat)[:mrsi]   # one volume per repetition
 csi = csi_list[1]
 
 ?reconstruct_deuterium               # help, lists every option
@@ -240,14 +246,15 @@ https://code.visualstudio.com/docs/languages/julia
 
 ## 8. If something goes wrong
 
-- **`reconstruct_deuterium` not defined** - `using MRSI` was not run, or step 2
-  installed into a different environment than the one you started.
+- **`reconstruct_deuterium` not defined** - `using MRSI, MRSITwix` was not run, or step 2
+  installed into a different environment than the one you started. A `MethodError` for a file name: MRSITwix is
+  not loaded.
 - **Reconstruction looks like noise** - check the `density weighted` line matches
   what you acquired, and that `FID points` is what you expect. That number comes
   from `alICEProgramPara[7]` (entry 6 when counted from 0, as in the raw data header) and falls
   back to deriving it from the ADC data when the protocol leaves it at 0.
-- **Only one repetition in the output** - `[:ONLINE]` is a list with one volume
-  per repetition; `[:ONLINE][1]` takes only the first. The script stacks them all.
+- **Only one repetition in the output** - `[:mrsi]` is a list with one volume
+  per repetition; `[:mrsi][1]` takes only the first. The script stacks them all.
 - **Out of memory on a large dataset** - pass `mmap=true` to
   `reconstruct_deuterium` to keep the volume on disk instead of in RAM.
 

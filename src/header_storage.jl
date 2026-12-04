@@ -53,16 +53,16 @@ function store!(circle_array, header, info)
 end
 
 # store headers in circle as [TI][average][adc]
-function store!(c::Circle, h::ScanHeaderVD)
+function store!(c::Circle, h::Readout)
     # initialize header array dynamically (for old dats size is not known in advance)
     if isnothing(c.headers)
-        c.headers = [[ScanHeaderVD[]]]
+        c.headers = [[Readout[]]]
     end
     while length(c.headers) < h[:TI]
-        push!(c.headers, [ScanHeaderVD[]])
+        push!(c.headers, [Readout[]])
     end
     while length(c.headers[h[:TI]]) < h[:ave]
-        push!(c.headers[h[:TI]], ScanHeaderVD[])
+        push!(c.headers[h[:TI]], Readout[])
     end
     # store header
     push!(c.headers[h[:TI]][h[:ave]], h)

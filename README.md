@@ -9,10 +9,10 @@ Research use only. Not a medical device. Not intended for diagnosis, treatment o
 
 ## Features
 
-- Reads Siemens DAT files with their noise, prescan, iMUSICAL and navigator scans
+- Reads MRD streams of the [acquisition schema](docs/acquisition_schema.md), and Siemens DAT files with their noise, prescan, iMUSICAL and drift readouts through the adapter package [MRSITwix](lib/MRSITwix)
 - Noise decorrelation, coil compression, and coil combination with MUSICAL or iMUSICAL
 - From circles to Cartesian: FOV shift, frequency offset correction, density compensation, k-space window, Fourier transform in plane and along z
-- Frequency drift correction from the navigators (PHASCOR) and B0 spectral correction
+- Frequency drift correction from the drift readouts and B0 spectral correction
 - Lipid suppression with L1 or L2 regularisation
 - Deuterium (2H) data, with optional tensor MP-PCA denoising
 - A provenance record of each run: every step with the values it used and the papers behind it
@@ -26,18 +26,28 @@ julia> ]  # enters the package manager
 pkg> add https://github.com/korbinian90/MRSI.jl
 ```
 
+DAT files need the adapter package MRSITwix from the same repository, added after MRSI:
+
+```julia-repl
+julia> import Pkg; Pkg.add(url="https://github.com/korbinian90/MRSI.jl", subdir="lib/MRSITwix")
+```
+
 There is no release yet, so this tracks the `main` branch; `pkg> update MRSI` moves to its newest commit.
 
 ## Quick start
 
 ```julia
-using MRSI
+using MRSI, MRSITwix  # MRSITwix adds the DAT file methods of reconstruct, reconstruct_online, ...
 dat_file = "path/to/meas.dat"
 image = reconstruct(dat_file)
 image = reconstruct(dat_file; old_headers=true)  # older sequences with non-standard header entries
+
+# a DAT file as an MRD stream file; the core reconstructs that without MRSITwix
+convert_to_mrd(dat_file, "meas.mrd")
+image = reconstruct(read_mrd("meas.mrd"))
 ```
 
-`reconstruct_like_ICE(dat_file)` reconstructs as the scanner's online reconstruction (ICE) does, and `?reconstruct` in the REPL lists the options.
+`reconstruct_online(dat_file)` reconstructs as the scanner's online reconstruction does, and `?reconstruct` in the REPL lists the options.
 
 Saving to NIfTI with [MriResearchTools](https://github.com/korbinian90/MriResearchTools.jl):
 
@@ -50,7 +60,7 @@ savenii(angle.(image), "phase.nii")
 ## Deuterium (2H / DMI)
 
 ```julia
-csi = reconstruct_deuterium(dat_file)[:ONLINE][1]  # (x, y, z, FID, coil)
+csi = reconstruct_deuterium(dat_file)[:mrsi][1]  # (x, y, z, FID, coil)
 ```
 
 `denoise=true` adds tensor MP-PCA denoising. Because of its licence it lives in a package of its own, [lib/TensorMPPCA](lib/TensorMPPCA), and works once that is loaded next to MRSI:
@@ -59,8 +69,8 @@ csi = reconstruct_deuterium(dat_file)[:ONLINE][1]  # (x, y, z, FID, coil)
 using Pkg
 Pkg.add(url="https://github.com/korbinian90/MRSI.jl", subdir="lib/TensorMPPCA")
 
-using MRSI, TensorMPPCA
-csi_list = reconstruct_deuterium(dat_file; denoise=true)[:ONLINE]
+using MRSI, MRSITwix, TensorMPPCA
+csi_list = reconstruct_deuterium(dat_file; denoise=true)[:mrsi]
 ```
 
 [examples/dmi](examples/dmi/README.md) is a step-by-step guide for new Julia users.
