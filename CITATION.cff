@@ -44,6 +44,64 @@ references:
     end: 2885
     doi: "10.1002/mrm.26987"
   - type: article
+    title: "Clinical High-Resolution 3D-MR Spectroscopic Imaging of the Human Brain at 7 T"
+    authors:
+      - family-names: "Hingerl"
+        given-names: "L."
+      - family-names: "Strasser"
+        given-names: "B."
+      - family-names: "Moser"
+        given-names: "P."
+      - family-names: "Hangel"
+        given-names: "G."
+      - family-names: "Motyka"
+        given-names: "S."
+      - family-names: "Heckova"
+        given-names: "E."
+      - family-names: "Gruber"
+        given-names: "S."
+      - family-names: "Trattnig"
+        given-names: "S."
+      - family-names: "Bogner"
+        given-names: "W."
+    journal: "Investigative Radiology"
+    year: 2020
+    volume: 55
+    issue: 4
+    start: 239
+    end: 248
+    doi: "10.1097/RLI.0000000000000626"
+  - type: article
+    title: "Intra-session and inter-subject variability of 3D-FID-MRSI using single-echo volumetric EPI navigators at 3T"
+    authors:
+      - family-names: "Moser"
+        given-names: "P."
+      - family-names: "Eckstein"
+        given-names: "K."
+      - family-names: "Hingerl"
+        given-names: "L."
+      - family-names: "Weber"
+        given-names: "M."
+      - family-names: "Motyka"
+        given-names: "S."
+      - family-names: "Strasser"
+        given-names: "B."
+      - family-names: "van der Kouwe"
+        given-names: "A."
+      - family-names: "Robinson"
+        given-names: "S."
+      - family-names: "Trattnig"
+        given-names: "S."
+      - family-names: "Bogner"
+        given-names: "W."
+    journal: "Magnetic Resonance in Medicine"
+    year: 2020
+    volume: 83
+    issue: 6
+    start: 1920
+    end: 1929
+    doi: "10.1002/mrm.28076"
+  - type: article
     title: "Coil combination of multichannel MRSI data at 7 T: MUSICAL"
     authors:
       - family-names: "Strasser"
@@ -67,6 +125,69 @@ references:
     start: 1796
     end: 1805
     doi: "10.1002/nbm.3019"
+  - type: article
+    title: "Non-Cartesian GRAPPA and coil combination using interleaved calibration data - application to concentric-ring MRSI of the human brain at 7T"
+    authors:
+      - family-names: "Moser"
+        given-names: "P."
+      - family-names: "Bogner"
+        given-names: "W."
+      - family-names: "Hingerl"
+        given-names: "L."
+      - family-names: "Heckova"
+        given-names: "E."
+      - family-names: "Hangel"
+        given-names: "G."
+      - family-names: "Motyka"
+        given-names: "S."
+      - family-names: "Trattnig"
+        given-names: "S."
+      - family-names: "Strasser"
+        given-names: "B."
+    journal: "Magnetic Resonance in Medicine"
+    year: 2019
+    volume: 82
+    issue: 5
+    start: 1587
+    end: 1603
+    doi: "10.1002/mrm.27822"
+  - type: article
+    title: "Whole-brain deuterium metabolic imaging via concentric ring trajectory readout enables assessment of regional variations in neuronal glucose metabolism"
+    authors:
+      - family-names: "Niess"
+        given-names: "F."
+      - family-names: "Strasser"
+        given-names: "B."
+      - family-names: "Hingerl"
+        given-names: "L."
+      - family-names: "Bader"
+        given-names: "V."
+      - family-names: "Frese"
+        given-names: "S."
+      - family-names: "Clarke"
+        given-names: "W. T."
+      - family-names: "Duguid"
+        given-names: "A."
+      - family-names: "Niess"
+        given-names: "E."
+      - family-names: "Motyka"
+        given-names: "S."
+      - family-names: "Krššák"
+        given-names: "M."
+      - family-names: "Trattnig"
+        given-names: "S."
+      - family-names: "Scherer"
+        given-names: "T."
+      - family-names: "Lanzenberger"
+        given-names: "R."
+      - family-names: "Bogner"
+        given-names: "W."
+    journal: "Human Brain Mapping"
+    year: 2024
+    volume: 45
+    issue: 6
+    start: "e26686"
+    doi: "10.1002/hbm.26686"
   - type: article
     title: "Lipid suppression in CSI with spatial priors and highly undersampled peripheral k-space"
     authors:
