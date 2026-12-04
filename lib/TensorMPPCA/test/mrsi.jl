@@ -89,6 +89,6 @@ end
     @test occursin("giving tensor modes [$n_fid, ", json)
 
     replay = unescape_string(match(r"\"Julia\": \"(using .*)\"", json).captures[1])
-    @test startswith(replay, "using MRSI, TensorMPPCA; reconstruct_deuterium(")
+    @test startswith(replay, "using MRSI, MRSITwix, TensorMPPCA; reconstruct_deuterium(")
     @test Core.eval(Module(), Meta.parse(replay))[:mrsi] == denoised[:mrsi]
 end

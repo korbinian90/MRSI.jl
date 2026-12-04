@@ -11,7 +11,7 @@ using MRSI: CIRCLE_SCANS, Readout, SCAN_PARAMETERS, SCAN_TYPES, STATED_KSPACE_WI
     calculate_n_circles_per_part, circles_per_part, gyromagnetic_ratio, max_n_circles, measurement_info,
     protocol_kspace_window, write_mrd
 import MRSI: channel_mixing_matrix, coil_combine_weights, get_n_points_on_circle, read_samples, reconstruct,
-    reconstruct_deuterium, reconstruct_online, reconstruct_like_MATLAB_full, reconstruct_uncombined
+    reconstruct_deuterium, reconstruct_online, reconstruct_like_MATLAB_full, reconstruct_uncombined, replay_input
 
 include("headers.jl")
 include("read_headers.jl")

@@ -311,7 +311,7 @@ function reconstruct_online(scan_info::MeasurementInfo; online=true, prescan=tru
         isnothing(larmor_frequency) || (passed = merge(passed, (; larmor_frequency)))
         plan = reconstruction_plan(:online, scan_info; online, data_channels=get_channel_size(scan_info[:mrsi], kw), passed...)
         write_provenance(provenance, online_provenance(plan, scan_info, reco_scans[:mrsi];
-            call=reproduce_block("reconstruct_online", scan_info[:filename], merge((; online), passed)),
+            call=reproduce_block("reconstruct_online", replay_source(scan_info), merge((; online), passed)),
             hash_input))
     end
 
@@ -450,7 +450,7 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
                         do_noise_decorrelation === :auto ? (;) : (; do_noise_decorrelation),
                         NamedTuple(kw))
         write_provenance(provenance, deuterium_provenance(plan, scan_info, csi_list;
-            call=reproduce_block("reconstruct_deuterium", scan_info[:filename], kw_call;
+            call=reproduce_block("reconstruct_deuterium", replay_source(scan_info), kw_call;
                 denoised=!isnothing(plan.denoise_options)),
             hash_input))
     end

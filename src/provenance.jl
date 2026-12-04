@@ -545,15 +545,27 @@ function denoise_provenance(csi_list, denoise)
         opt_shrink=get(options, :opt_shrink, true))
 end
 
-function reproduce_block(pipeline, file, options; denoised=false)
+"""
+    replay_input(data, file)
+
+How a replay reads the input again, given the sample handle of a readout and the file the samples are read from:
+`(; packages, input)`, the packages to load and the Julia expression of the input. `nothing` where the samples were
+held in memory, so the record has no replay command. Each source of readouts adds a method for its handle.
+"""
+replay_input(data, file) = nothing
+
+replay_source(scan_info) = replay_input(first(scan_info[:mrsi][:headers]).data, scan_info[:filename])
+
+function reproduce_block(pipeline, source, options; denoised=false)
     shown = join(("$k=$(repr(v))" for (k, v) in pairs(options) if k !== :Julia), ", ")
     # the denoising lives in TensorMPPCA, which MRSI never loads itself
-    packages = denoised ? "MRSI, TensorMPPCA" : "MRSI"
+    packages = isnothing(source) ? () : (source.packages..., (denoised ? ("TensorMPPCA",) : ())...)
     return obj(
-        "Julia" => "using $packages; $pipeline(raw\"$file\"; $shown)",
+        "Julia" => isnothing(source) ? nothing : "using $(join(packages, ", ")); $pipeline($(source.input); $shown)",
         "Options" => obj((string(k) => v isa Union{Number,AbstractString,Bool,Nothing} ? v : string(v)
                           for (k, v) in pairs(options))...),
-        "Note" => "Options not listed were at their library defaults for the recorded Version and GitCommit.",
+        "Note" => (isnothing(source) ? "No replay command: the samples were not read from a file. " : "") *
+                  "Options not listed were at their library defaults for the recorded Version and GitCommit.",
     )
 end
 

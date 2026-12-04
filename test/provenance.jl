@@ -239,21 +239,24 @@ end
     end
 
     # options that the prescan step and the file reader consume are recorded as well;
-    # reconstruct_online does not denoise, so its replay needs no TensorMPPCA
+    # reconstruct_online does not denoise, so its replay needs no TensorMPPCA;
+    # the filename methods are MRSITwix's, so the replay of a raw file loads it
     online, json = record(reconstruct_online; do_noise_decorrelation=false, denoise=true)
-    @test startswith(replay(json), "using MRSI; reconstruct_online(")
+    @test startswith(replay(json), "using MRSI, MRSITwix; reconstruct_online(raw\"")
     @test occursin("do_noise_decorrelation=false", replay(json))
     @test !occursin("from the noise scan", json)
     @test Core.eval(Module(), Meta.parse(replay(json)))[:mrsi] == online[:mrsi]
 
     deuterium, json = record(reconstruct_deuterium; old_headers=false, n_fid=136)
-    @test startswith(replay(json), "using MRSI; reconstruct_deuterium(")
+    @test startswith(replay(json), "using MRSI, MRSITwix; reconstruct_deuterium(raw\"")
     @test occursin("old_headers=false", replay(json))
     @test occursin("n_fid=136", replay(json))
     @test Core.eval(Module(), Meta.parse(replay(json)))[:mrsi] == deuterium[:mrsi]
 
     # the denoising lives in TensorMPPCA, which the replay loads only when it denoised
-    julia(denoised) = Dict(MRSI.reproduce_block("reconstruct_deuterium", "scan.dat", (; denoise=denoised); denoised))["Julia"]
-    @test startswith(julia(true), "using MRSI, TensorMPPCA; ")
-    @test startswith(julia(false), "using MRSI; ")
+    source = (packages=("MRSI", "MRSITwix"), input="raw\"scan.dat\"")
+    julia(denoised) = Dict(MRSI.reproduce_block("reconstruct_deuterium", source, (; denoise=denoised); denoised))["Julia"]
+    @test startswith(julia(true), "using MRSI, MRSITwix, TensorMPPCA; reconstruct_deuterium(raw\"scan.dat\"; ")
+    @test startswith(julia(false), "using MRSI, MRSITwix; ")
+    @test isnothing(Dict(MRSI.reproduce_block("reconstruct_online", nothing, (; online=true)))["Julia"])
 end
