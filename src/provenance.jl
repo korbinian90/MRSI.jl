@@ -339,7 +339,7 @@ end
 
 # The 3D proton sequence (7 T) and its 3 T version; the 2H route cites its own paper on raw data reading.
 function crt_3d_citations(o)
-    (o.grid[3] > 1 && o.pipeline != pipeline_name(:deuterium)) || return String[]
+    (o.proton && o.grid[3] > 1 && o.pipeline != pipeline_name(:deuterium)) || return String[]
     at_3t = !isnothing(o.field_strength) && 2.5 < o.field_strength < 3.5
     return at_3t ? ["crt3d", "crt3t"] : ["crt3d"]
 end

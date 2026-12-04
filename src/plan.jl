@@ -127,7 +127,7 @@ alICEProgramPara[7], or when the measurement has one.
 function protocol_combines_channels(scan_info::MeasurementInfo)
     setting(key, default) = haskey(scan_info, key) ? scan_info[key] : default
     online = scan_info[:ONLINE]
-    proton = abs(gyromagnetic_ratio(online) - GYRO_MAGNETIC_RATIO_OVER_TWO_PI) < 0.05
+    proton = is_proton(online)
     proton || return false # alFree[5] is not read for another nucleus
     return coil_combination_requested(;
         proton,
@@ -146,7 +146,7 @@ or alFree[5] = 2 for 1H (another nucleus is never combined). `nothing` otherwise
 function no_combination_cause(scan_info::MeasurementInfo)
     setting(key, default) = haskey(scan_info, key) ? scan_info[key] : default
     setting(:uncombined_images, false) && return "uncombined images are requested (MEAS.ucUncombImages)"
-    proton = abs(gyromagnetic_ratio(scan_info[:ONLINE]) - GYRO_MAGNETIC_RATIO_OVER_TWO_PI) < 0.05
+    proton = is_proton(scan_info[:ONLINE])
     proton && setting(:coil_combine_setting, 0) == 2 && return "alFree[5] = 2 asks for no combination"
     return nothing
 end
@@ -234,6 +234,7 @@ Base.@kwdef struct ReconstructionPlan
     n_channels::Int
     vec_size::Int
     field_strength::Union{Nothing,Float64}   # tesla, from the transmit frequency; nothing without one
+    proton::Bool
     density_weighted::Bool
     old_headers_applied::Vector{String}
     has_phascor::Bool
@@ -288,7 +289,9 @@ default_kspace_window(scan_info) = something(protocol_kspace_window(scan_info), 
 
 """B0 in tesla from the transmit frequency and the nucleus, `nothing` without a frequency in the header."""
 field_strength_tesla(scan_info) = haskey(scan_info, :larmor_frequency) ?
-    scan_info[:larmor_frequency] / 1e6 / gyromagnetic_ratio(scan_info) : nothing
+    scan_info[:larmor_frequency] / 1e6 / gyromagnetic_ratio(scan_info[:ONLINE]) : nothing
+
+is_proton(scan) = abs(gyromagnetic_ratio(scan) - GYRO_MAGNETIC_RATIO_OVER_TWO_PI) < 0.05
 
 function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoise=false, kw...)
     scan = scan_info[:ONLINE]
@@ -331,6 +334,7 @@ function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoi
         n_fid=scan[:n_fid], n_rep=scan[:n_rep], n_channels=scan[:n_channels],
         vec_size=scan[:vec_size],
         field_strength=field_strength_tesla(scan_info),
+        proton=is_proton(scan),
         density_weighted,
         old_headers_applied=old_headers_applied(scan),
         has_phascor,

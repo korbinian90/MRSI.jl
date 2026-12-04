@@ -227,17 +227,25 @@ end
 
     ice = reconstruction_plan(:ice, info)
     @test ice.field_strength ≈ info[:larmor_frequency] / 1e6 / MRSI.GYRO_MAGNETIC_RATIO_OVER_TWO_PI
+    @test ice.proton
     @test isnothing(MRSI.field_strength_tesla(MRSI.MeasurementInfo(Dict(:ONLINE => MRSI.ScanInfo(Dict(), Dict())))))
+    deuterium_header = Dict{Symbol,Any}(:larmor_frequency => 45_700_000, :gyromagnetic_ratio => MRSI.GYRO_MAGNETIC_RATIO_OVER_TWO_PI_2H)
+    @test MRSI.field_strength_tesla(MRSI.MeasurementInfo(Dict(:ONLINE => MRSI.ScanInfo(deuterium_header, Dict())))) ≈ 45.7 / 6.536
+    @test !MRSI.is_proton(MRSI.ScanInfo(deuterium_header, Dict()))
 
     # the interleaved calibration scan is the PATREFSCAN; a prescan reference is plain MUSICAL
     @test cited(first(MRSI.ice_steps(ice)), "RF coil combination") == ["musical", "imusical"]
     @test cited(first(MRSI.ice_steps(with(ice; coil_source=:prescan))), "RF coil combination") == ["musical"]
+    @test cited(first(MRSI.ice_steps(with(ice; coil_source=:supplied))), "RF coil combination") == ["musical"]
 
-    # 3D encoding papers only for more than one partition, the 3 T one only near 3 T
+    # 3D proton encoding papers only for more than one partition, the 3 T one only near 3 T
     @test isempty(z_cited(ice))
+    @test isempty(z_cited(with(ice; field_strength=2.89)))
     @test z_cited(with(ice; grid=(32, 32, 5))) == ["crt3d"]
     @test z_cited(with(ice; grid=(32, 32, 5), field_strength=2.89)) == ["crt3d", "crt3t"]
+    @test z_cited(with(ice; grid=(32, 32, 5), field_strength=1.5)) == ["crt3d"]
     @test z_cited(with(ice; grid=(32, 32, 5), field_strength=nothing)) == ["crt3d"]
+    @test isempty(z_cited(with(ice; grid=(32, 32, 5), field_strength=2.89, proton=false)))
 
     # the 2H route cites the deuterium CRT paper instead
     deuterium = with(reconstruction_plan(:deuterium, info); grid=(32, 32, 5), field_strength=2.89)
