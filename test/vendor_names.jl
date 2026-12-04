@@ -18,9 +18,13 @@ end
     using MRSI
     names = [r"reconstruct_like_ICE", r"ONLINE", r"PATREFSCAN", r"PATREFANDIMASCAN", r"NOISADJSCAN", r"PHASCOR",
              r"\bice\b", r"[Nn]avigator"]
+    # paper titles are cited as published
+    titles = [first(c) for c in values(MRSI.CITATIONS)]
+    unquoted(line) = foldl((l, t) -> replace(l, t => ""), titles; init=line)
     src = joinpath(pkgdir(MRSI), "src")
     hits = [(relpath(file, src), i, name) for (root, _, files) in walkdir(src) for f in files
             if endswith(f, ".jl") && f != "deprecated.jl" for file in (joinpath(root, f),)
-            for (i, line) in enumerate(eachline(file)) for name in names if occursin(name, line)]
+            for (i, line) in enumerate(eachline(file)) for text in (unquoted(line),) for name in names
+            if occursin(name, text)]
     @test isempty(hits)
 end

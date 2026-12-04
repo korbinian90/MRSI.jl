@@ -1,0 +1,293 @@
+cff-version: 1.2.0
+message: "If you use MRSI.jl, please cite it as below, together with the method papers under references that your reconstruction used. The provenance file of a run lists them."
+type: software
+title: "MRSI.jl"
+abstract: "Vienna CRT MRSI reconstruction in Julia with low RAM requirement."
+authors:
+  - family-names: Eckstein
+    given-names: Korbinian
+repository-code: "https://github.com/korbinian90/MRSI.jl"
+url: "https://korbinian90.github.io/MRSI.jl/dev/"
+license: MIT
+keywords:
+  - MRSI
+  - magnetic resonance spectroscopic imaging
+  - image reconstruction
+  - Julia
+references:
+  - type: article
+    title: "Density-weighted concentric circle trajectories for high resolution brain magnetic resonance spectroscopic imaging at 7T"
+    authors:
+      - family-names: "Hingerl"
+        given-names: "L."
+      - family-names: "Bogner"
+        given-names: "W."
+      - family-names: "Moser"
+        given-names: "P."
+      - family-names: "Považan"
+        given-names: "M."
+      - family-names: "Hangel"
+        given-names: "G."
+      - family-names: "Heckova"
+        given-names: "E."
+      - family-names: "Gruber"
+        given-names: "S."
+      - family-names: "Trattnig"
+        given-names: "S."
+      - family-names: "Strasser"
+        given-names: "B."
+    journal: "Magnetic Resonance in Medicine"
+    year: 2018
+    volume: 79
+    issue: 6
+    start: 2874
+    end: 2885
+    doi: "10.1002/mrm.26987"
+  - type: article
+    title: "Clinical High-Resolution 3D-MR Spectroscopic Imaging of the Human Brain at 7 T"
+    authors:
+      - family-names: "Hingerl"
+        given-names: "L."
+      - family-names: "Strasser"
+        given-names: "B."
+      - family-names: "Moser"
+        given-names: "P."
+      - family-names: "Hangel"
+        given-names: "G."
+      - family-names: "Motyka"
+        given-names: "S."
+      - family-names: "Heckova"
+        given-names: "E."
+      - family-names: "Gruber"
+        given-names: "S."
+      - family-names: "Trattnig"
+        given-names: "S."
+      - family-names: "Bogner"
+        given-names: "W."
+    journal: "Investigative Radiology"
+    year: 2020
+    volume: 55
+    issue: 4
+    start: 239
+    end: 248
+    doi: "10.1097/RLI.0000000000000626"
+  - type: article
+    title: "Intra-session and inter-subject variability of 3D-FID-MRSI using single-echo volumetric EPI navigators at 3T"
+    authors:
+      - family-names: "Moser"
+        given-names: "P."
+      - family-names: "Eckstein"
+        given-names: "K."
+      - family-names: "Hingerl"
+        given-names: "L."
+      - family-names: "Weber"
+        given-names: "M."
+      - family-names: "Motyka"
+        given-names: "S."
+      - family-names: "Strasser"
+        given-names: "B."
+      - family-names: "van der Kouwe"
+        given-names: "A."
+      - family-names: "Robinson"
+        given-names: "S."
+      - family-names: "Trattnig"
+        given-names: "S."
+      - family-names: "Bogner"
+        given-names: "W."
+    journal: "Magnetic Resonance in Medicine"
+    year: 2020
+    volume: 83
+    issue: 6
+    start: 1920
+    end: 1929
+    doi: "10.1002/mrm.28076"
+  - type: article
+    title: "Coil combination of multichannel MRSI data at 7 T: MUSICAL"
+    authors:
+      - family-names: "Strasser"
+        given-names: "B."
+      - family-names: "Chmelik"
+        given-names: "M."
+      - family-names: "Robinson"
+        given-names: "S. D."
+      - family-names: "Hangel"
+        given-names: "G."
+      - family-names: "Gruber"
+        given-names: "S."
+      - family-names: "Trattnig"
+        given-names: "S."
+      - family-names: "Bogner"
+        given-names: "W."
+    journal: "NMR in Biomedicine"
+    year: 2013
+    volume: 26
+    issue: 12
+    start: 1796
+    end: 1805
+    doi: "10.1002/nbm.3019"
+  - type: article
+    title: "Non-Cartesian GRAPPA and coil combination using interleaved calibration data - application to concentric-ring MRSI of the human brain at 7T"
+    authors:
+      - family-names: "Moser"
+        given-names: "P."
+      - family-names: "Bogner"
+        given-names: "W."
+      - family-names: "Hingerl"
+        given-names: "L."
+      - family-names: "Heckova"
+        given-names: "E."
+      - family-names: "Hangel"
+        given-names: "G."
+      - family-names: "Motyka"
+        given-names: "S."
+      - family-names: "Trattnig"
+        given-names: "S."
+      - family-names: "Strasser"
+        given-names: "B."
+    journal: "Magnetic Resonance in Medicine"
+    year: 2019
+    volume: 82
+    issue: 5
+    start: 1587
+    end: 1603
+    doi: "10.1002/mrm.27822"
+  - type: article
+    title: "Whole-brain deuterium metabolic imaging via concentric ring trajectory readout enables assessment of regional variations in neuronal glucose metabolism"
+    authors:
+      - family-names: "Niess"
+        given-names: "F."
+      - family-names: "Strasser"
+        given-names: "B."
+      - family-names: "Hingerl"
+        given-names: "L."
+      - family-names: "Bader"
+        given-names: "V."
+      - family-names: "Frese"
+        given-names: "S."
+      - family-names: "Clarke"
+        given-names: "W. T."
+      - family-names: "Duguid"
+        given-names: "A."
+      - family-names: "Niess"
+        given-names: "E."
+      - family-names: "Motyka"
+        given-names: "S."
+      - family-names: "Krššák"
+        given-names: "M."
+      - family-names: "Trattnig"
+        given-names: "S."
+      - family-names: "Scherer"
+        given-names: "T."
+      - family-names: "Lanzenberger"
+        given-names: "R."
+      - family-names: "Bogner"
+        given-names: "W."
+    journal: "Human Brain Mapping"
+    year: 2024
+    volume: 45
+    issue: 6
+    start: "e26686"
+    doi: "10.1002/hbm.26686"
+  - type: article
+    title: "Lipid suppression in CSI with spatial priors and highly undersampled peripheral k-space"
+    authors:
+      - family-names: "Bilgic"
+        given-names: "B."
+      - family-names: "Gagoski"
+        given-names: "B."
+      - family-names: "Kok"
+        given-names: "T."
+      - family-names: "Adalsteinsson"
+        given-names: "E."
+    journal: "Magnetic Resonance in Medicine"
+    year: 2013
+    volume: 69
+    issue: 6
+    start: 1501
+    end: 1511
+    doi: "10.1002/mrm.24399"
+  - type: article
+    title: "Denoising of diffusion MRI using random matrix theory"
+    authors:
+      - family-names: "Veraart"
+        given-names: "J."
+      - family-names: "Novikov"
+        given-names: "D. S."
+      - family-names: "Christiaens"
+        given-names: "D."
+      - family-names: "Ades-Aron"
+        given-names: "B."
+      - family-names: "Sijbers"
+        given-names: "J."
+      - family-names: "Fieremans"
+        given-names: "E."
+    journal: "NeuroImage"
+    year: 2016
+    volume: 142
+    start: 394
+    end: 406
+    doi: "10.1016/j.neuroimage.2016.08.016"
+  - type: article
+    title: "Optimal shrinkage of singular values"
+    authors:
+      - family-names: "Gavish"
+        given-names: "M."
+      - family-names: "Donoho"
+        given-names: "D. L."
+    journal: "IEEE Transactions on Information Theory"
+    year: 2017
+    volume: 63
+    issue: 4
+    start: 2137
+    end: 2152
+    doi: "10.1109/TIT.2017.2653801"
+  - type: article
+    title: "Tensor denoising of multidimensional MRI data"
+    authors:
+      - family-names: "Olesen"
+        given-names: "J. L."
+      - family-names: "Ianus"
+        given-names: "A."
+      - family-names: "Østergaard"
+        given-names: "L."
+      - family-names: "Shemesh"
+        given-names: "N."
+      - family-names: "Jespersen"
+        given-names: "S. N."
+    journal: "Magnetic Resonance in Medicine"
+    year: 2023
+    volume: 89
+    issue: 3
+    start: 1160
+    end: 1172
+    doi: "10.1002/mrm.29478"
+  - type: article
+    title: "A user independent denoising method for x-nuclei MRI and MRS"
+    authors:
+      - family-names: "Christensen"
+        given-names: "N. V."
+      - family-names: "Vaeggemose"
+        given-names: "M."
+      - family-names: "Bøgh"
+        given-names: "N."
+      - family-names: "Hansen"
+        given-names: "E. S. S."
+      - family-names: "Olesen"
+        given-names: "J. L."
+      - family-names: "Kim"
+        given-names: "Y."
+      - family-names: "Vigneron"
+        given-names: "D. B."
+      - family-names: "Gordon"
+        given-names: "J. W."
+      - family-names: "Jespersen"
+        given-names: "S. N."
+      - family-names: "Laustsen"
+        given-names: "C."
+    journal: "Magnetic Resonance in Medicine"
+    year: 2023
+    volume: 90
+    issue: 6
+    start: 2539
+    end: 2556
+    doi: "10.1002/mrm.29817"
