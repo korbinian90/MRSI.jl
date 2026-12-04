@@ -45,6 +45,10 @@ image = reconstruct(dat_file; old_headers=true)  # older sequences with non-stan
 # a DAT file as an MRD stream file; the core reconstructs that without MRSITwix
 convert_to_mrd(dat_file, "meas.mrd")
 image = reconstruct(read_mrd("meas.mrd"))
+
+# an MRD stream while it arrives (a socket, a pipe): the same result as reconstruct_online(read_mrd(io)),
+# with the work done during the scan where the data allows
+reco = reconstruct_stream(io)
 ```
 
 `reconstruct_online(dat_file)` reconstructs as the scanner's online reconstruction does, and `?reconstruct` in the REPL lists the options.

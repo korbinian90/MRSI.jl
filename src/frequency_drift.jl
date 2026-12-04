@@ -40,30 +40,43 @@ Drift in Hz of every drift readout, with the place of each in the acquisition or
 function get_frequency_drift_with_positions(scan_info::MeasurementInfo; freq_drift_precision=2*16384,
         frequency_drift_estimator=FREQUENCY_DRIFT_DEFAULTS.estimator,
         frequency_drift_reference=FREQUENCY_DRIFT_DEFAULTS.reference, kw...)
-    frequency_drift_reference = renamed_reference(frequency_drift_reference)
-    check_frequency_drift_option(:frequency_drift_reference, frequency_drift_reference, FREQUENCY_DRIFT_REFERENCES)
-    drift = freq_fit_Hz(scan_info; freq_drift_precision, frequency_drift_estimator)
-    if frequency_drift_reference === :first_freqdrift_readouts
-        drift = drift_relative_to_first(drift)
-    end
-    positions = [h.order for h in scan_info[:freqdrift][:headers]]
-    return FrequencyDrift(positions, drift)
+    reference = checked_reference(frequency_drift_reference)
+    estimate = drift_estimator(scan_info; freq_drift_precision, frequency_drift_estimator)
+    estimates = estimate.(read_direct(scan_info[:freqdrift]))
+    warn_edge_peaks(estimates)
+    return frequency_drift(scan_info[:freqdrift][:headers], estimates, reference)
 end
 
-function freq_fit_Hz(scan_info::MeasurementInfo; freq_drift_precision=2*16384, frequency_drift_estimator=FREQUENCY_DRIFT_DEFAULTS.estimator)
+checked_reference(reference) =
+    check_frequency_drift_option(:frequency_drift_reference, renamed_reference(reference), FREQUENCY_DRIFT_REFERENCES)
+
+"""
+    estimate = drift_estimator(scan_info; freq_drift_precision=2*16384, frequency_drift_estimator=:summed_power)
+
+The estimate of one drift readout `data[sample, channel]`: `(; drift, at_window_start)`, its drift in Hz and whether
+its peak lies at the lower edge of the search window (`summed_power_peak`).
+"""
+function drift_estimator(scan_info; freq_drift_precision=2*16384, frequency_drift_estimator=FREQUENCY_DRIFT_DEFAULTS.estimator, _...)
     check_frequency_drift_option(:frequency_drift_estimator, frequency_drift_estimator, FREQUENCY_DRIFT_ESTIMATORS)
-    data = MRSI.read_direct(scan_info[:freqdrift])
     larmor_frequency = scan_info[:larmor_frequency]
     dwelltime = sequence_dwelltime(scan_info, :freqdrift_dwelltime, "drift readout")
-    if frequency_drift_estimator === :channel_peaks
-        return spec_max_freq.(data; larmor_frequency, dwelltime, len=freq_drift_precision)
-    end
-    peaks = summed_power_peak.(data; larmor_frequency, dwelltime, len=freq_drift_precision)
-    n_edge = count(p -> p.at_window_start, peaks)
-    n_edge > 0 && @warn "Frequency drift: $n_edge of $(length(peaks)) drift readouts have their strongest line at the lower edge " *
+    frequency_drift_estimator === :channel_peaks &&
+        return data -> (; drift=spec_max_freq(data; larmor_frequency, dwelltime, len=freq_drift_precision), at_window_start=false)
+    return data -> summed_power_peak(data; larmor_frequency, dwelltime, len=freq_drift_precision)
+end
+
+# The drift correction of the drift readouts `headers` from their estimates, with the checked `reference`
+function frequency_drift(headers, estimates, reference)
+    drift = [e.drift for e in estimates]
+    reference === :first_freqdrift_readouts && (drift = drift_relative_to_first(drift))
+    return FrequencyDrift([h.order for h in headers], drift)
+end
+
+function warn_edge_peaks(estimates)
+    n_edge = count(e -> e.at_window_start, estimates)
+    n_edge > 0 && @warn "Frequency drift: $n_edge of $(length(estimates)) drift readouts have their strongest line at the lower edge " *
         "of the search window, where the spectrum is as strong as at its peak: a line below the window (lipid), not water. " *
         "Their drift is not the water frequency, and the correction with it is wrong."
-    return [p.drift for p in peaks]
 end
 
 function check_frequency_drift_option(name, value, choices)
