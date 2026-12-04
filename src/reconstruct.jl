@@ -238,6 +238,8 @@ const NO_GRADIENT_DELAY_US = [0.0 + 0.0im, 0.0 + 0.0im, 0.0 + 0.0im]
 
 # Returns [n_freq, n_phase, n_points, n_channels]
 function reconstruct(c::Circle; datatype=ComplexF32, channel_mixing_matrix=I(c[:n_channels]), online=false, do_fov_shift=true, do_freq_cor=true, do_dens_comp=true, do_hamming_filter=true, do_hamming_filter_z=true, kspace_window=default_kspace_window(c.info), effective_area=true, conj_in_beginning=true, gradient_delay_us=GRADIENT_DELAY_US, frequency_offset_correction_fill_factor=2, unalias_lipids=true, frequency_drift=nothing, fov_shift_rotation::Symbol=:siemens, resample=nothing, kw...)
+    online = first(renamed_options(online, kw))
+    do_hamming_filter_z = renamed_mode(do_hamming_filter_z)
     kdata = read_data(c, channel_mixing_matrix, frequency_drift, datatype)
 
     if do_fov_shift
@@ -315,7 +317,7 @@ function reconstruct_online(scan_info::MeasurementInfo, early::EarlyResults; pre
         isnothing(larmor_frequency) || (passed = merge(passed, (; larmor_frequency)))
         plan = reconstruction_plan(:online, scan_info; online, data_channels=get_channel_size(scan_info[:mrsi], kw), passed...)
         write_provenance(provenance, online_provenance(plan, scan_info, reco_scans[:mrsi];
-            call=reproduce_block("reconstruct_online", scan_info[:filename], merge((; online), passed)),
+            call=reproduce_block("reconstruct_online", replay_source(scan_info), merge((; online), passed)),
             hash_input))
     end
 
@@ -499,7 +501,7 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
                         do_noise_decorrelation === :auto ? (;) : (; do_noise_decorrelation),
                         NamedTuple(kw))
         write_provenance(provenance, deuterium_provenance(plan, scan_info, csi_list;
-            call=reproduce_block("reconstruct_deuterium", scan_info[:filename], kw_call;
+            call=reproduce_block("reconstruct_deuterium", replay_source(scan_info), kw_call;
                 denoised=!isnothing(plan.denoise_options)),
             hash_input))
     end

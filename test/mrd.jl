@@ -51,6 +51,20 @@ end
     @test memory[:mrsi][:headers][1].data == samples(raw, :mrsi)[1]
 end
 
+@testitem "MRD stream: the provenance replays a stream file, a stream in memory has none" setup = [MRDStream] begin
+    mrd = MRSITwix.convert_to_mrd(file, joinpath(mktempdir(), "test.mrd"))
+    function record(info)
+        path = tempname()
+        return reconstruct_online(info; provenance=path), read(path, String)
+    end
+    result, json = record(MRSI.read_mrd(mrd))
+    julia = unescape_string(match(r"\"Julia\": \"(using .*)\"", json).captures[1])
+    @test startswith(julia, "using MRSI; reconstruct_online(read_mrd(raw\"")
+    @test Core.eval(Module(), Meta.parse(julia))[:mrsi] == result[:mrsi]
+    _, json = record(open(MRSI.read_mrd, mrd))
+    @test occursin("\"Julia\": null", json)
+end
+
 @testitem "MRD stream: the header parameters, optional and required" setup = [MRDStream] begin
     using MRSITwix
     parameters, _ = MRSITwix.read_measurement(file)

@@ -22,6 +22,7 @@ function read_samples(io, d::StreamData, r::Readout)
     seek(io, d.position)
     return little_endian(read!(io, Matrix{ComplexF32}(undef, r.n_samples, r.n_channels)))
 end
+replay_input(::StreamData, file::AbstractString) = (packages=("MRSI",), input="read_mrd(raw\"$file\")")
 
 """
     parameters, readouts = read_stream(io; lazy=false, spill=nothing, on_readout=nothing)

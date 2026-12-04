@@ -81,6 +81,8 @@ struct RawData
     position::Int
 end
 read_samples(io, d::RawData, r::Readout) = read_adc(io, (d.position, r.n_samples + 4), r.n_channels)
+# the filename methods of the entry points are this package's
+replay_input(::RawData, file::AbstractString) = (packages=("MRSI", "MRSITwix"), input="raw\"$file\"")
 
 function read_adc(io::IO, (start, adc_length), channels)
     adc = zeros(ComplexF32, adc_length, channels)

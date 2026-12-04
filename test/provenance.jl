@@ -230,6 +230,48 @@ end
     @test only(filter(s -> s.method == "Frequency drift correction", skipped)).reason == "prescan path bypassed on the 2H route"
 end
 
+@testitem "provenance: citations follow the acquisition" setup = [ProvenanceData] begin
+    info = read_scan_info(datfile)
+    with(plan; kw...) = MRSI.ReconstructionPlan(; (f => get(kw, f, getfield(plan, f)) for f in fieldnames(MRSI.ReconstructionPlan))...)
+    cited(steps, method) = reduce(vcat, [s.citations for s in steps if s.method == method]; init=String[])
+    z_cited(plan) = last(filter(s -> s.method == "Fourier transform", first(MRSI.online_steps(plan)))).citations
+
+    online = reconstruction_plan(:online, info)
+    @test online.field_strength ≈ info[:larmor_frequency] / 1e6 / MRSI.GYRO_MAGNETIC_RATIO_OVER_TWO_PI
+    @test online.proton
+    @test isnothing(MRSI.field_strength_tesla(MRSI.MeasurementInfo(Dict(:mrsi => MRSI.ScanInfo(Dict(), Dict())))))
+    deuterium_header = Dict{Symbol,Any}(:larmor_frequency => 45_700_000, :gyromagnetic_ratio => MRSI.GYRO_MAGNETIC_RATIO_OVER_TWO_PI_2H)
+    @test MRSI.field_strength_tesla(MRSI.MeasurementInfo(Dict(:mrsi => MRSI.ScanInfo(deuterium_header, Dict())))) ≈ 45.7 / 6.536
+    @test !MRSI.is_proton(MRSI.ScanInfo(deuterium_header, Dict()))
+
+    # the interleaved calibration scan is the reference scan; a prescan reference is plain MUSICAL
+    @test cited(first(MRSI.online_steps(online)), "RF coil combination") == ["musical", "imusical"]
+    @test cited(first(MRSI.online_steps(with(online; coil_source=:prescan))), "RF coil combination") == ["musical"]
+    @test cited(first(MRSI.online_steps(with(online; coil_source=:supplied))), "RF coil combination") == ["musical"]
+
+    # 3D proton encoding papers only for more than one partition, the 3 T one only near 3 T
+    @test isempty(z_cited(online))
+    @test isempty(z_cited(with(online; field_strength=2.89)))
+    @test z_cited(with(online; grid=(32, 32, 5))) == ["crt3d"]
+    @test z_cited(with(online; grid=(32, 32, 5), field_strength=2.89)) == ["crt3d", "crt3t"]
+    @test z_cited(with(online; grid=(32, 32, 5), field_strength=1.5)) == ["crt3d"]
+    @test z_cited(with(online; grid=(32, 32, 5), field_strength=nothing)) == ["crt3d"]
+    @test isempty(z_cited(with(online; grid=(32, 32, 5), field_strength=2.89, proton=false)))
+
+    # the 2H route cites the deuterium CRT paper instead
+    deuterium = with(reconstruction_plan(:deuterium, info); grid=(32, 32, 5), field_strength=2.89)
+    steps, _ = MRSI.deuterium_steps(deuterium)
+    @test cited(steps, "Raw data reading") == ["crt", "dmi"]
+    @test isempty(last(filter(s -> s.method == "Fourier transform", steps)).citations)
+    @test cited(first(MRSI.online_steps(online)), "Raw data reading") == ["crt"]
+
+    # every key a step can cite resolves
+    for plan in (online, with(online; grid=(32, 32, 5), field_strength=2.89), deuterium),
+        steps in (first(MRSI.online_steps(plan)), first(MRSI.deuterium_steps(plan))), s in steps
+        @test all(k -> haskey(MRSI.CITATIONS, k), s.citations)
+    end
+end
+
 @testitem "provenance: the recorded command replays the run" setup = [ProvenanceData] begin
     replay(json) = unescape_string(match(r"\"Julia\": \"(using .*)\"", json).captures[1])
     record(reco; kw...) = mktemp() do path, io
@@ -239,21 +281,24 @@ end
     end
 
     # options that the prescan step and the file reader consume are recorded as well;
-    # reconstruct_online does not denoise, so its replay needs no TensorMPPCA
+    # reconstruct_online does not denoise, so its replay needs no TensorMPPCA;
+    # the filename methods are MRSITwix's, so the replay of a raw file loads it
     online, json = record(reconstruct_online; do_noise_decorrelation=false, denoise=true)
-    @test startswith(replay(json), "using MRSI; reconstruct_online(")
+    @test startswith(replay(json), "using MRSI, MRSITwix; reconstruct_online(raw\"")
     @test occursin("do_noise_decorrelation=false", replay(json))
     @test !occursin("from the noise scan", json)
     @test Core.eval(Module(), Meta.parse(replay(json)))[:mrsi] == online[:mrsi]
 
     deuterium, json = record(reconstruct_deuterium; old_headers=false, n_fid=136)
-    @test startswith(replay(json), "using MRSI; reconstruct_deuterium(")
+    @test startswith(replay(json), "using MRSI, MRSITwix; reconstruct_deuterium(raw\"")
     @test occursin("old_headers=false", replay(json))
     @test occursin("n_fid=136", replay(json))
     @test Core.eval(Module(), Meta.parse(replay(json)))[:mrsi] == deuterium[:mrsi]
 
     # the denoising lives in TensorMPPCA, which the replay loads only when it denoised
-    julia(denoised) = Dict(MRSI.reproduce_block("reconstruct_deuterium", "scan.dat", (; denoise=denoised); denoised))["Julia"]
-    @test startswith(julia(true), "using MRSI, TensorMPPCA; ")
-    @test startswith(julia(false), "using MRSI; ")
+    source = (packages=("MRSI", "MRSITwix"), input="raw\"scan.dat\"")
+    julia(denoised) = Dict(MRSI.reproduce_block("reconstruct_deuterium", source, (; denoise=denoised); denoised))["Julia"]
+    @test startswith(julia(true), "using MRSI, MRSITwix, TensorMPPCA; reconstruct_deuterium(raw\"scan.dat\"; ")
+    @test startswith(julia(false), "using MRSI, MRSITwix; ")
+    @test isnothing(Dict(MRSI.reproduce_block("reconstruct_online", nothing, (; online=true)))["Julia"])
 end

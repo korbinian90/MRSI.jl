@@ -195,8 +195,16 @@ end
 const CITATIONS = Dict{String,NTuple{2,String}}(
     "crt" => ("Hingerl L, Bogner W, Moser P, Považan M, Hangel G, Heckova E, Gruber S, Trattnig S, Strasser B. Density-weighted concentric circle trajectories for high resolution brain magnetic resonance spectroscopic imaging at 7T. Magn Reson Med. 2018;79(6):2874-2885.",
         "10.1002/mrm.26987"),
+    "crt3d" => ("Hingerl L, Strasser B, Moser P, Hangel G, Motyka S, Heckova E, Gruber S, Trattnig S, Bogner W. Clinical High-Resolution 3D-MR Spectroscopic Imaging of the Human Brain at 7 T. Invest Radiol. 2020;55(4):239-248.",
+        "10.1097/RLI.0000000000000626"),
+    "crt3t" => ("Moser P, Eckstein K, Hingerl L, Weber M, Motyka S, Strasser B, van der Kouwe A, Robinson S, Trattnig S, Bogner W. Intra-session and inter-subject variability of 3D-FID-MRSI using single-echo volumetric EPI navigators at 3T. Magn Reson Med. 2020;83(6):1920-1929.",
+        "10.1002/mrm.28076"),
+    "dmi" => ("Niess F, Strasser B, Hingerl L, Bader V, Frese S, Clarke WT, Duguid A, Niess E, Motyka S, Krššák M, Trattnig S, Scherer T, Lanzenberger R, Bogner W. Whole-brain deuterium metabolic imaging via concentric ring trajectory readout enables assessment of regional variations in neuronal glucose metabolism. Hum Brain Mapp. 2024;45(6):e26686.",
+        "10.1002/hbm.26686"),
     "musical" => ("Strasser B, Chmelik M, Robinson SD, Hangel G, Gruber S, Trattnig S, Bogner W. Coil combination of multichannel MRSI data at 7 T: MUSICAL. NMR Biomed. 2013;26(12):1796-1805.",
         "10.1002/nbm.3019"),
+    "imusical" => ("Moser P, Bogner W, Hingerl L, Heckova E, Hangel G, Motyka S, Trattnig S, Strasser B. Non-Cartesian GRAPPA and coil combination using interleaved calibration data - application to concentric-ring MRSI of the human brain at 7T. Magn Reson Med. 2019;82(5):1587-1603.",
+        "10.1002/mrm.27822"),
     "tmppca" => ("Olesen JL, Ianus A, Østergaard L, Shemesh N, Jespersen SN. Tensor denoising of multidimensional MRI data. Magn Reson Med. 2023;89(3):1160-1172.",
         "10.1002/mrm.29478"),
     "mppca" => ("Veraart J, Novikov DS, Christiaens D, Ades-Aron B, Sijbers J, Fieremans E. Denoising of diffusion MRI using random matrix theory. NeuroImage. 2016;142:394-406.",
@@ -255,7 +263,7 @@ function kspace_steps(o)
 
     push!(steps, Step("Raw data reading",
         "Concentric ring trajectory; circle radii $(o.online ? "calculated analytically" : "read from the readout headers") (online=$(o.online)). $(o.n_fid) FID points, $(o.n_rep) repetition(s), $(o.n_channels) channel(s). Header fixes: $(isempty(o.old_headers_applied) ? "none" : join(o.old_headers_applied, "; ")).",
-        ["crt"]))
+        o.pipeline == pipeline_name(:deuterium) ? ["crt", "dmi"] : ["crt"]))
 
     # both act on each readout as it is read, before any k-space step
     frequency_drift_steps!(steps, skipped, o)
@@ -325,9 +333,17 @@ function kspace_steps(o)
     push!(steps, Step("Fourier transform",
         o.density_weighted ?
         "Non-uniform DFT along z over the $(o.grid[3]) measured partition coordinates, which do not lie on the uniform grid an FFT assumes." :
-        "FFT along z over $(o.grid[3]) partitions."))
+        "FFT along z over $(o.grid[3]) partitions.",
+        crt_3d_citations(o)))
 
     return steps, skipped
+end
+
+# The 3D proton sequence (7 T) and its 3 T version; the 2H route cites its own paper on raw data reading.
+function crt_3d_citations(o)
+    (o.proton && o.grid[3] > 1 && o.pipeline != pipeline_name(:deuterium)) || return String[]
+    at_3t = !isnothing(o.field_strength) && 2.5 < o.field_strength < 3.5
+    return at_3t ? ["crt3d", "crt3t"] : ["crt3d"]
 end
 
 """Frequency drift correction, which only `reconstruct_online` applies."""
@@ -412,7 +428,8 @@ function online_steps(o)
         description = source === :supplied ? "weights supplied by the caller, derived from another scan" :
                       source === :refscan ? "$method from the reference scan at FID point $(o.ref_point_for_combine)" :
                       "$method from the prescan at FID point $PRESCAN_REFERENCE_POINT, on the MRSI grid"
-        push!(steps, Step("RF coil combination", uppercasefirst(description) * ".", ["musical"]))
+        push!(steps, Step("RF coil combination", uppercasefirst(description) * ".",
+            source === :refscan ? ["musical", "imusical"] : ["musical"]))
     end
 
     if o.do_B0_correction
@@ -545,15 +562,27 @@ function denoise_provenance(csi_list, denoise)
         opt_shrink=get(options, :opt_shrink, true))
 end
 
-function reproduce_block(pipeline, file, options; denoised=false)
+"""
+    replay_input(data, file)
+
+How a replay reads the input again, given the sample handle of a readout and the file the samples are read from:
+`(; packages, input)`, the packages to load and the Julia expression of the input. `nothing` where the samples were
+held in memory, so the record has no replay command. Each source of readouts adds a method for its handle.
+"""
+replay_input(data, file) = nothing
+
+replay_source(scan_info) = replay_input(first(scan_info[:mrsi][:headers]).data, scan_info[:filename])
+
+function reproduce_block(pipeline, source, options; denoised=false)
     shown = join(("$k=$(repr(v))" for (k, v) in pairs(options) if k !== :Julia), ", ")
     # the denoising lives in TensorMPPCA, which MRSI never loads itself
-    packages = denoised ? "MRSI, TensorMPPCA" : "MRSI"
+    packages = isnothing(source) ? () : (source.packages..., (denoised ? ("TensorMPPCA",) : ())...)
     return obj(
-        "Julia" => "using $packages; $pipeline(raw\"$file\"; $shown)",
+        "Julia" => isnothing(source) ? nothing : "using $(join(packages, ", ")); $pipeline($(source.input); $shown)",
         "Options" => obj((string(k) => v isa Union{Number,AbstractString,Bool,Nothing} ? v : string(v)
                           for (k, v) in pairs(options))...),
-        "Note" => "Options not listed were at their library defaults for the recorded Version and GitCommit.",
+        "Note" => (isnothing(source) ? "No replay command: the samples were not read from a file. " : "") *
+                  "Options not listed were at their library defaults for the recorded Version and GitCommit.",
     )
 end
 

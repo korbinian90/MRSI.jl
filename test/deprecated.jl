@@ -27,6 +27,10 @@ using TestItemRunner
     @test (@test_deprecated MRSI.reconstruct(info; ice=true)) == MRSI.reconstruct(info; online=true)
     @test (@test_deprecated MRSI.reconstruct(info; do_hamming_filter_z=:ice)) == MRSI.reconstruct(info; do_hamming_filter_z=:online)
     @test (@test_deprecated MRSI.reconstruction_gain(info[:mrsi]; ice=true)) == MRSI.reconstruction_gain(info[:mrsi]; online=true)
+    circle = first(MRSI.sort_into_circles(info[:mrsi]))
+    @test MRSI.reconstruct(circle; online=true) != MRSI.reconstruct(circle)
+    @test (@test_deprecated MRSI.reconstruct(circle; ice=true)) == MRSI.reconstruct(circle; online=true)
+    @test (@test_deprecated MRSI.reconstruct(circle; do_hamming_filter_z=:ice)) == MRSI.reconstruct(circle; do_hamming_filter_z=:online)
     @test (@test_deprecated MRSI.reconstruct_like_ICE(info; ice=false))[:ONLINE] == MRSI.reconstruct_online(info; online=false)[:mrsi]
     plan = @test_deprecated MRSI.reconstruction_plan(:ice, info; ice=false)
     @test plan.pipeline == "reconstruct_online" && !plan.online
