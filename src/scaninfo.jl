@@ -8,7 +8,7 @@ const NUCLEI = (("1H", GYRO_MAGNETIC_RATIO_OVER_TWO_PI),
                 ("13C", 10.7084),
                 ("19F", 40.0776),
                 ("23Na", 11.2625),
-                ("31P", 17.2515),
+                ("31P", 17.235),
                 ("17O", 5.7720))
 
 ## Measurement info
