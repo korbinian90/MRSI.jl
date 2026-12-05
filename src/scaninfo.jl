@@ -83,6 +83,9 @@ The `MeasurementInfo` of a measurement from its parameters (a `Dict{Symbol}` of 
 its `Readout`s in acquisition order. `filename` is the file the readouts' samples are read from, `nothing` where
 they hold them. `parameters[:corrections]` lists per scan type what the source corrected, for the provenance record.
 
+The protocol's echo time (`:echo_time`, ms), repetition time (`:repetition_time`, ms) and excitation flip angle
+(`:flip_angle`, deg) are in the info where the source states them.
+
 The nucleus is detected from the Larmor frequency and the nominal field unless `gyromagnetic_ratio` is given.
 `strict=true` raises where an incomplete repetition or a stated window that does not fit the sampling would be
 warned about.

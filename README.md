@@ -57,6 +57,17 @@ savenii(abs.(image), "mag.nii")
 savenii(angle.(image), "phase.nii")
 ```
 
+Saving reconstructed FIDs as [NIfTI-MRS](https://github.com/wtclarke/mrs_nifti_standard) (needs NIfTI 0.6.4 or newer, `pkg> add NIfTI`):
+
+```julia
+using MRSI, MRSITwix, NIfTI
+info = read_scan_info(dat_file)
+reco = reconstruct_deuterium(info; provenance="meas_provenance.json")
+save_nifti_mrs("meas_mrs.nii.gz", reco[:mrsi], info; provenance=reco[:provenance], bids=true)
+```
+
+`reco[:mrsi]` is a vector of volumes, one per repetition, stacked along the last dimension (`DIM_MEAS`); the coil dimension, where there is more than one, is `DIM_COIL`. The header carries the nucleus, spectrometer frequency, dwell, echo and repetition time, flip angle, the processing steps and the geometry as one RAS affine; `bids=true` adds the BIDS sidecar `meas_mrs.json`. The FIDs are written as the default reconstruction returns them (`conj_in_beginning=true`), which is the NIfTI-MRS orientation.
+
 ## Deuterium (2H / DMI) and other nuclei
 
 ```julia

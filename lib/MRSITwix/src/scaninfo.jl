@@ -156,8 +156,20 @@ function uncombined_images(twix)
     return any(nonzero(get(twix[section], "ucUncombImages", 0)) for section in ("MeasYaps", "Meas"))
 end
 
+# The echo time (ms), repetition time (ms) and excitation flip angle (deg) of the protocol as `:echo_time`,
+# `:repetition_time` and `:flip_angle`; a value the protocol does not state is left out.
+function protocol_contrast(twix)
+    stated(key, scale) = begin
+        values = get(twix["MeasYaps"], key, [])
+        value = values isa AbstractVector ? get(values, 1, nothing) : values
+        value isa Real && value > 0 ? Float64(value) / scale : nothing
+    end
+    contrast = (echo_time=stated("alTE", 1e3), repetition_time=stated("alTR", 1e3), flip_angle=stated("adFlipAngleDegree", 1))
+    return Dict{Symbol,Any}(k => v for (k, v) in pairs(contrast) if !isnothing(v))
+end
+
 function create_general_dict_from_twix(twix)
-    return Dict{Symbol, Any}(
+    general = Dict{Symbol, Any}(
         :oversampling_factor => Float64(twix["Dicom"]["flReadoutOSFactor"]),
         :fov_readout => Float64(twix["MeasYaps"]["sSpecPara"]["sVoI"]["dReadoutFOV"]),
         :fov_phase => Float64(twix["MeasYaps"]["sSpecPara"]["sVoI"]["dPhaseFOV"]),
@@ -187,6 +199,8 @@ function create_general_dict_from_twix(twix)
         :freqdrift_dwelltime => FREQDRIFT_DWELLTIME_NS,
         :noise_dwelltime => NOISE_DWELLTIME_NS,
     )
+    merge!(general, protocol_contrast(twix))
+    return general
 end
 
 # The sequence plays its dwell on the 10 us gradient raster, rounding half up.

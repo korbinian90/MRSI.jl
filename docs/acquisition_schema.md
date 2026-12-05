@@ -84,6 +84,9 @@ unless marked optional. A boolean is a long 0 or 1. Doubles are written so that 
 | `mrsi_gradient_delay_correction` | long | | the protocol asks for the gradient delay correction |
 | `mrsi_freqdrift_dwell_ns` | long | ns | optional: dwell of the frequency-drift readouts; needed for the drift correction |
 | `mrsi_noise_dwell_ns` | long | ns | optional: dwell of the noise readouts; needed for the noise spectrum axis |
+| `mrsi_echo_time_ms` | double | ms | optional: echo time of the protocol |
+| `mrsi_repetition_time_ms` | double | ms | optional: repetition time of the protocol |
+| `mrsi_flip_angle_deg` | double | deg | optional: excitation flip angle of the protocol |
 | `mrsi_sequence_name` | string | | optional: sequence name, informational |
 | `mrsi_corrections` | string | | optional: corrections the converter applied, one line `<scan>: <description>` each; scans `mrsi`, `reference`, `prescan`, `noise`, `freqdrift` |
 
