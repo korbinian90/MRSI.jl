@@ -4,7 +4,7 @@ using TestItemRunner
     using MRSI, MRSITwix, NIfTI, JSON, LinearAlgebra
 
     # an oblique slab; `oblique_ref_ras` is the RAS affine of the scanner image of the same scan
-    function slab_info(; nucleus=42.57747892, larmor=297_223_354, weighted=false, extra=Dict{Symbol,Any}())
+    function slab_info(; nucleus=42.57747892, larmor=297_223_354, weighted=false, n_part=31, extra=Dict{Symbol,Any}())
         general = Dict{Symbol,Any}(
             :position => [6.92329893829, -1.99288837282, 3.05888252954],
             :slice_normal => [0.479084, 0.039831, 0.876865],
@@ -14,7 +14,7 @@ using TestItemRunner
             :filename => "/data/measurement 7.dat", :protocol_n_circles => weighted ? 20 : 25,
             :density_selection => weighted ? 0 : 1, :echo_time => 1.3, :repetition_time => 600.0, :flip_angle => 42.0)
         merge!(general, extra)
-        individual = Dict{Symbol,Any}(:n_frequency => 50, :n_part => 31, :dwelltime => 2.0e5)
+        individual = Dict{Symbol,Any}(:n_frequency => 50, :n_part => n_part, :dwelltime => 2.0e5)
         return MRSI.MeasurementInfo(Dict(:mrsi => MRSI.ScanInfo(general, individual)))
     end
     oblique_ref_ras = [-4.389357 -0.250712 -0.179882 118.372795
@@ -85,7 +85,7 @@ end
     dir = mktempdir()
     csi = rand(ComplexF32, 4, 4, 3, 16)
     for (nucleus, larmor, name, shift) in ((42.57747892, 297_223_354, "1H", 4.7), (6.536, 45_625_552, "2H", 4.8),
-                                           (17.235, 120_000_000, "31P", 0.0), (11.2625, 78_000_000, "23Na", nothing))
+                                           (17.235, 120_000_000, "31P", 0.0), (11.2625, 78_000_000, "23NA", nothing))
         info = slab_info(; nucleus, larmor)
         path = MRSI.save_nifti_mrs(joinpath(dir, "$name.nii"), csi, info)
         volume = niread(path)
@@ -133,29 +133,29 @@ end
     @test header["EchoTime"] ≈ info[:echo_time] / 1e3
     user = header["MRSI.jl"]
     @test user["Description"] isa String && !isempty(user["Description"])
-    @test sort(collect(keys(user))) == sort(["Description", "SchemaVersion", "Pipeline", "NotApplied", "Reproduce", "Citations", "Software"])
-    # the input appears by its base name only, in the header as in the replay command
-    text = String(copy(volume.extensions[1].edata))
-    directory = dirname(abspath(info[:filename]))
-    @test !any(occursin(d, text) for d in (directory, replace(directory, '/' => '\\'), replace(directory, '/' => "\\\\")))
-    @test occursin("raw\"test.dat\"", user["Reproduce"]["Julia"])
+    @test sort(collect(keys(user))) == sort(["Description", "SchemaVersion", "Pipeline", "NotApplied", "Citations", "Software"])
     @test header["OriginalFile"] == ["test.dat"]
     # the standard keys of the record stay out of the user object
     @test !haskey(user, "ProcessingApplied")
 
-    # FIDs of a reconstruction without the conjugation are stored conjugated
+    # the call of the record holds the input and folder paths and stays in the provenance sidecar
+    folder = mktempdir(; prefix="scratch_folder_")
+    reco = reconstruct_online(info; mmap=folder, provenance=joinpath(dir, "mapped.json"))
+    @test occursin(basename(folder), MRSI.to_json(reco[:provenance]))
+    text = String(copy(niread(MRSI.save_nifti_mrs(joinpath(dir, "mapped.nii"), reco[:mrsi], info; provenance=reco[:provenance])).extensions[1].edata))
+    directories = (dirname(abspath(info[:filename])), folder)
+    @test !any(occursin(d, text) for d in directories)
+    @test !any(occursin(replace(d, '/' => '\\'), text) || occursin(replace(d, '/' => "\\\\"), text) for d in directories)
+    @test !occursin(basename(folder), text) && !occursin("Reproduce", text)
+
+    # the conjugation shapes the orientation in space, FIDs without it are refused
     skipped = MRSI.obj("NotApplied" => [MRSI.obj("Method" => "Conjugation", "Reason" => "conj_in_beginning=false")])
     fids = rand(ComplexF32, 3, 3, 2, 8)
     @test niread(MRSI.save_nifti_mrs(joinpath(dir, "a.nii"), fids, slab_info())).raw == fids
-    @test niread(MRSI.save_nifti_mrs(joinpath(dir, "b.nii"), fids, slab_info(); provenance=skipped)).raw == conj.(fids)
+    @test_throws r"needs the default conj_in_beginning=true" MRSI.save_nifti_mrs(joinpath(dir, "b.nii"), fids, slab_info(); provenance=skipped)
+    @test !isfile(joinpath(dir, "b.nii"))
     other = MRSI.obj("NotApplied" => [MRSI.obj("Method" => "FOV shift", "Reason" => "do_fov_shift=false")])
     @test niread(MRSI.save_nifti_mrs(joinpath(dir, "c.nii"), fids, slab_info(); provenance=other)).raw == fids
-
-    # the input's directory is dropped wherever the record names it
-    named = MRSI.obj("Reproduce" => MRSI.obj("Julia" => "f(raw\"/data/measurement 7.dat\")", "Options" => MRSI.obj("input" => "/data/measurement 7.dat")),
-                     "NotApplied" => [MRSI.obj("Method" => "x", "Reason" => "see /data/measurement 7.dat")])
-    text = String(copy(niread(MRSI.save_nifti_mrs(joinpath(dir, "d.nii"), fids, slab_info(); provenance=named)).extensions[1].edata))
-    @test !occursin("/data/", text) && count("measurement 7.dat", text) == 4
 end
 
 @testitem "NIfTI-MRS: the spectrum of a stored FID peaks at its ppm" setup = [NiftiMrsData] begin
@@ -193,8 +193,9 @@ end
         @test sidecar["ChemicalShiftOffset"] == header["SpecFreqChemShift"]
         @test sidecar["ResonantNucleus"] == ["1H"]
         @test sidecar["NumberOfSpectralPoints"] == 16
-        @test sidecar["MatrixSize"] == [4, 4, 3]
-        @test sidecar["AcquisitionVoxelSize"] ≈ [55.0, 55.0, 140 / 3]
+        # the acquisition, not the 4 x 4 x 3 output grid
+        @test sidecar["MatrixSize"] == [50, 50, 31]
+        @test sidecar["AcquisitionVoxelSize"] ≈ [220 / 50, 220 / 50, 140 / 31]
         @test sidecar["MRAcquisitionType"] == "3D"
         @test sidecar["EncodingTechnique"] == (weighted ? "Density-weighted concentric ring trajectory" : "Concentric ring trajectory")
         @test sidecar["ScanningSequence"] == "MRSI"
@@ -202,11 +203,12 @@ end
     end
 
     # a 2D slab, a sidecar only on request, the stem without .nii
-    info = slab_info(; weighted=false)
+    info = slab_info(; n_part=1)
     path = MRSI.save_nifti_mrs(joinpath(dir, "plain.nii"), rand(ComplexF32, 4, 4, 1, 16), info)
     @test !isfile(joinpath(dir, "plain.json"))
-    MRSI.save_nifti_mrs(joinpath(dir, "twod.nii"), rand(ComplexF32, 4, 4, 1, 16), info; bids=true)
-    @test JSON.parsefile(joinpath(dir, "twod.json"))["MRAcquisitionType"] == "2D"
+    MRSI.save_nifti_mrs(joinpath(dir, "twod.nii"), rand(ComplexF32, 4, 4, 3, 16), info; bids=true)
+    twod = JSON.parsefile(joinpath(dir, "twod.json"))
+    @test twod["MRAcquisitionType"] == "2D" && twod["MatrixSize"] == [50, 50, 1]
 
     # EchoTime is required by BIDS
     unstated = slab_info(; extra=Dict{Symbol,Any}(:echo_time => nothing))

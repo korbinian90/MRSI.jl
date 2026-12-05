@@ -26,25 +26,16 @@ function stack_volumes(csi)
     return length(arrays) == 1 ? only(arrays) : stack(arrays), tags
 end
 
-# the corrections the record lists as not applied include the conjugation: the FIDs are the other way round
+# the conjugation of the k-space data shapes the spatial orientation too: the record says whether it was skipped
 conjugation_skipped(record) = any(("Method" => "Conjugation") in step for step in get(Dict(record), "NotApplied", []))
+
+# NIfTI-MRS spells a nucleus as mass number and upper-case symbol: "1H", "23NA"
+nifti_mrs_nucleus(name) = uppercase(name)
 
 # voxel to RAS world, from the patient-frame (LPS) affine the way the Python stage derives its outputs' affine
 function ras_affine(scan_info, n, voxel)
     lps = MRSI.build_patient_affine(scan_info; matrix_size=n, voxel_size=voxel, axis_convention=:lps)
     return Diagonal([-1.0, -1.0, 1.0, 1.0]) * lps
-end
-
-# the strings of a record with the input's path as its base name: a directory can carry subject identifiers
-function without_directory(value, path)
-    spellings(p) = [p, replace(p, '\\' => '/')]
-    forms = sort(unique([spellings(path); spellings(abspath(path))]); by=length, rev=true)
-    shorten(s::AbstractString) = foldl((s, form) -> replace(s, form => basename(path)), forms; init=String(s))
-    shorten(x::Pair) = first(x) => shorten(last(x))
-    shorten(x::AbstractVector) = map(shorten, x)
-    shorten(x::AbstractDict) = Dict(k => shorten(v) for (k, v) in x)
-    shorten(x) = x
-    return shorten(value)
 end
 
 function header_object(scan_info, dwell, nucleus, tags, provenance)
@@ -65,11 +56,11 @@ function header_object(scan_info, dwell, nucleus, tags, provenance)
     end
     if !isnothing(provenance)
         record = Dict(provenance)
-        isnothing(scan_info[:filename]) || (record = without_directory(record, scan_info[:filename]))
         haskey(record, "ProcessingApplied") && push!(header, "ProcessingApplied" => record["ProcessingApplied"])
-        user = MRSI.obj("Description" => "MRSI.jl reconstruction record: the steps not applied, how to repeat the run, " *
+        # the call (`Reproduce`) stays in the provenance sidecar: it holds the input and folder paths
+        user = MRSI.obj("Description" => "MRSI.jl reconstruction record: the steps not applied, " *
                                          "the papers to cite and the software versions.")
-        for key in ("SchemaVersion", "Pipeline", "NotApplied", "Reproduce", "Citations", "Software")
+        for key in ("SchemaVersion", "Pipeline", "NotApplied", "Citations", "Software")
             haskey(record, key) && push!(user, key => record[key])
         end
         push!(header, "MRSI.jl" => user)
@@ -83,15 +74,22 @@ function extension_data(header)
     return append!(json, fill(UInt8(' '), mod(-(8 + length(json)), 16)))
 end
 
-function bids_sidecar(header, scan_info, scan, size_fid, voxel)
+# matrix size and voxel size of the acquisition, before any resizing of the output grid
+function acquisition_grid(scan_info, scan)
+    matrix = (Int(scan[:n_frequency]), Int(scan[:n_frequency]), Int(max(scan[:n_part], 1)))
+    return matrix, (scan_info[:fov_readout] / matrix[1], scan_info[:fov_phase] / matrix[2], scan_info[:fov_slice] / matrix[3])
+end
+
+function bids_sidecar(header, scan_info, scan, n_fid)
     known(scan_info, :echo_time) || throw(ArgumentError("bids=true needs the echo time of the protocol, scan_info has none"))
     header = Dict(header)
     sidecar = MRSI.obj("ResonantNucleus" => header["ResonantNucleus"], "SpectrometerFrequency" => header["SpectrometerFrequency"],
         "SpectralWidth" => header["SpectralWidth"], "EchoTime" => header["EchoTime"])
     haskey(header, "RepetitionTime") && push!(sidecar, "RepetitionTime" => header["RepetitionTime"])
     haskey(header, "ExcitationFlipAngle") && push!(sidecar, "FlipAngle" => header["ExcitationFlipAngle"])
-    push!(sidecar, "NumberOfSpectralPoints" => size_fid[4], "AcquisitionVoxelSize" => collect(voxel),
-        "MatrixSize" => collect(size_fid[1:3]), "MRAcquisitionType" => size_fid[3] > 1 ? "3D" : "2D",
+    matrix, voxel = acquisition_grid(scan_info, scan)
+    push!(sidecar, "NumberOfSpectralPoints" => n_fid, "AcquisitionVoxelSize" => collect(voxel),
+        "MatrixSize" => collect(matrix), "MRAcquisitionType" => matrix[3] > 1 ? "3D" : "2D",
         "EncodingTechnique" => MRSI.is_density_weighted(scan) ? "Density-weighted concentric ring trajectory" : "Concentric ring trajectory",
         "ScanningSequence" => "MRSI")
     known(scan_info, :nominal_b0) && scan_info[:nominal_b0] > 0 && push!(sidecar, "MagneticFieldStrength" => scan_info[:nominal_b0])
@@ -101,10 +99,12 @@ end
 
 function MRSI.save_nifti_mrs(path::AbstractString, csi, scan_info; provenance=nothing, bids=false)
     scan = scan_info[:mrsi]
+    !isnothing(provenance) && conjugation_skipped(provenance) &&
+        throw(ArgumentError("save_nifti_mrs needs the default conj_in_beginning=true, the record lists the conjugation as not applied"))
     data, tags = stack_volumes(csi)
-    !isnothing(provenance) && conjugation_skipped(provenance) && (data = conj.(data))
     nucleus = MRSI.nucleus_name(scan_info[:gyromagnetic_ratio])
     isnothing(nucleus) && error("the nucleus of the measurement is not one MRSI.jl knows")
+    nucleus = nifti_mrs_nucleus(nucleus)
     dwell = scan[:dwelltime] / 1e9 # ns to s
 
     n = size(data)[1:3]
@@ -113,7 +113,7 @@ function MRSI.save_nifti_mrs(path::AbstractString, csi, scan_info; provenance=no
     zooms = Tuple(norm(affine[1:3, j]) for j in 1:3)
 
     header = header_object(scan_info, dwell, nucleus, tags, provenance)
-    sidecar = bids ? bids_sidecar(header, scan_info, scan, size(data), zooms) : nothing
+    sidecar = bids ? bids_sidecar(header, scan_info, scan, size(data, 4)) : nothing
     ext = NIfTI.NIfTIExtension(NIFTI_MRS_ECODE, extension_data(header))
     volume = NIfTI.NIVolume(data, [ext]; nifti2=true, intent_name="mrs_v0_11", xyzt_units=MM_AND_SECONDS,
         voxel_size=zooms, time_step=dwell, orientation=Float32.(affine[1:3, :]))

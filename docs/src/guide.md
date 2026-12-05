@@ -51,14 +51,15 @@ The file is NIfTI-2 with the NIfTI-MRS header extension (JSON, extension code 44
 `DIM_MEAS` (the coil dimension is `DIM_COIL`; a single coil is dropped). The geometry is one RAS affine for qform and
 sform, built from the patient-frame (LPS) affine of `build_patient_affine` with the first two axes negated, the time
 step is the dwell in seconds. The extension has the nucleus, spectrometer frequency and its chemical shift reference
-(1H 4.7, 2H 4.8, 31P 0.0 ppm), spectral width, echo and repetition time and flip angle where the protocol states them,
-and with `provenance` the `ProcessingApplied` list; the rest of the record is in an `MRSI.jl` object of the extension.
-`bids=true` also writes the BIDS sidecar next to the file (it needs the echo time).
+(1H 4.7, 2H 4.8, 31P 0.0 ppm; the nucleus is written as in `23NA`), spectral width, echo and repetition time and flip angle where the protocol states them,
+and with `provenance` the `ProcessingApplied` list; the rest of the record, without the call that reproduces it, is in an `MRSI.jl` object of the extension.
+`bids=true` also writes the BIDS sidecar next to the file (it needs the echo time); its matrix and voxel size are those of the acquisition, not of the output grid.
 
 The FIDs are written as they are: the default reconstruction (`conj_in_beginning=true`) returns them in the NIfTI-MRS
-orientation, where the spectrum is `fftshift(fft(conj(fid)))` on the axis `ppm = shift + f / MHz`. FIDs of a
-reconstruction with `conj_in_beginning=false` are conjugated first when `provenance` is passed, and have to be
-conjugated by the caller otherwise.
+orientation, where the spectrum is `fftshift(fft(conj(fid)))` on the axis `ppm = shift + f / MHz`. The
+conjugation shapes the spatial orientation too, so FIDs of a reconstruction with `conj_in_beginning=false` are not
+accepted: `save_nifti_mrs` throws when the `provenance` record lists the conjugation as not applied, and without a
+record it is up to the caller.
 
 As a MAT file, with [MATLAB.jl](https://github.com/JuliaInterop/MATLAB.jl), which finds and uses an
 installed MATLAB:
