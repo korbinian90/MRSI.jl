@@ -247,7 +247,8 @@ end
         read(path, String)
     end
     @test field(json, "Nucleus") == "31P"
-    @test !occursin("2H", json)
+    # the lines with the input path may name anything
+    @test !occursin("2H", join(filter(l -> !occursin(r"\"(Path|Julia)\":", l), split(json, '\n')), '\n'))
     @test MRSI.CITATIONS["dmi"][2] ∉ dois_in(json)
 end
 
