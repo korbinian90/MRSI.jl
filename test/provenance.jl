@@ -227,7 +227,28 @@ end
     @test label.(steps) == ["Raw data reading", "Noise decorrelation and coil compression", "FOV shift",
         "Conjugation", "Frequency offset", "Density compensation", "Fourier transform", "Fourier transform",
         "Denoising", "Zero-filling"]
-    @test only(filter(s -> s.method == "Frequency drift correction", skipped)).reason == "prescan path bypassed on the 2H route"
+    @test only(filter(s -> s.method == "Frequency drift correction", skipped)).reason == "reconstruct_deuterium does not correct it"
+end
+
+@testitem "provenance: reconstruct_deuterium names no nucleus it was not given" setup = [ProvenanceData] begin
+    info = read_scan_info(datfile)
+    with(plan; kw...) = MRSI.ReconstructionPlan(; (f => get(kw, f, getfield(plan, f)) for f in fieldnames(MRSI.ReconstructionPlan))...)
+    combination(plan) = only(filter(s -> s.method == "RF coil combination", last(MRSI.deuterium_steps(plan)))).reason
+
+    plan = reconstruction_plan(:deuterium, info)
+    @test plan.nucleus == "1H"
+    @test combination(with(plan; n_channels=1)) == "single channel, nothing to combine"
+    @test combination(with(plan; n_channels=8, nucleus="31P")) == "reconstruct_deuterium does not coil-combine (8 channels kept separate)"
+
+    # a 31P run records 31P and nothing of 2H
+    json = mktemp() do path, io
+        close(io)
+        reconstruct_deuterium(datfile; gyromagnetic_ratio=17.235, provenance=path)
+        read(path, String)
+    end
+    @test field(json, "Nucleus") == "31P"
+    @test !occursin("2H", json)
+    @test MRSI.CITATIONS["dmi"][2] ∉ dois_in(json)
 end
 
 @testitem "provenance: citations follow the acquisition" setup = [ProvenanceData] begin
@@ -258,12 +279,17 @@ end
     @test z_cited(with(online; grid=(32, 32, 5), field_strength=nothing)) == ["crt3d"]
     @test isempty(z_cited(with(online; grid=(32, 32, 5), field_strength=2.89, proton=false)))
 
-    # the 2H route cites the deuterium CRT paper instead
-    deuterium = with(reconstruction_plan(:deuterium, info); grid=(32, 32, 5), field_strength=2.89)
+    # 2H data cite the deuterium CRT paper instead, on either route; 31P neither; 1H the 3D proton papers on either route
+    deuterium = with(reconstruction_plan(:deuterium, info); grid=(32, 32, 5), field_strength=2.89, proton=false, nucleus="2H")
     steps, _ = MRSI.deuterium_steps(deuterium)
     @test cited(steps, "Raw data reading") == ["crt", "dmi"]
     @test isempty(last(filter(s -> s.method == "Fourier transform", steps)).citations)
+    @test cited(first(MRSI.online_steps(with(online; proton=false, nucleus="2H"))), "Raw data reading") == ["crt", "dmi"]
+    @test cited(first(MRSI.deuterium_steps(with(deuterium; nucleus="31P"))), "Raw data reading") == ["crt"]
     @test cited(first(MRSI.online_steps(online)), "Raw data reading") == ["crt"]
+    proton_steps = first(MRSI.deuterium_steps(with(reconstruction_plan(:deuterium, info); grid=(32, 32, 5), field_strength=2.89)))
+    @test cited(proton_steps, "Raw data reading") == ["crt"]
+    @test last(filter(s -> s.method == "Fourier transform", proton_steps)).citations == ["crt3d", "crt3t"]
 
     # every key a step can cite resolves
     for plan in (online, with(online; grid=(32, 32, 5), field_strength=2.89), deuterium),

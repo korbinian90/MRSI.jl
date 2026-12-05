@@ -229,6 +229,7 @@ Base.@kwdef struct ReconstructionPlan
     vec_size::Int
     field_strength::Union{Nothing,Float64}   # tesla, from the transmit frequency; nothing without one
     proton::Bool
+    nucleus::Union{Nothing,String}   # from the gyromagnetic ratio, see `nucleus_name`
     density_weighted::Bool
     old_headers_applied::Vector{String}
     has_freqdrift::Bool
@@ -335,6 +336,7 @@ function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoi
         vec_size=scan[:vec_size],
         field_strength=field_strength_tesla(scan_info),
         proton=is_proton(scan),
+        nucleus=nucleus_name(gyromagnetic_ratio(scan)),
         density_weighted,
         old_headers_applied=old_headers_applied(scan),
         has_freqdrift,

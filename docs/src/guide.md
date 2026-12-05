@@ -71,11 +71,11 @@ imusical = reconstruct(scan_info[:reference])
 prescan = reconstruct(scan_info[:prescan])
 ```
 
-## Deuterium (2H / DMI)
+## Deuterium (2H / DMI) and other nuclei
 
-`reconstruct_deuterium` reconstructs single-channel 2H CRT data. The nucleus is
-detected from the protocol, density-weighted 3D acquisitions are dispatched to a
-non-uniform DFT along z automatically, and `denoise=true` adds tensor MP-PCA.
+`reconstruct_deuterium` reconstructs 2H CRT data, and every other nucleus than 1H alike (31P too). The
+nucleus is detected from the protocol, the channels are kept separate, density-weighted 3D acquisitions
+are dispatched to a non-uniform DFT along z automatically, and `denoise=true` adds tensor MP-PCA.
 
 ```julia
 csi = reconstruct_deuterium(dat_file)[:mrsi][1]  # (x, y, z, FID, coil)
