@@ -134,6 +134,12 @@ end
     user = header["MRSI.jl"]
     @test user["Description"] isa String && !isempty(user["Description"])
     @test sort(collect(keys(user))) == sort(["Description", "SchemaVersion", "Pipeline", "NotApplied", "Reproduce", "Citations", "Software"])
+    # the input appears by its base name only, in the header as in the replay command
+    text = String(copy(volume.extensions[1].edata))
+    directory = dirname(abspath(info[:filename]))
+    @test !any(occursin(d, text) for d in (directory, replace(directory, '/' => '\\'), replace(directory, '/' => "\\\\")))
+    @test occursin("raw\"test.dat\"", user["Reproduce"]["Julia"])
+    @test header["OriginalFile"] == ["test.dat"]
     # the standard keys of the record stay out of the user object
     @test !haskey(user, "ProcessingApplied")
 
@@ -144,6 +150,12 @@ end
     @test niread(MRSI.save_nifti_mrs(joinpath(dir, "b.nii"), fids, slab_info(); provenance=skipped)).raw == conj.(fids)
     other = MRSI.obj("NotApplied" => [MRSI.obj("Method" => "FOV shift", "Reason" => "do_fov_shift=false")])
     @test niread(MRSI.save_nifti_mrs(joinpath(dir, "c.nii"), fids, slab_info(); provenance=other)).raw == fids
+
+    # the input's directory is dropped wherever the record names it
+    named = MRSI.obj("Reproduce" => MRSI.obj("Julia" => "f(raw\"/data/measurement 7.dat\")", "Options" => MRSI.obj("input" => "/data/measurement 7.dat")),
+                     "NotApplied" => [MRSI.obj("Method" => "x", "Reason" => "see /data/measurement 7.dat")])
+    text = String(copy(niread(MRSI.save_nifti_mrs(joinpath(dir, "d.nii"), fids, slab_info(); provenance=named)).extensions[1].edata))
+    @test !occursin("/data/", text) && count("measurement 7.dat", text) == 4
 end
 
 @testitem "NIfTI-MRS: the spectrum of a stored FID peaks at its ppm" setup = [NiftiMrsData] begin

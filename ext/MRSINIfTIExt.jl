@@ -35,6 +35,18 @@ function ras_affine(scan_info, n, voxel)
     return Diagonal([-1.0, -1.0, 1.0, 1.0]) * lps
 end
 
+# the strings of a record with the input's path as its base name: a directory can carry subject identifiers
+function without_directory(value, path)
+    spellings(p) = [p, replace(p, '\\' => '/')]
+    forms = sort(unique([spellings(path); spellings(abspath(path))]); by=length, rev=true)
+    shorten(s::AbstractString) = foldl((s, form) -> replace(s, form => basename(path)), forms; init=String(s))
+    shorten(x::Pair) = first(x) => shorten(last(x))
+    shorten(x::AbstractVector) = map(shorten, x)
+    shorten(x::AbstractDict) = Dict(k => shorten(v) for (k, v) in x)
+    shorten(x) = x
+    return shorten(value)
+end
+
 function header_object(scan_info, dwell, nucleus, tags, provenance)
     larmor = Float64(scan_info[:larmor_frequency]) / 1e6
     header = MRSI.obj("SpectrometerFrequency" => [larmor], "ResonantNucleus" => [nucleus])
@@ -53,6 +65,7 @@ function header_object(scan_info, dwell, nucleus, tags, provenance)
     end
     if !isnothing(provenance)
         record = Dict(provenance)
+        isnothing(scan_info[:filename]) || (record = without_directory(record, scan_info[:filename]))
         haskey(record, "ProcessingApplied") && push!(header, "ProcessingApplied" => record["ProcessingApplied"])
         user = MRSI.obj("Description" => "MRSI.jl reconstruction record: the steps not applied, how to repeat the run, " *
                                          "the papers to cite and the software versions.")
