@@ -216,8 +216,9 @@ A single-repetition dataset reports three modes, `[96, 25, 5]`, because the
 repetition mode is a singleton and drops out. That number is the quickest check
 that the denoising saw the redundancy it was supposed to see.
 
-The format follows the `ProcessingApplied` convention of NIfTI-MRS, so it can be
-carried into a NIfTI-MRS header or a BIDS sidecar as is.
+The format follows the `ProcessingApplied` convention of NIfTI-MRS: `save_nifti_mrs` (with `using NIfTI`)
+carries it into a NIfTI-MRS header, see the top-level `README.md`. With `provenance=` the reconstruction also returns
+the record as `[:provenance]`.
 
 
 ## 7. Working interactively
