@@ -312,9 +312,11 @@ function reconstruct_online(scan_info::MeasurementInfo; online=true, prescan=tru
         # An explicit keyword, so it is not in kw; the replay needs it.
         isnothing(larmor_frequency) || (passed = merge(passed, (; larmor_frequency)))
         plan = reconstruction_plan(:online, scan_info; online, data_channels=get_channel_size(scan_info[:mrsi], kw), passed...)
-        write_provenance(provenance, online_provenance(plan, scan_info, reco_scans[:mrsi];
+        record = online_provenance(plan, scan_info, reco_scans[:mrsi];
             call=reproduce_block("reconstruct_online", replay_source(scan_info), merge((; online), passed)),
-            hash_input))
+            hash_input)
+        write_provenance(provenance, record)
+        reco_scans[:provenance] = record
     end
 
     return reco_scans
@@ -333,7 +335,8 @@ from the ADC data), and (c) have no frequency drift correction. 1H data are take
 
 Returns `Dict(:mrsi => csi_list)` with one `csi` of shape `(nx, ny, nz, n_fid, n_channels)`
 per repetition, matching `reconstruct_online`'s `:mrsi` entry so it is a drop-in
-sibling. A single-repetition file therefore gives a one-element list.
+sibling. A single-repetition file therefore gives a one-element list. With `provenance` the record is also
+returned as `:provenance`.
 
 Density-weighted acquisitions (non-uniform partition sampling, selected in the
 protocol, see `is_density_weighted`) are dispatched to
@@ -433,6 +436,7 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
         end
     end
 
+    reco = Dict{Symbol,Any}(:mrsi => csi_list)
     if !isnothing(provenance)
         plan = with_denoise_options(
             reconstruction_plan(:deuterium, scan_info; online, do_freq_cor, do_noise_decorrelation,
@@ -446,13 +450,15 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
                         n_compressed_coils === :from_dat ? (;) : (; n_compressed_coils),
                         do_noise_decorrelation === :auto ? (;) : (; do_noise_decorrelation),
                         NamedTuple(kw))
-        write_provenance(provenance, deuterium_provenance(plan, scan_info, csi_list;
+        record = deuterium_provenance(plan, scan_info, csi_list;
             call=reproduce_block("reconstruct_deuterium", replay_source(scan_info), kw_call;
                 denoised=!isnothing(plan.denoise_options)),
-            hash_input))
+            hash_input)
+        write_provenance(provenance, record)
+        reco[:provenance] = record
     end
 
-    return Dict{Symbol,Any}(:mrsi => csi_list)
+    return reco
 end
 
 """

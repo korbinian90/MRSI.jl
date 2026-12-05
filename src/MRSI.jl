@@ -24,6 +24,7 @@ include("density_weighted.jl")
 include("denoise.jl")
 include("plan.jl")
 include("provenance.jl")
+include("nifti_mrs.jl")
 include("reconstruct.jl")
 include("lipid_decon/lipid_suppression.jl")
 include("lipid_decon/lipid_suppression_L2.jl")
@@ -40,7 +41,7 @@ include("deprecated.jl")
 
 export reconstruct, reconstruct_uncombined, reconstruct_online, reconstruct_deuterium, reconstruct_like_MATLAB_full,
     reconstruct_density_weighted, denoise_tmppca,
-    write_provenance, reconstruction_plan,
+    write_provenance, save_nifti_mrs, reconstruction_plan,
     read_mrd, reconstruction_gain,
     coil_combine, coil_combine_weights, apply_coil_weights_and_combine, resize_grid, channel_mixing_matrix,
     combine_prescan, combine_patrefscan,
