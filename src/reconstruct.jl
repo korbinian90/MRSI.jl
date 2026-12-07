@@ -373,15 +373,14 @@ end
     reco = reconstruct_deuterium(scan_info; n_fid=nothing, gyromagnetic_ratio=:auto, density_weighted=:auto,
                                  gradient_delay_us=:protocol, datatype=ComplexF32, mmap=false, kw...)
 
-Reconstruct a single-channel deuterium (2H) CRT-MRSI measurement (`reconstruct_deuterium(filename; ...)` for a raw
-file). It shares all the lower-level recon steps (FOV shift,
-density compensation, in-plane DFT, slice FFT) but adapted for a DMI protocol
-that (a) has no `:reference` for coil-combine normalization, (b) may not state
-its FID points (so `n_fid` must be derived from the actual ADC data),
-(c) is acquired on the 2H nucleus (different gyromagnetic ratio for k-space
-scaling / density compensation), and (d) has no frequency drift correction.
+Reconstruct a CRT-MRSI measurement of a nucleus other than 1H, such as 2H (DMI) or 31P
+(`reconstruct_deuterium(filename; ...)` for a raw file). Every nucleus takes the same steps: those of
+the online reconstruction (FOV shift, density compensation, in-plane DFT, slice FFT), with the
+gyromagnetic ratio of the nucleus scaling the k-space radii, for protocols that (a) have no reference
+scan, so the channels are kept separate, (b) may not state their FID points (so `n_fid` is derived
+from the ADC data), and (c) have no frequency drift correction. 1H data are taken too, for testing.
 
-Returns `Dict(:mrsi => csi_list)` with one `csi` of shape `(nx, ny, nz, n_fid, 1)`
+Returns `Dict(:mrsi => csi_list)` with one `csi` of shape `(nx, ny, nz, n_fid, n_channels)`
 per repetition, matching `reconstruct_online`'s `:mrsi` entry so it is a drop-in
 sibling. A single-repetition file therefore gives a one-element list.
 
@@ -397,7 +396,7 @@ protocol, see `is_density_weighted`) are dispatched to
 - `old_headers=:auto` (default, raw files) detects the header layout from the data; `false`
   forces the newer layout, `true` the older one.
 - `gyromagnetic_ratio=:auto` (default) preserves the nucleus gyromagnetic ratio
-  auto-detected from the protocol (e.g. 6.536 for 2H DMI, or 42.577 for 1H phantom tests);
+  auto-detected from the protocol (e.g. 6.536 for 2H, 17.235 for 31P, or 42.577 for 1H phantom tests);
   pass an explicit number to override.
 - `density_weighted=:auto` (default) takes density-weighted partition sampling from
   the protocol's density selection, or from its circle count where it states its
@@ -436,14 +435,10 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
     denoise === false || tmppca_loaded() || error(TMPPCA_NOT_LOADED)
     main_scan = scan_info[:mrsi]
 
-    # Radii / k-space scaling are nucleus-dependent.
-    # Auto-detected by measurement_info from the protocol by default (gyromagnetic_ratio=:auto).
-    # If the caller requested an explicit gyromagnetic ratio override, apply it and recompute radii.
+    # The radii scale with the gyromagnetic ratio, which measurement_info detects from the protocol;
+    # an explicit one replaces it and the radii are recomputed.
     if gyromagnetic_ratio !== :auto && gyromagnetic_ratio != MRSI.gyromagnetic_ratio(main_scan)
         scan_info[:gyromagnetic_ratio] = gyromagnetic_ratio
-        main_scan[:radii] = read_radii(main_scan)
-    elseif !haskey(main_scan, :gyromagnetic_ratio)
-        scan_info[:gyromagnetic_ratio] = GYRO_MAGNETIC_RATIO_OVER_TWO_PI_2H
         main_scan[:radii] = read_radii(main_scan)
     end
 

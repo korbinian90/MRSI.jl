@@ -5,6 +5,15 @@ using TestItemRunner
     @test MRSI.detect_gyromagnetic_ratio(18_912_702, 2.89362001419) == MRSI.GYRO_MAGNETIC_RATIO_OVER_TWO_PI_2H
 end
 
+@testitem "nucleus detection: 31P" begin
+    gamma = only(g for (name, g) in MRSI.NUCLEI if name == "31P")
+    # a 3 T system's 31P frequency, and the 7 T one
+    @test MRSI.detect_gyromagnetic_ratio(49_888_344, 2.89362001419) == gamma
+    @test MRSI.detect_gyromagnetic_ratio(120_300_000, 6.98093605042) == gamma
+    # a 2H and a 31P scan of one session give one field
+    @test 49.888344 / gamma ≈ 18.918109 / MRSI.GYRO_MAGNETIC_RATIO_OVER_TWO_PI_2H rtol = 1e-4
+end
+
 @testitem "nucleus detection: a protocol without the field or the frequency is an error" begin
     @test_throws ErrorException MRSI.detect_gyromagnetic_ratio(297_223_354, 0.0)
     @test_throws ErrorException MRSI.detect_gyromagnetic_ratio(0, 6.98093605042)

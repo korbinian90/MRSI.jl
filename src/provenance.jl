@@ -263,7 +263,7 @@ function kspace_steps(o)
 
     push!(steps, Step("Raw data reading",
         "Concentric ring trajectory; circle radii $(o.online ? "calculated analytically" : "read from the readout headers") (online=$(o.online)). $(o.n_fid) FID points, $(o.n_rep) repetition(s), $(o.n_channels) channel(s). Header fixes: $(isempty(o.old_headers_applied) ? "none" : join(o.old_headers_applied, "; ")).",
-        o.pipeline == pipeline_name(:deuterium) ? ["crt", "dmi"] : ["crt"]))
+        o.nucleus == "2H" ? ["crt", "dmi"] : ["crt"]))
 
     # both act on each readout as it is read, before any k-space step
     frequency_drift_steps!(steps, skipped, o)
@@ -339,9 +339,9 @@ function kspace_steps(o)
     return steps, skipped
 end
 
-# The 3D proton sequence (7 T) and its 3 T version; the 2H route cites its own paper on raw data reading.
+# The 3D proton sequence (7 T) and its 3 T version; 2H data cite their own paper on raw data reading.
 function crt_3d_citations(o)
-    (o.proton && o.grid[3] > 1 && o.pipeline != pipeline_name(:deuterium)) || return String[]
+    (o.proton && o.grid[3] > 1) || return String[]
     at_3t = !isnothing(o.field_strength) && 2.5 < o.field_strength < 3.5
     return at_3t ? ["crt3d", "crt3t"] : ["crt3d"]
 end
@@ -350,7 +350,7 @@ end
 function frequency_drift_steps!(steps, skipped, o)
     if o.pipeline == pipeline_name(:deuterium)
         push!(skipped, Skipped("Frequency drift correction",
-            o.has_freqdrift ? "prescan path bypassed on the 2H route" : "no drift readouts in this measurement"))
+            o.has_freqdrift ? "reconstruct_deuterium does not correct it" : "no drift readouts in this measurement"))
     elseif isnothing(o.frequency_drift_correction)
         push!(skipped, Skipped("Frequency drift correction",
             o.has_freqdrift ? "frequency_drift_correction=nothing" : "no drift readouts"))
@@ -388,8 +388,8 @@ end
 function deuterium_steps(o)
     steps, skipped = kspace_steps(o)
 
-    single_channel = o.n_channels == 1 ? "single 2H channel, nothing to combine" :
-                     "the 2H path does not coil-combine ($(o.n_channels) channels kept separate)"
+    single_channel = o.n_channels == 1 ? "single channel, nothing to combine" :
+                     "reconstruct_deuterium does not coil-combine ($(o.n_channels) channels kept separate)"
     push!(skipped, Skipped("RF coil combination", single_channel))
 
     append!(steps, denoise_steps(o))
