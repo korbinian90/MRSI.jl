@@ -131,6 +131,8 @@ function measurement_info(parameters, readouts; filename=nothing, gyromagnetic_r
 
         measurement_info[type] = scanInfo
     end
+    haskey(general, :prescan_left_out) && haskey(measurement_info, :mrsi) &&
+        push!(measurement_info[:mrsi][:old_headers_applied], "prescan left out: $(general[:prescan_left_out])")
 
     general[:n_compressed_coils] = compressed_coil_count(general[:n_compressed_coils],
                                                          general[:n_channels], keys(measurement_info))

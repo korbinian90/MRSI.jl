@@ -206,6 +206,8 @@ end
     short = @test_logs (:warn, r"prescan left out, the reconstruction continues without it: \d+ of its \d+ circles lack ADCs") match_mode=:any MRSI.measurement_info(parameters, scans; filename)
     @test !haskey(short, :prescan)
     @test occursin("the prescan is left out", MRSI.prescan_choice_problem(short))
+    @test any(startswith("prescan left out: "), MRSI.old_headers_applied(short[:mrsi]))
+    @test !any(startswith("prescan left out"), MRSI.old_headers_applied(complete[:mrsi]))
     @test_throws r"prescan: \d+ of its \d+ circles lack ADCs" MRSI.measurement_info(parameters, scans; filename, strict=true)
 
     # the single channel then passes on uncombined
