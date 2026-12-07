@@ -159,10 +159,9 @@ end
 # The echo time (ms), repetition time (ms) and excitation flip angle (deg) of the protocol as `:echo_time`,
 # `:repetition_time` and `:flip_angle`; a value the protocol does not state is left out.
 function protocol_contrast(twix)
-    stated(key, scale) = begin
-        values = get(twix["MeasYaps"], key, [])
-        value = values isa AbstractVector ? get(values, 1, nothing) : values
-        value isa Real && value > 0 ? Float64(value) / scale : nothing
+    function stated(key, scale)
+        value = protocol_entry(twix["MeasYaps"], key, 1)
+        return value isa Real && value > 0 ? value / scale : nothing
     end
     contrast = (echo_time=stated("alTE", 1e3), repetition_time=stated("alTR", 1e3), flip_angle=stated("adFlipAngleDegree", 1))
     return Dict{Symbol,Any}(k => v for (k, v) in pairs(contrast) if !isnothing(v))
