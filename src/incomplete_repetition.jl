@@ -12,6 +12,9 @@ function protocol_layout(info)
     return n_slots, vcat(calculate_n_circles_per_part(n_slots, n_circles))[1:n_slots]
 end
 
+# The ADCs each TI and average of the circle of readout `h` needs
+adcs_needed(h, info, n_TI) = cld(info[:n_fid] * get_n_points_on_circle(h, info[:oversampling_factor]) ÷ n_TI, h[:n_adc_points])
+
 """
     descriptions = apply_incomplete_repetition!(info::ScanInfo; strict=false)
 
@@ -52,11 +55,7 @@ function apply_incomplete_repetition!(info::ScanInfo; strict=false)
         declared = first_header[k][:n_TI]
         return declared > 0 ? declared : acquired_TIs[k[2:3]]
     end
-    function needed(k)
-        h = first_header[k]
-        n_useful = info[:n_fid] * get_n_points_on_circle(h, info[:oversampling_factor]) ÷ n_TI(k)
-        return cld(n_useful, h[:n_adc_points])
-    end
+    needed(k) = adcs_needed(first_header[k], info, n_TI(k))
     complete(k) = all(>=(needed(k)), adcs[k][1:n_TI(k), :])
 
     descriptions = String[]
