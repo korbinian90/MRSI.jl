@@ -37,12 +37,13 @@ include("mrd/schema.jl")
 include("mrd/stream.jl")
 include("mrd/header.jl")
 include("mrd/read_write.jl")
+include("mrd/stream_reconstruction.jl")
 include("deprecated.jl")
 
 export reconstruct, reconstruct_uncombined, reconstruct_online, reconstruct_deuterium, reconstruct_like_MATLAB_full,
     reconstruct_density_weighted, denoise_tmppca,
     write_provenance, save_nifti_mrs, reconstruction_plan,
-    read_mrd, reconstruction_gain,
+    read_mrd, reconstruct_stream, reconstruction_gain,
     coil_combine, coil_combine_weights, apply_coil_weights_and_combine, resize_grid, channel_mixing_matrix,
     combine_prescan, combine_patrefscan,
     build_patient_affine,

@@ -1,8 +1,8 @@
 """
     MRSITwix
 
-Reads raw twix files (VD/VE) for MRSI: `read_scan_info`, `convert_to_mrd`, `read_twix_protocol`, and the filename
-methods of the MRSI reconstruction entry points.
+Reads raw twix files (VD/VE) for MRSI: `read_scan_info`, `convert_to_mrd`, `read_twix_protocol`,
+`quantification_protocol`, and the filename methods of the MRSI reconstruction entry points.
 """
 module MRSITwix
 
@@ -18,7 +18,8 @@ include("read_headers.jl")
 include("read_twix_protocol.jl")
 include("scaninfo.jl")
 include("entry_points.jl")
+include("quantification_protocol.jl")
 
-export read_scan_info, convert_to_mrd, read_twix_protocol
+export read_scan_info, convert_to_mrd, read_twix_protocol, quantification_protocol
 
 end
