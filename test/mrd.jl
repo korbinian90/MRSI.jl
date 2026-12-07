@@ -58,11 +58,12 @@ end
         return reconstruct_online(info; provenance=path), read(path, String)
     end
     result, json = record(MRSI.read_mrd(mrd))
+    @test occursin("\"Filename\": \"test.mrd\"", json)
     julia = unescape_string(match(r"\"Julia\": \"(using .*)\"", json).captures[1])
     @test startswith(julia, "using MRSI; reconstruct_online(read_mrd(raw\"")
     @test Core.eval(Module(), Meta.parse(julia))[:mrsi] == result[:mrsi]
     _, json = record(open(MRSI.read_mrd, mrd))
-    @test occursin("\"Julia\": null", json)
+    @test occursin("\"Input\": null", json) && occursin("\"Julia\": null", json)
 end
 
 @testitem "MRD stream: the header parameters, optional and required" setup = [MRDStream] begin

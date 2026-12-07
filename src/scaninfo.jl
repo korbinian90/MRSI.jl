@@ -8,7 +8,7 @@ const NUCLEI = (("1H", GYRO_MAGNETIC_RATIO_OVER_TWO_PI),
                 ("13C", 10.7084),
                 ("19F", 40.0776),
                 ("23Na", 11.2625),
-                ("31P", 17.2515),
+                ("31P", 17.235),
                 ("17O", 5.7720))
 
 ## Measurement info
@@ -88,55 +88,70 @@ The nucleus is detected from the Larmor frequency and the nominal field unless `
 whose circles lack ADCs (left out otherwise) would be warned about.
 """
 function measurement_info(parameters, readouts; filename=nothing, gyromagnetic_ratio=nothing, strict=false, _...)
+    general = general_info(parameters; filename, gyromagnetic_ratio)
+    scans = Dict{Symbol,ScanInfo}(type => complete_scan_info!(scan_info(general, parameters, type, readouts); strict)
+                                  for type in unique(r.type for r in readouts))
+    return measurement_info_from(general, scans; strict)
+end
+
+# The parameters all scans share
+function general_info(parameters; filename=nothing, gyromagnetic_ratio=nothing)
     general = Dict{Symbol,Any}(k => v for (k, v) in parameters if k ∉ PER_SCAN_KEYS && k !== :corrections)
     general[:filename] = filename
     general[:protocol_n_fid_patref] = parameters[:reference_n_fid] # a reference is expected when it is not 0
-    # before the radii are computed below, they depend on it
+    # before the radii are computed, they depend on it
     general[:gyromagnetic_ratio] = isnothing(gyromagnetic_ratio) ?
         detect_gyromagnetic_ratio(general[:larmor_frequency], general[:nominal_b0]) : gyromagnetic_ratio
+    return general
+end
+
+function measurement_info_from(general, scans; strict=false)
+    leave_out_incomplete_prescan!(general, scans; strict)
+    general[:n_compressed_coils] = compressed_coil_count(general[:n_compressed_coils], general[:n_channels], keys(scans))
+    return MeasurementInfo(scans)
+end
+
+# A prescan whose circles lack ADCs is no coil reference: left out with a warning, an error with `strict`. The MRSI
+# scan lists it with its header fixes, for the provenance record.
+function leave_out_incomplete_prescan!(general, scans; strict=false)
+    haskey(scans, :prescan) || return
+    problem = incomplete_circles_problem(scans[:prescan])
+    isnothing(problem) && return
+    strict && error("prescan: $problem")
+    @warn "prescan left out, the reconstruction continues without it: $problem"
+    general[:prescan_left_out] = problem
+    delete!(scans, :prescan)
+    haskey(scans, :mrsi) && push!(scans[:mrsi][:old_headers_applied], "prescan left out: $problem")
+    return
+end
+
+# The info of the scan `type` from the parameters and its readouts among `readouts`, without what only all of them tell
+function scan_info(general, parameters, type, readouts)
+    # the other scans take those of the MRSI scan
+    scan_parameters = SCAN_PARAMETERS[haskey(SCAN_PARAMETERS, type) ? type : :mrsi]
+    individual = Dict{Symbol,Any}(k => parameters[p] for (k, p) in scan_parameters)
+    individual[:headers] = filter(r -> r.type == type, readouts)
+    # kept on the scan so the provenance record can report it: which corrections
+    # ran depends on the data, and they change the reconstruction
     corrections = something(get(parameters, :corrections, nothing), Dict{Symbol,Vector{String}}())
+    individual[:old_headers_applied] = copy(get(corrections, type, String[]))
+    return ScanInfo(general, individual)
+end
 
-    measurement_info = Dict{Symbol, ScanInfo}()
-    for type in unique(r.type for r in readouts)
-        # the other scans take those of the MRSI scan
-        scan_parameters = SCAN_PARAMETERS[haskey(SCAN_PARAMETERS, type) ? type : :mrsi]
-        individual_scan_info = Dict{Symbol,Any}(k => parameters[p] for (k, p) in scan_parameters)
-        individual_scan_info[:headers] = filter(r -> r.type == type, readouts)
-        # kept on the scan so the provenance record can report it: which corrections
-        # ran depends on the data, and they change the reconstruction
-        individual_scan_info[:old_headers_applied] = copy(get(corrections, type, String[]))
-        scanInfo = ScanInfo(general, individual_scan_info)
-
-        ## Info obtained after having seen all headers (not possible in the online reconstruction)
-        if type in CIRCLE_SCANS
-            individual_scan_info[:n_fid] > 0 || error("$type: no FID points after the header fixes")
-            individual_scan_info[:radii] = read_radii(scanInfo)
-        end
-        if type == :prescan
-            problem = incomplete_circles_problem(scanInfo)
-            if !isnothing(problem)
-                strict && error("prescan: $problem")
-                @warn "prescan left out, the reconstruction continues without it: $problem"
-                general[:prescan_left_out] = problem
-                continue
-            end
-        end
-        type == :mrsi && check_stated_kspace_window(scanInfo; strict)
-        # after the radii: an incomplete circle still tells its radius
-        type == :mrsi && append!(individual_scan_info[:old_headers_applied],
-                                   apply_incomplete_repetition!(scanInfo; strict))
-        individual_scan_info[:n_rep] = individual_scan_info[:headers][end][:REP]
-        individual_scan_info[:max_n_points_on_circle] = get_max_points_on_circle(scanInfo)
-        ##
-
-        measurement_info[type] = scanInfo
+# Info obtained after having seen all readouts of the scan
+function complete_scan_info!(info::ScanInfo; strict=false)
+    individual = info.individual
+    type = first(info[:headers]).type
+    if type in CIRCLE_SCANS
+        individual[:n_fid] > 0 || error("$type: no FID points after the header fixes")
+        individual[:radii] = read_radii(info)
     end
-    haskey(general, :prescan_left_out) && haskey(measurement_info, :mrsi) &&
-        push!(measurement_info[:mrsi][:old_headers_applied], "prescan left out: $(general[:prescan_left_out])")
-
-    general[:n_compressed_coils] = compressed_coil_count(general[:n_compressed_coils],
-                                                         general[:n_channels], keys(measurement_info))
-    return MeasurementInfo(measurement_info)
+    type == :mrsi && check_stated_kspace_window(info; strict)
+    # after the radii: an incomplete circle still tells its radius
+    type == :mrsi && append!(individual[:old_headers_applied], apply_incomplete_repetition!(info; strict))
+    individual[:n_rep] = individual[:headers][end][:REP]
+    individual[:max_n_points_on_circle] = get_max_points_on_circle(info)
+    return info
 end
 
 """

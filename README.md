@@ -14,7 +14,7 @@ Research use only. Not a medical device. Not intended for diagnosis, treatment o
 - From circles to Cartesian: FOV shift, frequency offset correction, density compensation, k-space window, Fourier transform in plane and along z
 - Frequency drift correction from the drift readouts and B0 spectral correction
 - Lipid suppression with L1 or L2 regularisation
-- Deuterium (2H) data, with optional tensor MP-PCA denoising
+- Deuterium (2H), 31P and other non-proton nuclei, channels kept separate, with optional tensor MP-PCA denoising
 - A provenance record of each run: every step with the values it used and the papers behind it
 
 ## Installation
@@ -45,6 +45,10 @@ image = reconstruct(dat_file; old_headers=true)  # older sequences with non-stan
 # a DAT file as an MRD stream file; the core reconstructs that without MRSITwix
 convert_to_mrd(dat_file, "meas.mrd")
 image = reconstruct(read_mrd("meas.mrd"))
+
+# an MRD stream while it arrives (a socket, a pipe): the same result as reconstruct_online(read_mrd(io)),
+# with the work done during the scan where the data allows
+reco = reconstruct_stream(io)
 ```
 
 `reconstruct_online(dat_file)` reconstructs as the scanner's online reconstruction does, and `?reconstruct` in the REPL lists the options.
@@ -57,11 +61,13 @@ savenii(abs.(image), "mag.nii")
 savenii(angle.(image), "phase.nii")
 ```
 
-## Deuterium (2H / DMI)
+## Deuterium (2H / DMI) and other nuclei
 
 ```julia
 csi = reconstruct_deuterium(dat_file)[:mrsi][1]  # (x, y, z, FID, coil)
 ```
+
+It takes every nucleus other than 1H alike, 31P too: the nucleus comes from the protocol, and the channels are kept separate.
 
 `denoise=true` adds tensor MP-PCA denoising. Because of its licence it lives in a package of its own, [lib/TensorMPPCA](lib/TensorMPPCA), and works once that is loaded next to MRSI:
 

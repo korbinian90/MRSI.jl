@@ -12,6 +12,9 @@ function protocol_layout(info)
     return n_slots, vcat(calculate_n_circles_per_part(n_slots, n_circles))[1:n_slots]
 end
 
+# The ADCs each TI and average of the circle of readout `h` needs
+adcs_needed(h, info, n_TI) = cld(info[:n_fid] * get_n_points_on_circle(h, info[:oversampling_factor]) ÷ n_TI, h[:n_adc_points])
+
 # The ADCs of each circle of `info`, keyed (repetition, partition slot, circle): `adcs[k]` present per [TI, average],
 # `n_TI(k)` its TIs, `needed(k)` the ADCs each TI and average needs, `complete(k)` whether it holds them
 function circle_adcs(info::ScanInfo, n_slots, n_ave)
@@ -36,11 +39,7 @@ function circle_adcs(info::ScanInfo, n_slots, n_ave)
         declared = first_header[k][:n_TI]
         return declared > 0 ? declared : acquired_TIs[k[2:3]]
     end
-    function needed(k)
-        h = first_header[k]
-        n_useful = info[:n_fid] * get_n_points_on_circle(h, info[:oversampling_factor]) ÷ n_TI(k)
-        return cld(n_useful, h[:n_adc_points])
-    end
+    needed(k) = adcs_needed(first_header[k], info, n_TI(k))
     complete(k) = all(>=(needed(k)), adcs[k][1:n_TI(k), :])
     return (; key, adcs, n_TI, needed, complete)
 end
