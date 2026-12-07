@@ -84,8 +84,9 @@ end
 
 function start!(w::EarlyWork, parameters, readouts)
     flush(w.spill)
-    w.info = early_info(parameters, readouts; filename=w.spill_file, w.kw...)
-    w.n_prescan_readouts = count(r -> r.type in (:noise, :prescan), readouts)
+    # its warnings come again with the info of the whole measurement
+    w.info = quietly(() -> early_info(parameters, readouts; filename=w.spill_file, w.kw...))
+    w.n_prescan_readouts = count(r -> r.type in (:noise, :prescan), all_readouts(w.info))
     kw = quietly() do
         w.online, w.options = online_options(w.info; options_kw(w.kw)...)
         handle_prescans(w.info; w.options...)
@@ -110,7 +111,7 @@ function early_info(parameters, readouts; filename, gyromagnetic_ratio=nothing, 
         scans[type] = scan_info(general, parameters, type, readouts)
         type in (:noise, :prescan) && complete_scan_info!(scans[type]; strict)
     end
-    return measurement_info_from(general, scans)
+    return measurement_info_from(general, scans; strict)
 end
 
 function add_readout!(w::EarlyWork, r::Readout)

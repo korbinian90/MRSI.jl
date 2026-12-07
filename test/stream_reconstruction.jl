@@ -128,6 +128,17 @@ end
     @test streamed == batch
     @test haskey(streamed, :prescan)
     @test occursin("prescan images true", early) && occursin("MRSI repetitions [1]", early)
+
+    # a prescan whose circles lack ADCs (parameters that state ten times the FID points its ADCs hold) is left out
+    # during the stream as at its end, and warned about once
+    short = merge(parameters, prescan_parameters, Dict(:prescan_n_fid => 10 * parameters[:reference_n_fid]))
+    bytes = stream(with_prescan; parameters=short)
+    messages = Messages()
+    streamed = with_logger(() -> reconstruct_stream(IOBuffer(bytes)), messages)
+    @test streamed == with_logger(() -> reconstruct_online(MRSI.read_mrd(IOBuffer(bytes))), NullLogger())
+    @test count(startswith("prescan left out"), logged(messages)) == 1
+    early = only(m for m in logged(messages) if startswith(m, "Stream reconstruction: done"))
+    @test occursin("prescan images false", early) && occursin("MRSI repetitions [1]", early)
 end
 
 @testitem "stream reconstruction: the provenance has no input file and no replay, as for a stream in memory" setup = [StreamVariants] begin
