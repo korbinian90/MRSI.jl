@@ -120,15 +120,22 @@ Several channels without any of these are an error, as the online reconstruction
 
 ## Settings in protocol slots
 
-A sequence can state these in `alICEProgramPara` (counted from 0), read online by the same rules; 0 or unset leaves
-them to the special card as before, other values are errors. Slot 25 is not used.
+A sequence can state these in `alICEProgramPara` (counted from 0), read online by the same rules. Other values are
+errors, and a stated sampling has to fit the circle count (equidistant at half the grid). Slot 25 is not used; slot 23,
+the k-space window, is described below.
 
-| slot | setting | values | else |
+| slot | setting | value | meaning |
 |---|---|---|---|
-| 23 | k-space window, see below | 1 off, 2 Hamming, 3 Hann | from the sampling |
-| 26 | k-space sampling, has to fit the circle count | 1 density weighted, 2 equidistant | `alFree[4]` byte 0 |
-| 27 | circle count | the count | `alFree[0]` |
-| 28 | coil combination | 1 auto, 2 combine, 3 none, 4 prescan reference without patref | `alFree[5]` |
+| 26 | k-space sampling | 0 or unset | as before, from the card's Density selection (`alFree[4]` byte 0) |
+| | | 1 | density weighted |
+| | | 2 | equidistant |
+| 27 | circle count | 0 or unset | as before, from the card (`alFree[0]`) |
+| | | n > 0 | n circles |
+| 28 | coil combination | 0 or unset | as before, from the card (`alFree[5]`) |
+| | | 1 | auto |
+| | | 2 | combine |
+| | | 3 | no combination |
+| | | 4 | combine with the prescan as reference where no patref is acquired |
 
 ## k-space window
 
