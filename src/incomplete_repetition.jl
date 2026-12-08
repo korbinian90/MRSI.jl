@@ -15,6 +15,51 @@ end
 # The ADCs each TI and average of the circle of readout `h` needs
 adcs_needed(h, info, n_TI) = cld(info[:n_fid] * get_n_points_on_circle(h, info[:oversampling_factor]) ÷ n_TI, h[:n_adc_points])
 
+# The ADCs of each circle of `info`, keyed (repetition, partition slot, circle): `adcs[k]` present per [TI, average],
+# `n_TI(k)` its TIs, `needed(k)` the ADCs each TI and average needs, `complete(k)` whether it holds them
+function circle_adcs(info::ScanInfo, n_slots, n_ave)
+    headers = info[:headers]
+    n_TI_max = max(maximum(h -> h[:TI], headers), maximum(h -> h[:n_TI], headers))
+    key(h) = (h[:REP], h[:SEG] + n_slots ÷ 2 + 1, h[:circle])
+
+    first_header = Dict{NTuple{3,Int},Readout}()
+    adcs = Dict{NTuple{3,Int},Matrix{Int}}()
+    for h in headers
+        k = key(h)
+        haskey(adcs, k) || (adcs[k] = zeros(Int, n_TI_max, n_ave); first_header[k] = h)
+        adcs[k][h[:TI], h[:ave]] += 1
+    end
+    # The TIs of a circle are in its headers; older builds leave them out, then the most any repetition acquired count
+    acquired_TIs = Dict{NTuple{2,Int},Int}()
+    for h in headers
+        k = key(h)[2:3]
+        acquired_TIs[k] = max(get(acquired_TIs, k, 0), h[:TI])
+    end
+    function n_TI(k)
+        declared = first_header[k][:n_TI]
+        return declared > 0 ? declared : acquired_TIs[k[2:3]]
+    end
+    needed(k) = adcs_needed(first_header[k], info, n_TI(k))
+    complete(k) = all(>=(needed(k)), adcs[k][1:n_TI(k), :])
+    return (; key, adcs, n_TI, needed, complete)
+end
+
+"""
+    incomplete_circles_problem(info::ScanInfo)
+
+How many circles of a scan lack ADCs for the FID points its parameters state, as text, or `nothing` when none does.
+"""
+function incomplete_circles_problem(info::ScanInfo)
+    headers = info[:headers]
+    isempty(headers) && return nothing
+    (; adcs, n_TI, needed, complete) = circle_adcs(info, info[:n_part], maximum(h -> h[:ave], headers))
+    short = sort!([k for k in keys(adcs) if !complete(k)])
+    isempty(short) && return nothing
+    k = first(short)
+    return "$(length(short)) of its $(length(adcs)) circles lack ADCs " *
+           "(the first has $(minimum(adcs[k][1:n_TI(k), :])) of the $(needed(k)) it needs)"
+end
+
 """
     descriptions = apply_incomplete_repetition!(info::ScanInfo; strict=false)
 
@@ -34,29 +79,8 @@ function apply_incomplete_repetition!(info::ScanInfo; strict=false)
     type = first(headers).type
     n_slots, layout = protocol_layout(info)
     n_ave = max(maximum(h -> h[:ave], headers), haskey(info, :n_averages) ? info[:n_averages] : 1)
-    n_TI_max = max(maximum(h -> h[:TI], headers), maximum(h -> h[:n_TI], headers))
-    key(h) = (h[:REP], h[:SEG] + n_slots ÷ 2 + 1, h[:circle])
     report(message) = strict ? error(message) : @warn(message)
-
-    first_header = Dict{NTuple{3,Int},Readout}()
-    adcs = Dict{NTuple{3,Int},Matrix{Int}}()   # ADCs present per [TI, average] of each circle
-    for h in headers
-        k = key(h)
-        haskey(adcs, k) || (adcs[k] = zeros(Int, n_TI_max, n_ave); first_header[k] = h)
-        adcs[k][h[:TI], h[:ave]] += 1
-    end
-    # The TIs of a circle are in its headers; older builds leave them out, then the most any repetition acquired count
-    acquired_TIs = Dict{NTuple{2,Int},Int}()
-    for h in headers
-        k = key(h)[2:3]
-        acquired_TIs[k] = max(get(acquired_TIs, k, 0), h[:TI])
-    end
-    function n_TI(k)
-        declared = first_header[k][:n_TI]
-        return declared > 0 ? declared : acquired_TIs[k[2:3]]
-    end
-    needed(k) = adcs_needed(first_header[k], info, n_TI(k))
-    complete(k) = all(>=(needed(k)), adcs[k][1:n_TI(k), :])
+    (; key, adcs, n_TI, needed, complete) = circle_adcs(info, n_slots, n_ave)
 
     descriptions = String[]
     label(k) = "$(k[2] - n_slots ÷ 2 - 1)/$(k[3]) ($(minimum(adcs[k][1:n_TI(k), :]))/$(needed(k)) ADCs)"
