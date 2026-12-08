@@ -106,69 +106,46 @@ function wip_mem_block_free(twix, index)
     return value isa Real ? value : nothing
 end
 
-# Settings a sequence states in alICEProgramPara, counted from 0 as the online reconstruction reads them. 0 or absent
-# is not set, and the CRT special card decides as before. [25] is left out: other software writes it.
-const SAMPLING_SLOT = 26        # k-space sampling: 1 density weighted, 2 equidistant
-const CIRCLES_SLOT = 27         # the circle count
-const COIL_COMBINE_SLOT = 28    # the coil combination mode + 1, see `coil_combine_setting`
-slot_field(slot) = "alICEProgramPara[$slot]"
+# Settings a sequence states in alICEProgramPara (counted from 0, as online) before the CRT special card; 0 or absent
+# leaves them to the card. [25] is not used: other software writes it.
+const SAMPLING_SLOT, CIRCLES_SLOT, COIL_COMBINE_SLOT = 26, 27, 28
 
-# alICEProgramPara[slot] counted from 0, or 0 where the protocol leaves it unset: beyond the array, or omitted from
-# the protocol text (the parser pads with placeholders)
-function protocol_slot(twix, slot)
+# alICEProgramPara[slot] where the protocol sets it (the parser pads gaps with placeholders), checked against `valid`
+function stated_value(twix, slot, valid, meaning)
     para = get(get(twix, "Meas", Dict()), "alICEProgramPara", [])
-    i = slot + 1
-    return i <= length(para) && para[i] isa Real ? para[i] : 0
+    value = slot < length(para) && para[slot+1] isa Real ? para[slot+1] : 0
+    value == 0 && return nothing
+    value in valid || error("alICEProgramPara[$slot] = $value is not a $meaning")
+    return value
 end
 
-"""
-    protocol_n_circles(twix)
-
-The circle count `alICEProgramPara[CIRCLES_SLOT]` states, else the card's alFree[0], `nothing` where neither is set.
-"""
 function protocol_n_circles(twix)
-    stated = protocol_slot(twix, CIRCLES_SLOT)
-    stated == 0 && return wip_mem_block_free(twix, 1)
-    stated > 0 || error("$(slot_field(CIRCLES_SLOT)) = $stated is no circle count")
-    return stated
+    n = stated_value(twix, CIRCLES_SLOT, 1:typemax(Int), "circle count")
+    return isnothing(n) ? wip_mem_block_free(twix, 1) : n
 end
 
-"""
-    density_selection(twix)
-
-The k-space sampling, 0 density weighted, 1 equidistant, as `alICEProgramPara[SAMPLING_SLOT]` states it (1 density
-weighted, 2 equidistant), else the Density selection of the CRT special card, alFree[4] byte 0 (byte 1 holds the
-prescan option; the protocol text omits zero entries, so an absent alFree[4] is 0). A stated sampling has to agree
-with the circle count: half the grid when equidistant, any other count when density weighted.
-"""
+# The k-space sampling, 0 density weighted, 1 equidistant: the stated one, which has to fit the circle count
+# (equidistant at half the grid), else the card's Density selection, alFree[4] byte 0 (an absent alFree[4] is 0).
 function density_selection(twix)
-    stated = protocol_slot(twix, SAMPLING_SLOT)
-    stated == 0 && return something(wip_mem_block_free(twix, 5), 0) & 0xff
-    field = slot_field(SAMPLING_SLOT)
-    stated in (1, 2) || error("$field = $stated is no k-space sampling (0 not set, 1 density weighted, 2 equidistant)")
-    weighted = stated == 1
-    n_circles, grid = protocol_n_circles(twix), twix["MeasYaps"]["sKSpace"]["lBaseResolution"]
-    weighted == (something(n_circles, 0) != grid ÷ 2) && return weighted ? 0 : 1
-    count = isnothing(n_circles) ? "no circle count is set" :
-            "the circle count $n_circles is $(weighted ? "" : "not ")half the grid of $grid"
-    error("$field = $stated states $(weighted ? "density-weighted" : "equidistant") sampling, but $count")
+    sampling = stated_value(twix, SAMPLING_SLOT, 1:2, "k-space sampling (0 not set, 1 density weighted, 2 equidistant)")
+    isnothing(sampling) && return something(wip_mem_block_free(twix, 5), 0) & 0xff
+    n_circles, grid = something(protocol_n_circles(twix), 0), twix["MeasYaps"]["sKSpace"]["lBaseResolution"]
+    (sampling == 1) == (n_circles != grid ÷ 2) ||
+        error("alICEProgramPara[$SAMPLING_SLOT] = $sampling does not fit the circle count $n_circles at grid $grid")
+    return sampling - 1
 end
 
 """
     coil_combine_setting(twix)
 
 The coil combination mode: 0 auto, 1 combine, 2 no combination, 3 combine with the prescan as reference where no
-patref is acquired. `alICEProgramPara[COIL_COMBINE_SLOT]` states it as that mode + 1. Where the slot is not set, the
-CRT special card's alFree[5] as the sequence wrote it; the protocol text omits zero entries, so an absent alFree[5]
-is 0. 1H scans acquired with DMI sequences wrote other values there and mean no combination, 2.
+patref is acquired. A set `alICEProgramPara[COIL_COMBINE_SLOT]` states it as mode + 1, else alFree[5] as the sequence
+wrote it (absent is 0); 1H scans acquired with DMI sequences wrote other values there and mean no combination, 2.
 """
 function coil_combine_setting(twix)
-    stated = protocol_slot(twix, COIL_COMBINE_SLOT)
-    if stated != 0
-        stated in 1:4 || error("$(slot_field(COIL_COMBINE_SLOT)) = $stated is no coil combination mode (0 not set, " *
-                               "1 auto, 2 combine, 3 no combination, 4 prescan reference without patref)")
-        return stated - 1
-    end
+    mode = stated_value(twix, COIL_COMBINE_SLOT, 1:4,
+                        "coil combination mode (0 not set, 1 auto, 2 combine, 3 none, 4 prescan reference)")
+    isnothing(mode) || return mode - 1
     setting = something(wip_mem_block_free(twix, 6), 0)
     setting in 0:2 && return setting
     name = last(split(string(get(twix["MeasYaps"], "tSequenceFileName", "")), ('\\', '/')))
@@ -177,10 +154,10 @@ function coil_combine_setting(twix)
 end
 
 # The k-space window a sequence states in alICEProgramPara, counted from 0 as the online reconstruction reads it: 1 off, 2 Hamming, 3 Hann.
-# Where it is 0 or absent the k-space sampling decides (`density_selection`, see `is_density_weighted`): no window when
-# density weighted, Hamming when equidistant. The online reconstruction reads it by the same rule.
+# Where it is 0 or absent the k-space sampling decides, see `is_density_weighted`: no window when density
+# weighted, Hamming when equidistant. The online reconstruction reads it by the same rule.
 const KSPACE_WINDOW_SLOT = 23
-const KSPACE_WINDOW_FIELD = slot_field(KSPACE_WINDOW_SLOT)
+const KSPACE_WINDOW_FIELD = "alICEProgramPara[$KSPACE_WINDOW_SLOT]"
 
 """
     stated_kspace_window(twix)
@@ -189,11 +166,9 @@ The k-space window the protocol states in `alICEProgramPara[KSPACE_WINDOW_SLOT]`
 or `nothing` where it states none. Any other value is an error.
 """
 function stated_kspace_window(twix)
-    value = protocol_slot(twix, KSPACE_WINDOW_SLOT)
-    value == 0 && return nothing
-    value in eachindex(STATED_KSPACE_WINDOWS) ||
-        error("$KSPACE_WINDOW_FIELD = $value is not a k-space window (0 not set, 1 off, 2 Hamming, 3 Hann)")
-    return STATED_KSPACE_WINDOWS[value]
+    window = stated_value(twix, KSPACE_WINDOW_SLOT, eachindex(STATED_KSPACE_WINDOWS),
+                          "k-space window (0 not set, 1 off, 2 Hamming, 3 Hann)")
+    return isnothing(window) ? nothing : STATED_KSPACE_WINDOWS[window]
 end
 
 # MEAS.ucUncombImages, the console's request for uncombined channel images: set in either copy of the protocol
