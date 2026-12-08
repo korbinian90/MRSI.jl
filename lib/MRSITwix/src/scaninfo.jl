@@ -106,20 +106,69 @@ function wip_mem_block_free(twix, index)
     return value isa Real ? value : nothing
 end
 
-# The Density selection of the CRT special card, alFree[4] byte 0: 0 is Hamming
-# (density weighted), 1 equidistant. Byte 1 holds the prescan option. The protocol
-# text omits zero entries, so an absent alFree[4] is 0.
-density_selection(twix) = something(wip_mem_block_free(twix, 5), 0) & 0xff
+# Settings a sequence states in alICEProgramPara, counted from 0 as the online reconstruction reads them. 0 or absent
+# is not set, and the CRT special card decides as before. [25] is left out: other software writes it.
+const SAMPLING_SLOT = 26        # k-space sampling: 1 density weighted, 2 equidistant
+const CIRCLES_SLOT = 27         # the circle count
+const COIL_COMBINE_SLOT = 28    # the coil combination mode + 1, see `coil_combine_setting`
+slot_field(slot) = "alICEProgramPara[$slot]"
+
+# alICEProgramPara[slot] counted from 0, or 0 where the protocol leaves it unset: beyond the array, or omitted from
+# the protocol text (the parser pads with placeholders)
+function protocol_slot(twix, slot)
+    para = get(get(twix, "Meas", Dict()), "alICEProgramPara", [])
+    i = slot + 1
+    return i <= length(para) && para[i] isa Real ? para[i] : 0
+end
+
+"""
+    protocol_n_circles(twix)
+
+The circle count `alICEProgramPara[CIRCLES_SLOT]` states, else the card's alFree[0], `nothing` where neither is set.
+"""
+function protocol_n_circles(twix)
+    stated = protocol_slot(twix, CIRCLES_SLOT)
+    stated == 0 && return wip_mem_block_free(twix, 1)
+    stated > 0 || error("$(slot_field(CIRCLES_SLOT)) = $stated is no circle count")
+    return stated
+end
+
+"""
+    density_selection(twix)
+
+The k-space sampling, 0 density weighted, 1 equidistant, as `alICEProgramPara[SAMPLING_SLOT]` states it (1 density
+weighted, 2 equidistant), else the Density selection of the CRT special card, alFree[4] byte 0 (byte 1 holds the
+prescan option; the protocol text omits zero entries, so an absent alFree[4] is 0). A stated sampling has to agree
+with the circle count: half the grid when equidistant, any other count when density weighted.
+"""
+function density_selection(twix)
+    stated = protocol_slot(twix, SAMPLING_SLOT)
+    stated == 0 && return something(wip_mem_block_free(twix, 5), 0) & 0xff
+    field = slot_field(SAMPLING_SLOT)
+    stated in (1, 2) || error("$field = $stated is no k-space sampling (0 not set, 1 density weighted, 2 equidistant)")
+    weighted = stated == 1
+    n_circles, grid = protocol_n_circles(twix), twix["MeasYaps"]["sKSpace"]["lBaseResolution"]
+    weighted == (something(n_circles, 0) != grid ÷ 2) && return weighted ? 0 : 1
+    count = isnothing(n_circles) ? "no circle count is set" :
+            "the circle count $n_circles is $(weighted ? "" : "not ")half the grid of $grid"
+    error("$field = $stated states $(weighted ? "density-weighted" : "equidistant") sampling, but $count")
+end
 
 """
     coil_combine_setting(twix)
 
-The coil combination mode of the CRT special card, alFree[5] as the sequence wrote it: 0 auto, 1 combine,
-2 no combination, 3 combine with the prescan as reference where no patref is acquired. The protocol text omits
-zero entries, so an absent alFree[5] is 0. 1H scans acquired with DMI sequences wrote other values there and mean
-no combination, 2.
+The coil combination mode: 0 auto, 1 combine, 2 no combination, 3 combine with the prescan as reference where no
+patref is acquired. `alICEProgramPara[COIL_COMBINE_SLOT]` states it as that mode + 1. Where the slot is not set, the
+CRT special card's alFree[5] as the sequence wrote it; the protocol text omits zero entries, so an absent alFree[5]
+is 0. 1H scans acquired with DMI sequences wrote other values there and mean no combination, 2.
 """
 function coil_combine_setting(twix)
+    stated = protocol_slot(twix, COIL_COMBINE_SLOT)
+    if stated != 0
+        stated in 1:4 || error("$(slot_field(COIL_COMBINE_SLOT)) = $stated is no coil combination mode (0 not set, " *
+                               "1 auto, 2 combine, 3 no combination, 4 prescan reference without patref)")
+        return stated - 1
+    end
     setting = something(wip_mem_block_free(twix, 6), 0)
     setting in 0:2 && return setting
     name = last(split(string(get(twix["MeasYaps"], "tSequenceFileName", "")), ('\\', '/')))
@@ -128,10 +177,10 @@ function coil_combine_setting(twix)
 end
 
 # The k-space window a sequence states in alICEProgramPara, counted from 0 as the online reconstruction reads it: 1 off, 2 Hamming, 3 Hann.
-# Where it is 0 or absent the card's Density selection decides, see `is_density_weighted`: no window when density
-# weighted, Hamming when equidistant. The online reconstruction reads it by the same rule.
+# Where it is 0 or absent the k-space sampling decides (`density_selection`, see `is_density_weighted`): no window when
+# density weighted, Hamming when equidistant. The online reconstruction reads it by the same rule.
 const KSPACE_WINDOW_SLOT = 23
-const KSPACE_WINDOW_FIELD = "alICEProgramPara[$KSPACE_WINDOW_SLOT]"
+const KSPACE_WINDOW_FIELD = slot_field(KSPACE_WINDOW_SLOT)
 
 """
     stated_kspace_window(twix)
@@ -140,10 +189,7 @@ The k-space window the protocol states in `alICEProgramPara[KSPACE_WINDOW_SLOT]`
 or `nothing` where it states none. Any other value is an error.
 """
 function stated_kspace_window(twix)
-    para = get(get(twix, "Meas", Dict()), "alICEProgramPara", [])
-    # beyond the array, or omitted from the protocol text (the parser pads with placeholders), the slot is unset
-    i = KSPACE_WINDOW_SLOT + 1
-    value = i <= length(para) && para[i] isa Real ? para[i] : 0
+    value = protocol_slot(twix, KSPACE_WINDOW_SLOT)
     value == 0 && return nothing
     value in eachindex(STATED_KSPACE_WINDOWS) ||
         error("$KSPACE_WINDOW_FIELD = $value is not a k-space window (0 not set, 1 off, 2 Hamming, 3 Hann)")
@@ -171,7 +217,7 @@ function create_general_dict_from_twix(twix)
         :nominal_b0 => Float64(get(get(twix["MeasYaps"], "sProtConsistencyInfo", Dict()), "flNominalB0", 0)),
         :sequence_file_name => twix["MeasYaps"]["tSequenceFileName"],
         :n_averages => get(twix["Meas"], "lAverages", 1),
-        :protocol_n_circles => wip_mem_block_free(twix, 1),
+        :protocol_n_circles => protocol_n_circles(twix),
         :wipMemBlock_alFree_2 => wip_mem_block_free(twix, 2),
         :wipMemBlock_alFree_59 => wip_mem_block_free(twix, 59),
         :density_selection => density_selection(twix),
