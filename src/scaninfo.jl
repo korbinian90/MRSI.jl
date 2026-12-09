@@ -87,14 +87,14 @@ The protocol's echo time (`:echo_time`, ms), repetition time (`:repetition_time`
 (`:flip_angle`, deg) are in the info where the source states them.
 
 The nucleus is detected from the Larmor frequency and the nominal field unless `gyromagnetic_ratio` is given.
-`strict=true` raises where an incomplete repetition or a stated window that does not fit the sampling would be
-warned about.
+`strict=true` raises where an incomplete repetition, a stated window that does not fit the sampling or a prescan
+whose circles lack ADCs (left out otherwise) would be warned about.
 """
 function measurement_info(parameters, readouts; filename=nothing, gyromagnetic_ratio=nothing, strict=false, _...)
     general = general_info(parameters; filename, gyromagnetic_ratio)
     scans = Dict{Symbol,ScanInfo}(type => complete_scan_info!(scan_info(general, parameters, type, readouts); strict)
                                   for type in unique(r.type for r in readouts))
-    return measurement_info_from(general, scans)
+    return measurement_info_from(general, scans; strict)
 end
 
 # The parameters all scans share
@@ -108,9 +108,24 @@ function general_info(parameters; filename=nothing, gyromagnetic_ratio=nothing)
     return general
 end
 
-function measurement_info_from(general, scans)
+function measurement_info_from(general, scans; strict=false)
+    leave_out_incomplete_prescan!(general, scans; strict)
     general[:n_compressed_coils] = compressed_coil_count(general[:n_compressed_coils], general[:n_channels], keys(scans))
     return MeasurementInfo(scans)
+end
+
+# A prescan whose circles lack ADCs is no coil reference: left out with a warning, an error with `strict`. The MRSI
+# scan lists it with its header fixes, for the provenance record.
+function leave_out_incomplete_prescan!(general, scans; strict=false)
+    haskey(scans, :prescan) || return
+    problem = incomplete_circles_problem(scans[:prescan])
+    isnothing(problem) && return
+    strict && error("prescan: $problem")
+    @warn "prescan left out, the reconstruction continues without it: $problem"
+    general[:prescan_left_out] = problem
+    delete!(scans, :prescan)
+    haskey(scans, :mrsi) && push!(scans[:mrsi][:old_headers_applied], "prescan left out: $problem")
+    return
 end
 
 # The info of the scan `type` from the parameters and its readouts among `readouts`, without what only all of them tell

@@ -55,7 +55,7 @@ end
 function coil_weight_source(scan_info::MeasurementInfo, combine, has_weights, coil_reference, n_channels)
     check_coil_reference(coil_reference)
     has_refscan = haskey(scan_info, :reference)
-    prescan_problem = combine && !has_weights && !has_refscan ? prescan_choice_problem(scan_info, n_channels) : nothing
+    prescan_problem = combine && !has_weights && !has_refscan ? prescan_choice_problem(scan_info) : nothing
     source = coil_weight_source(combine, has_weights, has_refscan, coil_reference, prescan_problem, n_channels)
     check_reference_source(source, haskey(scan_info, :prescan), has_refscan)
     return source
@@ -64,7 +64,7 @@ end
 """The error for several channels that have no coil reference: the online reconstruction drops such a measurement with a warning."""
 function no_coil_reference_error(scan_info::MeasurementInfo, n_channels)
     return ArgumentError("the measurement has no reference scan and the prescan is no replacement " *
-                         "($(prescan_choice_problem(scan_info, n_channels))), so the $n_channels channels have no coil reference. " *
+                         "($(prescan_choice_problem(scan_info))), so the $n_channels channels have no coil reference. " *
                          "Pass combine=false to keep the channels, or coil_weights derived from another scan")
 end
 
@@ -97,19 +97,19 @@ function coil_combine_mode(setting)
 end
 
 """
-    coil_combination_requested(; proton, uncombined_images, mode, patref_expected, n_channels)
+    coil_combination_requested(; proton, uncombined_images, mode, patref_expected, n_channels, prescan_usable=false)
 
-Whether the protocol asks for the channels to be combined, as the online reconstruction decides it: not for another nucleus
-than 1H, not when uncombined images are requested or the mode is 2, and otherwise when a patref is
-expected. Without one (MUSICAL off) the prescan is the expected reference, except for a single channel
-in auto mode, which needs none and is passed on.
+Whether the protocol asks for the channels to be combined: not for another nucleus than 1H, not when
+uncombined images are requested or the mode is 2, and otherwise when a patref is expected. Without one
+(MUSICAL off) the prescan is the expected reference; a single channel in auto mode is combined when the
+prescan can be its reference (`prescan_usable`), and else needs none and is passed on.
 """
-function coil_combination_requested(; proton, uncombined_images, mode, patref_expected, n_channels)
+function coil_combination_requested(; proton, uncombined_images, mode, patref_expected, n_channels, prescan_usable=false)
     proton || return false
     uncombined_images && return false
     mode == 2 && return false
     patref_expected && return true
-    return !(mode == 0 && n_channels == 1)
+    return !(mode == 0 && n_channels == 1) || prescan_usable
 end
 
 """
@@ -127,9 +127,13 @@ function protocol_combines_channels(scan_info::MeasurementInfo)
         proton,
         uncombined_images=setting(:uncombined_images, false),
         mode=coil_combine_mode(setting(:coil_combine_setting, 0)),
-        patref_expected=haskey(scan_info, :reference) || setting(:protocol_n_fid_patref, 0) > 0,
-        n_channels=online[:n_channels])
+        patref_expected=reference_scan_expected(scan_info),
+        n_channels=online[:n_channels],
+        prescan_usable=isnothing(prescan_choice_problem(scan_info)))
 end
+
+reference_scan_expected(scan_info::MeasurementInfo) =
+    haskey(scan_info, :reference) || (haskey(scan_info, :protocol_n_fid_patref) && scan_info[:protocol_n_fid_patref] > 0)
 
 """
     no_combination_cause(scan_info)

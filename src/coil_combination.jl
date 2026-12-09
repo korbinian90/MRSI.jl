@@ -165,22 +165,16 @@ function prescan_reference_problem(prescan, mrsi)
 end
 
 """
-    prescan_choice_problem(scan_info, n_channels)
+    prescan_choice_problem(scan_info)
 
 Why the prescan is not the coil reference of a measurement without a reference scan, or `nothing` when it
-is. On top of `prescan_reference_problem`, the online reconstruction takes it only on the MRSI's own grid or, for several
-channels, resampled from a finer one.
+is: the measurement has none, it was left out when the measurement was read, or `prescan_reference_problem` finds one.
 """
-function prescan_choice_problem(scan_info::MeasurementInfo, n_channels)
+function prescan_choice_problem(scan_info::MeasurementInfo)
+    left_out = get(scan_info[:mrsi].general, :prescan_left_out, nothing)
+    isnothing(left_out) || return "the prescan is left out, $left_out"
     haskey(scan_info, :prescan) || return "the measurement has no prescan"
-    prescan, mrsi = scan_info[:prescan], scan_info[:mrsi]
-    problem = prescan_reference_problem(prescan, mrsi)
-    isnothing(problem) || return problem
-    on_grid = (prescan[:n_frequency], prescan[:n_part]) == (mrsi[:n_frequency], mrsi[:n_part])
-    on_grid || n_channels > 1 ||
-        return "the prescan grid $((prescan[:n_frequency], prescan[:n_frequency], prescan[:n_part])) is not the MRSI grid " *
-               "$((mrsi[:n_frequency], mrsi[:n_frequency], mrsi[:n_part])), and a single channel is not resampled"
-    return nothing
+    return prescan_reference_problem(scan_info[:prescan], scan_info[:mrsi])
 end
 
 """

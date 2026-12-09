@@ -208,6 +208,13 @@ end
     csi = MRSI.reconstruct_repetition(on_grid, 1; coil_reference=:prescan)
     uncombined = MRSI.reconstruct_repetition(on_grid, 1; combine=false)
     @test csi == coil_combine(uncombined, MRSI.prescan_coil_reference(on_grid); ref_point_for_combine=2)
+
+    # without a reference scan the one channel takes the finer prescan too, resampled onto the MRSI grid
+    @test isnothing(MRSI.prescan_choice_problem(off_grid))
+    csi = MRSI.reconstruct_repetition(off_grid, 1)
+    uncombined = MRSI.reconstruct_repetition(off_grid, 1; combine=false)
+    @test size(csi)[1:2] == (n ÷ 2, n ÷ 2)
+    @test csi == coil_combine(uncombined, MRSI.prescan_coil_reference(off_grid); ref_point_for_combine=2)
 end
 
 @testitem "weights taken from a file reproduce the reconstruction's own combination" begin
