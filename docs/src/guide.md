@@ -102,7 +102,7 @@ csi_list = reconstruct_deuterium(dat_file; denoise=true)[:mrsi]
 ## Coil combination
 
 `reconstruct_online` combines the channels as the online reconstruction does. The protocol decides whether they are combined
-at all (alFree[5], the console's uncombined-images request, and whether a patref is expected);
+at all (slot 28 or alFree[5], the console's uncombined-images request, and whether a patref is expected);
 `combine=true` or `combine=false` overrides it. One channel with no patref expected is combined when the
 prescan can be its reference. The coil reference is the first of
 
@@ -118,6 +118,25 @@ with a warning; `strict=true` raises, as a release build of the online reconstru
 Several channels without any of these are an error, as the online reconstruction reconstructs no MRSI for them. Pass
 `coil_reference=:refscan` or `:prescan` to insist on one, or `coil_weights` derived from another scan.
 
+## Settings in protocol slots
+
+A sequence can state these in `alICEProgramPara` (counted from 0), read online by the same rules. Other values are
+errors, and a stated sampling has to fit the circle count (equidistant at half the grid). Slot 25 is not used; slot 23,
+the k-space window, is described below.
+
+| slot | setting | value | meaning |
+|---|---|---|---|
+| 26 | k-space sampling | 0 or unset | as before, from the card's Density selection (`alFree[4]` byte 0) |
+| | | 1 | density weighted |
+| | | 2 | equidistant |
+| 27 | circle count | 0 or unset | as before, from the card (`alFree[0]`) |
+| | | n > 0 | n circles |
+| 28 | coil combination | 0 or unset | as before, from the card (`alFree[5]`) |
+| | | 1 | auto |
+| | | 2 | combine |
+| | | 3 | no combination |
+| | | 4 | combine with the prescan as reference where no patref is acquired |
+
 ## k-space window
 
 A sequence states the k-space window in one ICE program slot, `alICEProgramPara[KSPACE_WINDOW_SLOT]`
@@ -125,13 +144,13 @@ A sequence states the k-space window in one ICE program slot, `alICEProgramPara[
 
 | value | window |
 |---|---|
-| 0 or unset | from the card's Density selection (`alFree[4]` byte 0): none when density weighted, Hamming when equidistant |
+| 0 or unset | from the k-space sampling (slot 26 or `alFree[4]` byte 0): none when density weighted, Hamming when equidistant |
 | 1 | off, with any circle count |
 | 2 | Hamming |
 | 3 | Hann in plane, Hamming along z |
 
-Any other value is an error. With a stated window the circle count `alFree[0]` alone decides the layout:
-equidistant at half the grid, density weighted otherwise; the Density selection is not read. Hamming and Hann
+Any other value is an error. With a stated window the circle count (slot 27, else `alFree[0]`) alone decides the
+layout: equidistant at half the grid, density weighted otherwise; the card's Density selection is not read. Hamming and Hann
 are meant for equidistant sampling: with another circle count `read_scan_info` warns and the scan is
 reconstructed density weighted with the window in plane, or raises with `strict=true`. Every entry point takes
 the stated window unless `kspace_window` (`:hamming`, `:hann`, `:none`) is given; `reconstruct_like_MATLAB_full`
