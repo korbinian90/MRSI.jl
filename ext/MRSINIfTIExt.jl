@@ -115,10 +115,8 @@ function MRSI.save_nifti_mrs(path::AbstractString, csi, scan_info; provenance=no
     header = header_object(scan_info, dwell, nucleus, tags, provenance)
     sidecar = bids ? bids_sidecar(header, scan_info, scan, size(data, 4)) : nothing
     ext = NIfTI.NIfTIExtension(NIFTI_MRS_ECODE, extension_data(header))
-    volume = NIfTI.NIVolume(data, [ext]; nifti2=true, intent_name="mrs_v0_11", xyzt_units=MM_AND_SECONDS,
+    volume = NIfTI.NIVolume(data, [ext]; intent_name="mrs_v0_11", xyzt_units=MM_AND_SECONDS,
         voxel_size=zooms, time_step=dwell, orientation=Float32.(affine[1:3, :]))
-    # the header keeps double precision where the constructor takes single precision
-    volume.header.pixdim = (volume.header.pixdim[1], zooms..., dwell, volume.header.pixdim[6:8]...)
     NIfTI.niwrite(path, volume)
 
     if bids

@@ -37,11 +37,11 @@ end
     path = MRSI.save_nifti_mrs(joinpath(dir, "full.nii"), csi, info)
     volume = niread(path)
     @test volume.raw == csi
-    @test volume.header isa NIfTI.NIfTI2Header
+    @test volume.header isa NIfTI.NIfTI1Header
     @test volume.header.intent_name[1:9] == Tuple(codeunits("mrs_v0_11"))
     @test volume.header.xyzt_units == 10
-    @test volume.header.pixdim[5] == dwell
-    @test time_step(volume.header) ≈ 1000dwell # ms
+    @test volume.header.pixdim[5] == Float32(dwell)
+    @test time_step(volume.header) ≈ 1000 * Float32(dwell) # ms
     @test volume.extensions[1].ecode == 44
     @test (8 + length(volume.extensions[1].edata)) % 16 == 0
     @test getaffine(volume) ≈ oblique_ref_ras atol = 1e-3
@@ -75,7 +75,7 @@ end
         @test sort(filter(startswith("dim_"), collect(keys(tagged)))) == ["dim_$(4 + j)" for j in eachindex(tags)]
         @test getaffine(back) ≈ expected atol = 1e-3
         @test NIfTI.get_qform(back) ≈ getaffine(back) atol = 1e-3
-        @test back.header.pixdim[5] == dwell
+        @test back.header.pixdim[5] == Float32(dwell)
     end
     @test_throws ArgumentError MRSI.save_nifti_mrs(joinpath(dir, "bad.nii"), rand(ComplexF32, 2, 2, 2), info)
     @test_throws ArgumentError MRSI.save_nifti_mrs(joinpath(dir, "bad.nii"), [small, coils], info)

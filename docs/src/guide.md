@@ -46,7 +46,7 @@ reco = reconstruct_deuterium(info; provenance="reco_provenance.json")
 save_nifti_mrs("meas_mrs.nii.gz", reco[:mrsi], info; provenance=reco[:provenance], bids=true)
 ```
 
-The file is NIfTI-2 with the NIfTI-MRS header extension (JSON, extension code 44). `csi` is `(x, y, z, FID)` or
+The file is NIfTI-1 with the NIfTI-MRS header extension (JSON, extension code 44). `csi` is `(x, y, z, FID)` or
 `(x, y, z, FID, coil)`, or a vector of such volumes: the repetitions, stacked along a further dimension tagged
 `DIM_MEAS` (the coil dimension is `DIM_COIL`; a single coil is dropped). The geometry is one RAS affine for qform and
 sform, built from the patient-frame (LPS) affine of `build_patient_affine` with the first two axes negated, the time
