@@ -32,6 +32,13 @@ using TestItemRunner
     @test (@test_deprecated MRSI.reconstruct(circle; ice=true)) == MRSI.reconstruct(circle; online=true)
     @test (@test_deprecated MRSI.reconstruct(circle; do_hamming_filter_z=:ice)) == MRSI.reconstruct(circle; do_hamming_filter_z=:online)
     @test (@test_deprecated MRSI.reconstruct_like_ICE(info; ice=false))[:ONLINE] == MRSI.reconstruct_online(info; online=false)[:mrsi]
+    # a former name or value next to other keywords: the rest arrives as keyword pairs
+    @test (@test_deprecated MRSI.reconstruct_like_ICE(file; ice=true, do_hamming_filter=true, zero_fill=false))[:ONLINE] ==
+          MRSI.reconstruct_online(file; online=true, do_hamming_filter=true, zero_fill=false)[:mrsi]
+    @test (@test_deprecated MRSI.reconstruct_online(file; do_hamming_filter_z=:ice, do_hamming_filter=true))[:mrsi] ==
+          MRSI.reconstruct_online(file; do_hamming_filter_z=:online, do_hamming_filter=true)[:mrsi]
+    online, rest = @test_deprecated MRSI.renamed_options(true, pairs((; ice=false, do_hamming_filter_z=:ice, zero_fill=true)))
+    @test !online && Dict(rest) == Dict(:do_hamming_filter_z => :online, :zero_fill => true)
     plan = @test_deprecated MRSI.reconstruction_plan(:ice, info; ice=false)
     @test plan.pipeline == "reconstruct_online" && !plan.online
 end
