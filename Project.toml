@@ -1,7 +1,7 @@
 name = "MRSI"
 uuid = "b8bc1fa0-d22f-41bb-a8bc-234403704bc7"
-authors = ["Korbinian Eckstein <korbinian90@gmail.com>"]
 version = "0.1.0"
+authors = ["Korbinian Eckstein <korbinian90@gmail.com>"]
 
 [deps]
 Dates = "ade2ca70-3891-5945-98fb-dc099432e06a"
@@ -31,6 +31,7 @@ PaddedViews = "0.5"
 ProgressMeter = "1.10"
 Rotations = "1.7"
 Statistics = "1.8"
+TOML = "1"
 TensorMPPCA = "0.1"
 julia = "1.10"
 
