@@ -289,3 +289,38 @@ end
         @test all(value === streamed[key][i] for (key, i, value) in calls)
     end
 end
+
+@testitem "stream reconstruction: a build without TI counts, whose next repetition shows a TI the first lacks" setup = [StreamVariants] begin
+    # an older build leaves n_TI unset; in the first repetition one circle of two TIs carries its second TI's readouts
+    # as more of the first, so the first repetition alone counts the circle complete and the whole measurement does not
+    with(r; kw...) = MRSI.Readout(; (f => getfield(r, f) for f in fieldnames(MRSI.Readout) if !haskey(kw, f))..., kw...)
+    circle = first(r.circle for r in readouts if r.type === :mrsi && r.n_TI == 2)
+    n_first = count(r -> r.type === :mrsi && r.circle == circle && r.TI == 1, readouts)
+    function old(r)
+        r = with(r; n_TI=0)
+        r.type === :mrsi && r.repetition == 1 && r.circle == circle && r.TI == 2 ? with(r; TI=1, adc=r.adc + n_first) : r
+    end
+    bytes = stream(old.(two_repetitions))
+    streamed, calls, early, messages = delivered(bytes)
+    @test streamed == with_logger(() -> reconstruct_online(MRSI.read_mrd(IOBuffer(bytes))), NullLogger())
+    @test occursin("MRSI repetitions [], finished repetitions []", early)
+    @test keys_of(calls) == per_repetition(2)
+    @test any(==("Stream reconstruction: mrsi 1 was delivered during the stream, and the end of the stream changed it"), messages)
+end
+
+@testitem "stream reconstruction: no call of on_result starts after the reconstruction failed" setup = [StreamVariants] begin
+    bytes, pipe = stream(two_repetitions), Base.BufferStream()
+    calls, started = [], Threads.Atomic{Bool}(false)
+    function slow_first(c...)
+        push!(calls, c)
+        started[] = true
+        length(calls) == 1 && sleep(2)
+    end
+    write(pipe, bytes[1:end-100])
+    task = Threads.@spawn with_logger(() -> reconstruct_stream(pipe; on_result=slow_first), NullLogger())
+    @test timedwait(() -> started[], 300) === :ok
+    write(pipe, bytes[end-99:end-10]) # the stream ends inside its last message
+    close(pipe)
+    @test_throws TaskFailedException fetch(task)
+    @test keys_of(calls) == [(:reference_uncombined, 1)]
+end

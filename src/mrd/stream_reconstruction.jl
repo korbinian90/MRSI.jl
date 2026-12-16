@@ -34,8 +34,10 @@ function reconstruct_stream(io::IO; spill_file=tempname(), on_result=nothing, kw
         deliver_rest(early, result)
         return result
     catch
-        # nothing more is delivered once the reconstruction failed
+        # nothing more is delivered once the reconstruction failed: the flag admits no new call, the lock waits for one
+        # in progress
         @atomic early.stopped = true
+        lock(() -> nothing, early.delivery)
         rethrow()
     finally
         # the work still reads the spill file after a failure
@@ -245,8 +247,8 @@ function reconstruct_finished!(w::EarlyWork, f::FinishedRepetition)
         ended = merge(f.parameters, Dict{Symbol,Any}(:ended_regularly => true))
         readouts = filter(r -> r.type ∉ (:mrsi, :reference) || r.repetition <= f.rep, w.arrived)
         info = quietly(() -> measurement_info(ended, readouts; filename=w.spill_file, w.kw...))
-        acquired = count(r -> r.type === :mrsi && r.repetition == f.rep, readouts)
-        count(h -> h.repetition == f.rep, info[:mrsi][:headers]) == acquired || return
+        dropped = left_out(info, readouts, f.rep)
+        any(r -> r.repetition == f.rep, dropped) && return
         if w.pipeline === :online
             # within a partition the order added must be the batch order, ascending circle
             batch = quietly(() -> circle_key.(sort_into_circles(info[:mrsi], f.rep)))
@@ -260,7 +262,8 @@ function reconstruct_finished!(w::EarlyWork, f::FinishedRepetition)
             w.channel_mixing_matrix = options.shared.channel_mixing_matrix
             entries = deuterium_repetition(info[:mrsi], f.rep, options; zero_fill=get(w.kw, :zero_fill, false))
         end
-        w.finished[f.rep] = (; entries, options, record=repetition_record(info, f.rep), n_readouts=length(w.arrived))
+        w.finished[f.rep] = (; entries, options, record=repetition_record(info, f.rep),
+                             left_out=[r.order for r in dropped], n_readouts=length(w.arrived))
         for key in RESULT_ORDER
             haskey(entries, key) && deliver!(w, key, f.rep, entries[key])
         end
@@ -356,9 +359,17 @@ function finished_repetitions(w::EarlyWork, info, options, readouts)
         isnothing(f) && continue
         # no MRSI or reference readout of it or an earlier repetition came after those it was reconstructed from
         late = any(r -> r.type in (:mrsi, :reference) && r.repetition <= rep, @view readouts[f.n_readouts+1:end])
-        !late && f.options == options && f.record == repetition_record(info, rep) && (repetitions[rep] = f.entries)
+        same = !late && f.options == options && f.record == repetition_record(info, rep) &&
+               f.left_out == [r.order for r in left_out(info, readouts, rep)]
+        same && (repetitions[rep] = f.entries)
     end
     return repetitions
+end
+
+# The MRSI readouts of the repetitions up to `rep` that `info` leaves out, of circles without all their ADCs
+function left_out(info::MeasurementInfo, readouts, rep)
+    kept = Set(h.order for h in info[:mrsi][:headers])
+    return [r for r in readouts if r.type === :mrsi && r.repetition <= rep && r.order ∉ kept]
 end
 
 # What the reconstruction of repetition `rep` reads of a measurement info besides the readouts: the parameters, and of
