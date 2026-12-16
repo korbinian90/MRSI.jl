@@ -32,6 +32,19 @@ using TestItemRunner
         batch = with_logger(() -> reconstruct_online(MRSI.read_mrd(IOBuffer(bytes); kw...); kw...), NullLogger())
         return streamed, batch, early
     end
+
+    # The readouts with those after the noise acquired once more, as a second repetition
+    again(r) = MRSI.Readout(; (f => getfield(r, f) for f in fieldnames(MRSI.Readout) if f !== :repetition)..., repetition=2)
+    two_repetitions = vcat(readouts, again.(readouts[length(runs(:noise))+1:end]))
+    # The stream reconstruction, the values it handed to `on_result` as (key, i, value), its debug message and its log
+    function delivered(bytes; kw...)
+        calls, messages = [], Messages()
+        result = with_logger(() -> reconstruct_stream(IOBuffer(bytes); on_result=(c...) -> push!(calls, c), kw...), messages)
+        early = only(m for m in logged(messages) if startswith(m, "Stream reconstruction: done"))
+        return result, calls, early, logged(messages)
+    end
+    keys_of(calls) = [(key, i) for (key, i, _) in calls]
+    per_repetition(n) = [(key, i) for i in 1:n for key in (:reference_uncombined, :reference, :mrsi)]
 end
 
 @testitem "stream reconstruction: the MRSI circles are added while the stream arrives" setup = [StreamVariants] begin
@@ -154,4 +167,85 @@ end
         @test occursin("\"Input\": null", json) && occursin("\"Julia\": null", json)
     end
     @test !occursin(basename(spill), streamed)
+end
+
+@testitem "stream reconstruction: each repetition is reconstructed and delivered when the next one begins" setup = [StreamVariants] begin
+    bytes = stream(two_repetitions)
+    streamed, calls, early = delivered(bytes)
+    @test streamed == with_logger(() -> reconstruct_online(MRSI.read_mrd(IOBuffer(bytes))), NullLogger())
+    @test length(streamed[:mrsi]) == 2
+    @test occursin("MRSI repetitions [2], finished repetitions [1]", early)
+    # every value of the result once, repetition by repetition, and the result holds the values delivered
+    @test keys_of(calls) == per_repetition(2)
+    @test all(value === streamed[key][i] for (key, i, value) in calls)
+
+    # the first repetition is delivered before the stream ends
+    pipe, first_delivered = Base.BufferStream(), Threads.Atomic{Bool}(false)
+    write(pipe, bytes[1:end-2]) # all but the close message
+    on_result(key, i, _) = (key, i) == (:mrsi, 1) && (first_delivered[] = true)
+    task = Threads.@spawn with_logger(() -> reconstruct_stream(pipe; on_result), NullLogger())
+    @test timedwait(() -> first_delivered[], 300) === :ok
+    write(pipe, bytes[end-1:end])
+    close(pipe)
+    @test fetch(task) == streamed
+end
+
+@testitem "stream reconstruction: a stop in the second repetition keeps the first, delivered when the second began" setup = [StreamVariants] begin
+    stopped = stream(two_repetitions[1:end-5]; parameters=merge(parameters, Dict(:ended_regularly => false)))
+    streamed, calls, early = delivered(stopped)
+    @test streamed == with_logger(() -> reconstruct_online(MRSI.read_mrd(IOBuffer(stopped))), NullLogger())
+    @test length(streamed[:mrsi]) == 1
+    @test occursin("finished repetitions [1]", early)
+    # the reference of the stopped repetition comes at the end
+    @test keys_of(calls) == vcat(per_repetition(1), [(:reference_uncombined, 2), (:reference, 2)])
+end
+
+@testitem "stream reconstruction: a readout of a repetition after the next began" setup = [StreamVariants] begin
+    second = findfirst(r -> r.repetition == 2, two_repetitions)
+    after_second(i) = stream(two_repetitions[vcat(setdiff(1:second, i), i, second+1:length(two_repetitions))])
+    # the last ADC of its last circle: the circle is incomplete when the next repetition begins, and the repetition is
+    # left to the end
+    bytes = after_second(findlast(r -> r.type === :mrsi && r.repetition == 1, two_repetitions))
+    streamed, calls, early, messages = delivered(bytes)
+    @test streamed == with_logger(() -> reconstruct_online(MRSI.read_mrd(IOBuffer(bytes))), NullLogger())
+    @test occursin("finished repetitions []", early)
+    @test keys_of(calls) == per_repetition(2)
+    @test !any(contains("was delivered during the stream"), messages)
+
+    # a noise readout: the first repetition was delivered with the noise before it, and the result differs from it
+    bytes = after_second(length(runs(:noise)))
+    streamed, calls, early, messages = delivered(bytes)
+    @test streamed == with_logger(() -> reconstruct_online(MRSI.read_mrd(IOBuffer(bytes))), NullLogger())
+    @test occursin("finished repetitions []", early)
+    @test keys_of(calls) == per_repetition(2)
+    @test any(==("Stream reconstruction: mrsi 1 was delivered during the stream, and the end of the stream changed it"), messages)
+    @test calls[3][1:2] == (:mrsi, 1) && calls[3][3] != streamed[:mrsi][1]
+end
+
+@testitem "stream reconstruction: a failing on_result" setup = [StreamVariants] begin
+    bytes = stream(two_repetitions)
+    calls, failed = [], Ref(false)
+    on_result(c...) = failed[] ? push!(calls, c) : (failed[] = true; error("closed"))
+    messages = Messages()
+    streamed = with_logger(() -> reconstruct_stream(IOBuffer(bytes); on_result), messages)
+    @test any(startswith("Stream reconstruction: on_result failed"), logged(messages))
+    # the rest is delivered at the end, once each
+    @test sort(keys_of(calls)) == sort(per_repetition(2))
+    @test_throws "closed" with_logger(() -> reconstruct_stream(IOBuffer(bytes); on_result=(_...) -> error("closed")), NullLogger())
+end
+
+@testitem "stream reconstruction: another nucleus is reconstructed as reconstruct_deuterium, repetition by repetition" setup = [StreamVariants] begin
+    # test.dat as a 2H measurement: the Larmor frequency of 2H at its field
+    two_h = Dict{Symbol,Any}(:larmor_frequency => round(Int, parameters[:larmor_frequency] * 6.536 / MRSI.GYRO_MAGNETIC_RATIO_OVER_TWO_PI))
+    for (protocol, kw) in ((two_h, (;)), (two_h, (; zero_fill=true)),
+                           (merge(two_h, Dict(:protocol_n_circles => 9, :density_selection => 0)), (;)))
+        bytes = stream(two_repetitions; parameters=merge(parameters, protocol))
+        streamed, calls, early = delivered(bytes; kw...)
+        batch = with_logger(() -> reconstruct_deuterium(MRSI.read_mrd(IOBuffer(bytes)); kw...), NullLogger())
+        @test streamed == batch
+        @test collect(keys(streamed)) == [:mrsi] && length(streamed[:mrsi]) == 2
+        @test occursin("finished repetitions [1]", early)
+        @test keys_of(calls) == [(:mrsi, 1), (:mrsi, 2)]
+        @test all(value === streamed[key][i] for (key, i, value) in calls)
+    end
 end

@@ -47,8 +47,9 @@ convert_to_mrd(dat_file, "meas.mrd")
 image = reconstruct(read_mrd("meas.mrd"))
 
 # an MRD stream while it arrives (a socket, a pipe): the same result as reconstruct_online(read_mrd(io)),
-# with the work done during the scan where the data allows
-reco = reconstruct_stream(io)
+# or reconstruct_deuterium for other nuclei, with the work done during the scan where the data allows;
+# on_result gets each repetition as soon as the next one begins
+reco = reconstruct_stream(io; on_result=(key, i, value) -> println("$key $i done"))
 ```
 
 `reconstruct_online(dat_file)` reconstructs as the scanner's online reconstruction does, and `?reconstruct` in the REPL lists the options.
