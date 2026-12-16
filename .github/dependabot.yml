@@ -13,7 +13,7 @@ updates:
   - package-ecosystem: "julia"
     directories:
       - "/"
-      - "/docs"
+      - "/lib/TensorMPPCA"
       - "/test"
     schedule:
       interval: "monthly"
