@@ -25,7 +25,9 @@ function reconstruct_stream(io::IO; spill_file=tempname(), on_result=nothing, kw
         info = measurement_info(parameters, readouts; filename=spill_file, kw...)
         pipeline = stream_pipeline(info)
         results = early_results(early, info, pipeline, readouts)
-        empty!(early.grids) # the accepted ones are in results, the rejected ones are released
+        # the accepted ones are in results, the rejected ones are released
+        empty!(early.grids)
+        empty!(early.finished)
         computed = [k for k in (:channel_mixing_matrix, :frequency_drift) if !isnothing(getfield(results, k))]
         @debug "Stream reconstruction: done while the stream arrived: computed [$(join(computed, ", "))], " *
                "prescan images $(!isnothing(results.prescan)), MRSI repetitions [$(join(sort(collect(keys(results.grids))), ", "))], " *
@@ -247,6 +249,10 @@ function reconstruct_finished!(w::EarlyWork, f::FinishedRepetition)
         ended = merge(f.parameters, Dict{Symbol,Any}(:ended_regularly => true))
         readouts = filter(r -> r.type ∉ (:mrsi, :reference) || r.repetition <= f.rep, w.arrived)
         info = quietly(() -> measurement_info(ended, readouts; filename=w.spill_file, w.kw...))
+        # what the end would reject already
+        same_start(w, info) || return
+        w.pipeline === :online && isnothing(w.estimate) && haskey(info, :freqdrift) &&
+            !isnothing(w.circle_options[:frequency_drift_correction]) && return
         dropped = left_out(info, readouts, f.rep)
         any(r -> r.repetition == f.rep, dropped) && return
         if w.pipeline === :online
@@ -320,9 +326,7 @@ function early_results(w::EarlyWork, info, pipeline, readouts)
     prescan = completed(w.prescan)
     @atomic(w.stopped) && return EarlyResults()
 
-    same_start = pipeline === w.pipeline && count(r -> r.type in (:noise, :prescan), all_readouts(info)) == w.n_prescan_readouts &&
-                 without(info[:mrsi].general, :ended_regularly) == w.info[:mrsi].general
-    same_start || return EarlyResults()
+    pipeline === w.pipeline && same_start(w, info) || return EarlyResults()
     if pipeline === :deuterium
         (isnothing(worker_done) || isnothing(w.channel_mixing_matrix)) && return EarlyResults()
         options = quietly(() -> deuterium_options!(info, EarlyResults(; w.channel_mixing_matrix); deuterium_kw(w.kw)...))
@@ -351,6 +355,10 @@ function early_results(w::EarlyWork, info, pipeline, readouts)
     return EarlyResults(; channel_mixing_matrix=w.circle_options[:channel_mixing_matrix], frequency_drift, prescan, grids,
                         repetitions)
 end
+
+# No noise or prescan readout after the start, and the same general parameters
+same_start(w::EarlyWork, info) = count(r -> r.type in (:noise, :prescan), all_readouts(info)) == w.n_prescan_readouts &&
+                                 without(info[:mrsi].general, :ended_regularly) == w.info[:mrsi].general
 
 # The entries of the repetitions finished during the stream with the options and readouts of the whole measurement
 function finished_repetitions(w::EarlyWork, info, options, readouts)

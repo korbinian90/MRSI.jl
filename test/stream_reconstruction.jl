@@ -104,15 +104,17 @@ end
     drift(i) = MRSI.Readout(; type=:freqdrift, n_samples=50, n_channels=readouts[1].n_channels,
                             data=repeat(ComplexF32.(cis.(2pi * (10 + 3i) .* (0:49) .* dwell ./ 1e9)), 1, readouts[1].n_channels))
     # one drift readout before each group of reference readouts and MRSI circle, as the sequence acquires them
-    function with_drift(before)
+    function with_drift(before, source=readouts)
         out = MRSI.Readout[]
-        for (i, r) in pairs(readouts)
-            before(r, i) && push!(out, drift(length(out)))
+        for (i, r) in pairs(source)
+            before(r, get(source, i - 1, r)) && push!(out, drift(length(out)))
             push!(out, r)
         end
         return stream(out; parameters=merge(parameters, Dict(:freqdrift_dwelltime => dwell)))
     end
-    bytes = with_drift((r, i) -> r.type === :reference && readouts[i-1].type !== :reference)
+    before_reference(r, previous) = r.type === :reference && previous.type !== :reference
+    before_circle(r, _) = r.type === :mrsi && r.adc == 1 && r.TI == 1
+    bytes = with_drift(before_reference)
     for correction in (:per_circle, :per_TI)
         streamed, batch, early = both(bytes; frequency_drift_correction=correction)
         @test streamed == batch
@@ -128,10 +130,24 @@ end
     @test occursin("computed [channel_mixing_matrix]", early) && occursin("MRSI repetitions [1]", early)
     @test streamed[:mrsi] != both(bytes; frequency_drift_correction=nothing)[1][:mrsi]
     # a first drift readout after the start of the work: the circles are added at the end
-    late = with_drift((r, i) -> r.type === :mrsi && r.adc == 1 && r.TI == 1)
+    late = with_drift(before_circle)
     streamed, batch, early = both(late; frequency_drift_correction=:per_circle)
     @test streamed == batch
     @test occursin("computed [channel_mixing_matrix]", early) && occursin("MRSI repetitions []", early)
+
+    # two repetitions: the first is finished with the drift readouts before it, and with a first drift readout after
+    # the start of the work it is left to the end
+    corrected(bytes) = with_logger(() -> reconstruct_online(MRSI.read_mrd(IOBuffer(bytes)); frequency_drift_correction=:per_circle),
+                               NullLogger())
+    bytes = with_drift(before_reference, two_repetitions)
+    streamed, calls, early = delivered(bytes; frequency_drift_correction=:per_circle)
+    @test streamed == corrected(bytes)
+    @test occursin("computed [channel_mixing_matrix, frequency_drift], prescan images false, MRSI repetitions [2], finished repetitions [1]", early)
+    late = with_drift(before_circle, two_repetitions)
+    streamed, calls, early, messages = delivered(late; frequency_drift_correction=:per_circle)
+    @test streamed == corrected(late)
+    @test occursin("finished repetitions []", early) && keys_of(calls) == per_repetition(2)
+    @test !any(contains("was delivered during the stream"), messages)
 end
 
 @testitem "stream reconstruction: the prescan images are made while the stream arrives" setup = [StreamVariants] begin
@@ -146,6 +162,8 @@ end
     @test streamed == batch
     @test haskey(streamed, :prescan)
     @test occursin("prescan images true", early) && occursin("MRSI repetitions [1]", early)
+    streamed, calls = delivered(stream(with_prescan; parameters=merge(parameters, prescan_parameters)))
+    @test keys_of(calls) == vcat([(:prescan, 1)], per_repetition(1)) && calls[1][3] === streamed[:prescan][1]
 
     # a prescan whose circles lack ADCs (parameters that state ten times the FID points its ADCs hold) is left out
     # during the stream as at its end, and warned about once
@@ -183,6 +201,12 @@ end
     # every value of the result once, repetition by repetition, and the result holds the values delivered
     @test keys_of(calls) == per_repetition(2)
     @test all(value === streamed[key][i] for (key, i, value) in calls)
+
+    # a caller's Larmor frequency, which the info of a repetition does not hold: the repetitions are left to the end
+    larmor = parameters[:larmor_frequency] + 1000
+    streamed_larmor, calls, early, messages = delivered(bytes; larmor_frequency=larmor)
+    @test streamed_larmor == with_logger(() -> reconstruct_online(MRSI.read_mrd(IOBuffer(bytes)); larmor_frequency=larmor), NullLogger())
+    @test occursin("finished repetitions []", early) && !any(contains("was delivered during the stream"), messages)
 
     # the first repetition is delivered before the stream ends
     pipe, first_delivered = Base.BufferStream(), Threads.Atomic{Bool}(false)
@@ -277,7 +301,7 @@ end
 @testitem "stream reconstruction: another nucleus is reconstructed as reconstruct_deuterium, repetition by repetition" setup = [StreamVariants] begin
     # test.dat as a 2H measurement: the Larmor frequency of 2H at its field
     two_h = Dict{Symbol,Any}(:larmor_frequency => round(Int, parameters[:larmor_frequency] * 6.536 / MRSI.GYRO_MAGNETIC_RATIO_OVER_TWO_PI))
-    for (protocol, kw) in ((two_h, (;)), (two_h, (; zero_fill=true)),
+    for (protocol, kw) in ((two_h, (;)), (two_h, (; zero_fill=true)), (two_h, (; n_fid=100)),
                            (merge(two_h, Dict(:protocol_n_circles => 9, :density_selection => 0)), (;)))
         bytes = stream(two_repetitions; parameters=merge(parameters, protocol))
         streamed, calls, early = delivered(bytes; kw...)
