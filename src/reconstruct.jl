@@ -306,9 +306,8 @@ function reconstruct_online(scan_info::MeasurementInfo, early::EarlyResults; pre
     repetitions = [get(early.repetitions, i_rep) do
                        online_repetition(scan_info, i_rep, online, kw; grid=get(early.grids, i_rep, nothing))
                    end for i_rep in 1:n_rep]
-    for key in (:reference_uncombined, :reference, :mrsi)
-        entries = [r[key] for r in repetitions if haskey(r, key)]
-        isempty(entries) || (reco_scans[key] = entries)
+    for (key, scan) in (:reference_uncombined => :reference, :reference => :reference, :mrsi => :mrsi)
+        haskey(scan_info, scan) && (reco_scans[key] = [repetitions[i_rep][key] for i_rep in 1:scan_info[scan][:n_rep]])
     end
 
     if !isnothing(provenance)

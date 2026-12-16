@@ -24,7 +24,7 @@ function reconstruct_stream(io::IO; spill_file=tempname(), on_result=nothing, kw
         end
         info = measurement_info(parameters, readouts; filename=spill_file, kw...)
         pipeline = stream_pipeline(info)
-        results = early_results(early, info, pipeline)
+        results = early_results(early, info, pipeline, readouts)
         empty!(early.grids) # the accepted ones are in results, the rejected ones are released
         computed = [k for k in (:channel_mixing_matrix, :frequency_drift) if !isnothing(getfield(results, k))]
         @debug "Stream reconstruction: done while the stream arrived: computed [$(join(computed, ", "))], " *
@@ -33,6 +33,10 @@ function reconstruct_stream(io::IO; spill_file=tempname(), on_result=nothing, kw
         result = pipeline === :online ? reconstruct_online(info, results; kw...) : reconstruct_deuterium(info, results; kw...)
         deliver_rest(early, result)
         return result
+    catch
+        # nothing more is delivered once the reconstruction failed
+        @atomic early.stopped = true
+        rethrow()
     finally
         # the work still reads the spill file after a failure
         close(early.circles)
@@ -45,7 +49,7 @@ wait_quietly(::Nothing) = nothing
 wait_quietly(task::Task) = (try wait(task) catch end; nothing)
 
 # The batch reconstruction of the stream's nucleus
-stream_pipeline(info::MeasurementInfo) = gyromagnetic_ratio(info[:mrsi]) == GYRO_MAGNETIC_RATIO_OVER_TWO_PI ? :online : :deuterium
+stream_pipeline(info::MeasurementInfo) = is_proton(info[:mrsi]) ? :online : :deuterium
 
 # The work done while the stream arrives. It starts at the first readout after the noise and prescan readouts.
 mutable struct EarlyWork
@@ -53,7 +57,7 @@ mutable struct EarlyWork
     const kw
     const on_result::Any
     spill::Union{IO,Nothing}
-    stopped::Bool
+    @atomic stopped::Bool                 # no more work during the stream, and no more delivery
     info::Union{MeasurementInfo,Nothing}  # noise and prescan complete, the other scans as far as they arrived
     pipeline::Symbol                      # of `stream_pipeline`
     online::Bool
@@ -67,21 +71,25 @@ mutable struct EarlyWork
     estimates::Vector{Any}
     incomplete::Dict{NTuple{3,Int},Vector{Readout}}  # MRSI readouts by (repetition, partition, circle)
     repetition::Int                       # the latest repetition of the MRSI and reference readouts
+    n_passed::Int                         # readouts passed on in `FinishedRepetition`s
     circles::Channel{Any}                 # complete circles, as (repetition, circle, drift), and `FinishedRepetition`s
     worker::Union{Task,Nothing}
     grids::Dict{Int,Any}                  # per repetition, see `allocate_grid`
     added::Dict{Int,Vector{Any}}          # per repetition, the circles added in order as (partition, circle, orders)
-    finished::Dict{Int,Any}               # per finished repetition, (; entries, info, options) of `reconstruct_finished!`
+    arrived::Vector{Readout}              # the readouts of the `FinishedRepetition`s so far
+    finished::Dict{Int,Any}               # per finished repetition, (; entries, options, record) of `reconstruct_finished!`
     delivery::ReentrantLock
     delivered::Dict{Tuple{Symbol,Int},Any} # the values handed to `on_result`, by (key, i)
+    failed::Set{Tuple{Symbol,Int}}        # those whose call failed
     delivery_failed::Bool
 end
 
 EarlyWork(spill_file, kw, on_result) = EarlyWork(spill_file, kw, on_result, nothing, false, nothing, :online, true,
-    Dict(), Dict(), nothing, 0, nothing, nothing, Readout[], [], Dict(), 0, Channel{Any}(Inf), nothing, Dict(), Dict(),
-    Dict(), ReentrantLock(), Dict(), false)
+    Dict(), Dict(), nothing, 0, nothing, nothing, Readout[], [], Dict(), 0, 0, Channel{Any}(Inf), nothing, Dict(),
+    Dict(), Readout[], Dict(), ReentrantLock(), Dict(), Set(), false)
 
-# The first readout of a later repetition arrived: repetition `rep` is done, with what had arrived before
+# The first readout of a later repetition arrived: repetition `rep` is done, with the readouts that arrived since the
+# last one was
 struct FinishedRepetition
     rep::Int
     parameters::Dict{Symbol,Any}
@@ -90,7 +98,7 @@ struct FinishedRepetition
 end
 
 function early!(w::EarlyWork, readouts, samples, parameters)
-    w.stopped && return
+    @atomic(w.stopped) && return
     r = readouts[end]
     try
         if isnothing(w.info)
@@ -113,7 +121,7 @@ function early!(w::EarlyWork, readouts, samples, parameters)
 end
 
 function stop!(w::EarlyWork, e)
-    w.stopped = true
+    @atomic w.stopped = true
     close(w.circles)
     @info "Stream reconstruction: the work during the stream stopped, the rest runs at its end: $(sprint(showerror, e))"
 end
@@ -188,7 +196,9 @@ end
 function finish_repetition!(w::EarlyWork, parameters, readouts)
     flush(w.spill)
     drift = w.pipeline === :online ? drift_so_far(w) : nothing
-    put!(w.circles, FinishedRepetition(w.repetition, copy(parameters), readouts[1:end-1], drift))
+    new = readouts[w.n_passed+1:end-1]
+    w.n_passed = length(readouts) - 1
+    put!(w.circles, FinishedRepetition(w.repetition, copy(parameters), new, drift))
 end
 
 # Adds the complete circles to their repetition's grid in the order they arrived, and reconstructs each finished
@@ -227,11 +237,13 @@ circle_key(c::Circle) = (c[:part], c[:circle], [h.order for TI in c.headers for 
 # Reconstructs a finished repetition as the batch reconstruction does, from the info of the readouts until then, and
 # delivers its entries. A repetition the batch reconstruction leaves circles out of is left to the end.
 function reconstruct_finished!(w::EarlyWork, f::FinishedRepetition)
+    append!(w.arrived, f.readouts)
     grid, added = pop!(w.grids, f.rep, nothing), pop!(w.added, f.rep, nothing)
     w.finished[f.rep] = nothing
+    @atomic(w.stopped) && return
     try
         ended = merge(f.parameters, Dict{Symbol,Any}(:ended_regularly => true))
-        readouts = filter(r -> r.type ∉ (:mrsi, :reference) || r.repetition <= f.rep, f.readouts)
+        readouts = filter(r -> r.type ∉ (:mrsi, :reference) || r.repetition <= f.rep, w.arrived)
         info = quietly(() -> measurement_info(ended, readouts; filename=w.spill_file, w.kw...))
         acquired = count(r -> r.type === :mrsi && r.repetition == f.rep, readouts)
         count(h -> h.repetition == f.rep, info[:mrsi][:headers]) == acquired || return
@@ -248,7 +260,7 @@ function reconstruct_finished!(w::EarlyWork, f::FinishedRepetition)
             w.channel_mixing_matrix = options.shared.channel_mixing_matrix
             entries = deuterium_repetition(info[:mrsi], f.rep, options; zero_fill=get(w.kw, :zero_fill, false))
         end
-        w.finished[f.rep] = (; entries, info, options)
+        w.finished[f.rep] = (; entries, options, record=repetition_record(info, f.rep), n_readouts=length(w.arrived))
         for key in RESULT_ORDER
             haskey(entries, key) && deliver!(w, key, f.rep, entries[key])
         end
@@ -264,12 +276,13 @@ const RESULT_ORDER = (:prescan, :reference_uncombined, :reference, :mrsi)
 function deliver!(w::EarlyWork, key, i, value)
     isnothing(w.on_result) && return
     lock(w.delivery) do
-        w.delivery_failed && return
+        (w.delivery_failed || @atomic(w.stopped)) && return
+        w.delivered[(key, i)] = value
         try
             w.on_result(key, i, value)
-            w.delivered[(key, i)] = value
         catch e
             w.delivery_failed = true
+            push!(w.failed, (key, i))
             @warn "Stream reconstruction: on_result failed, the rest is delivered at the end: $(sprint(showerror, e))"
         end
     end
@@ -278,30 +291,31 @@ end
 # Delivers what the stream did not, and warns about a value delivered during the stream that the result does not hold
 function deliver_rest(w::EarlyWork, result)
     isnothing(w.on_result) && return
-    for (key, i) in keys(w.delivered)
+    for ((key, i), delivered) in w.delivered
         value = haskey(result, key) && i <= length(result[key]) ? result[key][i] : nothing
-        value === w.delivered[(key, i)] || isequal(value, w.delivered[(key, i)]) ||
+        value === delivered || isequal(value, delivered) ||
             @warn "Stream reconstruction: $key $i was delivered during the stream, and the end of the stream changed it"
     end
     for i in 1:maximum(length, values(result)), key in RESULT_ORDER
-        haskey(result, key) && i <= length(result[key]) && !haskey(w.delivered, (key, i)) && w.on_result(key, i, result[key][i])
+        haskey(result, key) && i <= length(result[key]) || continue
+        (!haskey(w.delivered, (key, i)) || (key, i) in w.failed) && w.on_result(key, i, result[key][i])
     end
 end
 
 """
-    early_results(early::EarlyWork, info, pipeline) -> EarlyResults
+    early_results(early::EarlyWork, info, pipeline, readouts) -> EarlyResults
 
 The results of the work during the stream that are what the whole measurement `info` gives: same options and
 shared parameters, no noise or prescan readout after the start, every drift readout estimated, per repetition the
 same circles of the same readouts, added in the order the batch reconstruction adds them, and per finished
 repetition the same readouts and scan parameters.
 """
-function early_results(w::EarlyWork, info, pipeline)
+function early_results(w::EarlyWork, info, pipeline, readouts)
     isnothing(w.info) && return EarlyResults()
-    w.stopped || close(w.circles)
+    @atomic(w.stopped) || close(w.circles)
     worker_done = completed(w.worker)
     prescan = completed(w.prescan)
-    w.stopped && return EarlyResults()
+    @atomic(w.stopped) && return EarlyResults()
 
     same_start = pipeline === w.pipeline && count(r -> r.type in (:noise, :prescan), all_readouts(info)) == w.n_prescan_readouts &&
                  without(info[:mrsi].general, :ended_regularly) == w.info[:mrsi].general
@@ -309,7 +323,7 @@ function early_results(w::EarlyWork, info, pipeline)
     if pipeline === :deuterium
         (isnothing(worker_done) || isnothing(w.channel_mixing_matrix)) && return EarlyResults()
         options = quietly(() -> deuterium_options!(info, EarlyResults(; w.channel_mixing_matrix); deuterium_kw(w.kw)...))
-        return EarlyResults(; w.channel_mixing_matrix, repetitions=finished_repetitions(w, info, options))
+        return EarlyResults(; w.channel_mixing_matrix, repetitions=finished_repetitions(w, info, options, readouts))
     end
 
     online, options = quietly(() -> online_options(info; options_kw(w.kw)...))
@@ -323,7 +337,7 @@ function early_results(w::EarlyWork, info, pipeline)
 
     grids, repetitions = Dict{Int,Any}(), Dict{Int,Dict{Symbol,Any}}()
     if !isnothing(worker_done) && same_drift
-        repetitions = finished_repetitions(w, info, nothing)
+        repetitions = finished_repetitions(w, info, nothing, readouts)
         for (rep, grid) in w.grids
             rep <= info[:mrsi][:n_rep] || continue
             batch = circle_key.(sort_into_circles(info[:mrsi], rep))
@@ -336,23 +350,23 @@ function early_results(w::EarlyWork, info, pipeline)
 end
 
 # The entries of the repetitions finished during the stream with the options and readouts of the whole measurement
-function finished_repetitions(w::EarlyWork, info, options)
+function finished_repetitions(w::EarlyWork, info, options, readouts)
     repetitions = Dict{Int,Dict{Symbol,Any}}()
     for (rep, f) in w.finished
-        !isnothing(f) && f.options == options && same_repetition(f.info, info, rep) && (repetitions[rep] = f.entries)
+        isnothing(f) && continue
+        # no MRSI or reference readout of it or an earlier repetition came after those it was reconstructed from
+        late = any(r -> r.type in (:mrsi, :reference) && r.repetition <= rep, @view readouts[f.n_readouts+1:end])
+        !late && f.options == options && f.record == repetition_record(info, rep) && (repetitions[rep] = f.entries)
     end
     return repetitions
 end
 
-# Whether the info of a finished repetition holds what the info of the whole measurement holds for it
-function same_repetition(finished::MeasurementInfo, info::MeasurementInfo, rep)
-    keys(finished.scanInfos) == keys(info.scanInfos) || return false
-    without(finished[:mrsi].general, :ended_regularly) == without(info[:mrsi].general, :ended_regularly) || return false
-    of_rep(scan) = filter(h -> h.repetition == rep, scan[:headers])
-    return all(intersect(keys(info.scanInfos), (:mrsi, :reference))) do type
-        without(finished[type].individual, PER_REPETITION...) == without(info[type].individual, PER_REPETITION...) &&
-            of_rep(finished[type]) == of_rep(info[type])
-    end
+# What the reconstruction of repetition `rep` reads of a measurement info besides the readouts: the parameters, and of
+# the MRSI and reference scans their own and whether they reach `rep`
+function repetition_record(info::MeasurementInfo, rep)
+    scans = Dict(type => (; parameters=without(info[type].individual, PER_REPETITION...), has_rep=rep <= info[type][:n_rep])
+                 for type in intersect(keys(info.scanInfos), (:mrsi, :reference)))
+    return (; types=Set(keys(info.scanInfos)), general=without(info[:mrsi].general, :ended_regularly), scans)
 end
 
 # What the info of a scan holds for all its repetitions together
