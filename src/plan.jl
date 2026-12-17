@@ -207,9 +207,8 @@ end
 
 """The entry point a plan belongs to, named as the record and the docs name it."""
 function pipeline_name(pipeline::Symbol)
-    pipeline === :deuterium && return "reconstruct_deuterium"
     pipeline === :online && return "reconstruct_online"
-    throw(ArgumentError("unknown pipeline $(repr(pipeline)), expected :deuterium or :online"))
+    throw(ArgumentError("unknown pipeline $(repr(pipeline)), expected :online"))
 end
 
 """
@@ -219,7 +218,8 @@ Resolve `options` against what `scan_info` actually contains, and complain now
 about combinations that cannot work, rather than part way through a
 reconstruction.
 
-`pipeline` is `:deuterium` or `:online`. The result is inert: building it reads
+`pipeline` is `:online` (`:deuterium`, deprecated, is `:online` with the former defaults of
+`reconstruct_deuterium`). The result is inert: building it reads
 headers and protocol only, so it is cheap and can be inspected before committing
 to a reconstruction.
 """
@@ -299,24 +299,28 @@ is_proton(scan) = abs(gyromagnetic_ratio(scan) - GYRO_MAGNETIC_RATIO_OVER_TWO_PI
 function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoise=false, kw...)
     pipeline = renamed_pipeline(pipeline)
     kw = renamed_options(kw)
+    if pipeline === :deuterium
+        Base.depwarn("the pipeline :deuterium is deprecated, use :online", :reconstruction_plan)
+        pipeline = :online
+        kw = merge((; online=true, combine=false, do_freq_cor=true, frequency_drift_correction=nothing), NamedTuple(kw))
+    end
     scan = scan_info[:mrsi]
     opt(key, default) = get(kw, key, default)
 
     n_part = scan[:n_part]
     density_weighted = haskey(kw, :density_weighted) ? kw[:density_weighted] : is_density_weighted(scan)
-    deuterium = pipeline === :deuterium   # single nucleus, no coil combination or drift correction
 
     # reconstruct_online takes its defaults from the protocol's correction switches: a
     # correction is on when its switch is 0. The plan applies the same rule for the record.
-    protocol(key) = !deuterium && haskey(scan_info, key) && scan_info[key]
-    online_default(key, on, off) = deuterium ? off : (protocol(key) ? on : off)
+    protocol(key) = haskey(scan_info, key) && scan_info[key]
+    online_default(key, on, off) = protocol(key) ? on : off
     # the gradient delay switch holds for both pipelines
     grad_delay_switch_on = haskey(scan_info, :protocol_do_grad_delay_correction) &&
         scan_info[:protocol_do_grad_delay_correction]
 
-    mode_z = opt(:do_hamming_filter_z, deuterium ? RECON_DEFAULTS.do_hamming_filter_z : :online)
-    combine = deuterium ? false : haskey(kw, :combine) ? kw[:combine] : default_combine(scan_info; kw...)
-    external_weights = !deuterium && !isnothing(opt(:coil_weights, nothing))
+    mode_z = opt(:do_hamming_filter_z, :online)
+    combine = haskey(kw, :combine) ? kw[:combine] : default_combine(scan_info; kw...)
+    external_weights = !isnothing(opt(:coil_weights, nothing))
     coil_reference = opt(:coil_reference, :auto)
     n_data_channels = opt(:data_channels, data_channels(scan_info))
     coil_source = coil_weight_source(scan_info, combine, external_weights, coil_reference, n_data_channels)
@@ -348,14 +352,13 @@ function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoi
         has_prescan=haskey(scan_info, :prescan),
         has_noise=haskey(scan_info, :noise),
 
-        online=opt(:online, deuterium ? true : RECON_DEFAULTS.online),
+        online=opt(:online, RECON_DEFAULTS.online),
         do_fov_shift=opt(:do_fov_shift, RECON_DEFAULTS.do_fov_shift),
         fov_shift_rotation=opt(:fov_shift_rotation, RECON_DEFAULTS.fov_shift_rotation),
         gradient_delay=ComplexF64.(opt(:gradient_delay_us,
             grad_delay_switch_on ? GRADIENT_DELAY_US : NO_GRADIENT_DELAY_US)),
         conj_in_beginning=opt(:conj_in_beginning, RECON_DEFAULTS.conj_in_beginning),
-        do_freq_cor=deuterium ? opt(:do_freq_cor, RECON_DEFAULTS.do_freq_cor) :
-                    opt(:do_freq_cor, protocol(:protocol_do_freq_offset_correction)),
+        do_freq_cor=opt(:do_freq_cor, protocol(:protocol_do_freq_offset_correction)),
         frequency_offset_correction_fill_factor=fill_factor,
         unalias_lipids=opt(:unalias_lipids, RECON_DEFAULTS.unalias_lipids),
         lipids_alias=lipids_alias(scan, fill_factor),
@@ -385,12 +388,12 @@ function reconstruction_plan(pipeline::Symbol, scan_info::MeasurementInfo; denoi
                                   opt(:frequency_drift_estimator, FREQUENCY_DRIFT_DEFAULTS.estimator),
         frequency_drift_reference=isnothing(drift_correction) ? nothing :
                                   opt(:frequency_drift_reference, FREQUENCY_DRIFT_DEFAULTS.reference),
-        lipid_decon=deuterium ? nothing : opt(:lipid_decon, nothing),
+        lipid_decon=opt(:lipid_decon, nothing),
         combine, combine_method=opt(:combine_method, :musical),
         coil_reference, coil_source,
         ref_point_for_combine=opt(:ref_point_for_combine, 5),
         external_weights,
-        do_B0_correction=!deuterium && opt(:do_B0_correction, false),
+        do_B0_correction=opt(:do_B0_correction, false),
         denoise_options=nothing,   # needs the reconstructed size; filled in afterwards
         zero_fill=opt(:zero_fill, false),
     )

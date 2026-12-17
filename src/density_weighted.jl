@@ -133,10 +133,7 @@ function reconstruct_density_weighted(info::ScanInfo; i_rep=1, grid=nothing, z_w
             reconstruct(circle; options...)
         end
     end
-    sync_mapped!(grid.data, grid.mapped)
-    order = sortperm(grid.kz)
-    kz = grid.kz[order]
-    return dft_z(view(grid.data, :, :, order, :, :), kz, info[:n_part]; weights=z_density_weights(kz, z_weighting))
+    return reconstruct(info; grid, z_weighting)
 end
 
 # The options of the per-circle step of a density-weighted scan. `online` only selects the 1/n_points_on_circle

@@ -29,7 +29,8 @@ end
     plan = reconstruction_plan(:online, info)
 
     @test plan.pipeline == "reconstruct_online"
-    @test reconstruction_plan(:deuterium, info).pipeline == "reconstruct_deuterium"
+    # deprecated: the former defaults of reconstruct_deuterium on the online pipeline
+    @test reconstruction_plan(:deuterium, info).pipeline == "reconstruct_online"
     @test_throws ArgumentError reconstruction_plan(:spectroscopy, info)
     @test plan.grid == (info[:mrsi][:n_frequency], info[:mrsi][:n_frequency], info[:mrsi][:n_part])
     @test plan.n_fid == info[:mrsi][:n_fid]
@@ -47,15 +48,15 @@ end
     @test isnothing(plan.frequency_drift_correction)
 end
 
-@testitem "plan: the 2H route is 2H whatever the caller asks" setup = [PlanData] begin
+@testitem "plan: the deprecated 2H pipeline is the online one with the former 2H defaults" setup = [PlanData] begin
     using MRSITwix
     info = read_scan_info(datfile)
-    plan = reconstruction_plan(:deuterium, info; combine=true, lipid_decon=:L2)
+    plan = reconstruction_plan(:deuterium, info)
 
-    @test plan.combine == false
-    @test isnothing(plan.lipid_decon)
+    @test plan.combine == false && plan.do_freq_cor && plan.online
     @test isnothing(plan.frequency_drift_correction)
-    @test plan.online == true                      # the 2H default, unlike the 1H path
+    # the caller's options win, as for every nucleus
+    @test reconstruction_plan(:deuterium, info; combine=true, lipid_decon=:L2).lipid_decon === :L2
 end
 
 @testitem "plan: the 2H route noise-decorrelates as the online reconstruction does" setup = [PlanData] begin
@@ -106,7 +107,7 @@ end
     dw_hann = reconstruction_plan(:deuterium, dw_info; do_hamming_filter_z=:online, kspace_window=:hann)
     @test dw_hann.kspace_window == :hann
     @test dw_hann.do_hamming_filter == false && dw_hann.z_apodization == false
-    @test isempty(filter(s -> s.method == "Apodization", first(MRSI.deuterium_steps(dw_hann))))
+    @test isempty(filter(s -> s.method == "Apodization", first(MRSI.online_steps(dw_hann))))
 end
 
 @testitem "plan: refuses combinations that would fail deeper in" setup = [PlanData] begin

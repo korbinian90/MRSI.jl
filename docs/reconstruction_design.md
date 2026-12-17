@@ -82,7 +82,9 @@ output (expected at the level of the floating-point rounding), and stream agains
 1. The core, with `reconstruct_online`, `reconstruct_deuterium` (as its defaults, output unchanged) and
    `reconstruct_stream` on it. Removed: the stream's early work and its end checks, `EarlyResults`, the repetition
    loops of both entry points.
-2. One pipeline: the rules above, `reconstruct_deuterium` a deprecated alias for one release, one provenance record;
-   the 2H route of MRSIdeepFIRE moves to `reconstruct_online`.
+2. One pipeline: the rules above, `reconstruct_deuterium` a deprecated alias for one release (with its former
+   defaults, so its output stays), one provenance record; the 2H route of MRSIdeepFIRE moves to `reconstruct_online`.
+   The z transform is decided by the volume (`reconstruct(::ScanInfo)`: the DFT over the measured kz for a
+   density-weighted one), so every caller of the core takes density-weighted scans.
 3. The other entry points (`reconstruct`, `reconstruct_like_MATLAB_full`, `reconstruct_uncombined`) on the core; the
    batch loops removed. `online=false` reads the radii from the headers of the whole file, so it stays offline.

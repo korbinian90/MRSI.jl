@@ -346,12 +346,9 @@ function crt_3d_citations(o)
     return at_3t ? ["crt3d", "crt3t"] : ["crt3d"]
 end
 
-"""Frequency drift correction, which only `reconstruct_online` applies."""
+"""Frequency drift correction."""
 function frequency_drift_steps!(steps, skipped, o)
-    if o.pipeline == pipeline_name(:deuterium)
-        push!(skipped, Skipped("Frequency drift correction",
-            o.has_freqdrift ? "reconstruct_deuterium does not correct it" : "no drift readouts in this measurement"))
-    elseif isnothing(o.frequency_drift_correction)
+    if isnothing(o.frequency_drift_correction)
         push!(skipped, Skipped("Frequency drift correction",
             o.has_freqdrift ? "frequency_drift_correction=nothing" : "no drift readouts"))
     else
@@ -382,21 +379,6 @@ function channel_mixing_steps!(steps, skipped, o)
     end
     compressed || push!(skipped, Skipped("Coil compression", "no compression requested"))
     return nothing
-end
-
-"""Steps `reconstruct_deuterium` performs, in order."""
-function deuterium_steps(o)
-    steps, skipped = kspace_steps(o)
-
-    single_channel = o.n_channels == 1 ? "single channel, nothing to combine" :
-                     "reconstruct_deuterium does not coil-combine ($(o.n_channels) channels kept separate)"
-    push!(skipped, Skipped("RF coil combination", single_channel))
-
-    append!(steps, denoise_steps(o))
-    isnothing(o.denoise_options) && push!(skipped, Skipped("Denoising", "denoise=false"))
-    append!(steps, zero_fill_steps(o))
-
-    return steps, skipped
 end
 
 """Steps `reconstruct_online` performs, in order."""
@@ -556,7 +538,7 @@ function denoise_provenance(csi_list, denoise)
     denoise === false && return nothing
     options = denoise_options(first(csi_list), denoise === true ? (;) : denoise)
     volume = size(first(csi_list))
-    merged = (volume[1:4]..., volume[5] * length(csi_list))
+    merged = (volume[1:4]..., (length(volume) > 4 ? volume[5] : 1) * length(csi_list))
     return (; options.window, options.indices,
         modes=tmppca_mode_sizes(merged, options.window, options.indices),
         opt_shrink=get(options, :opt_shrink, true))
@@ -610,16 +592,6 @@ end
 
 ## Pipeline entry points
 ##############################
-
-"""
-    deuterium_provenance(plan, scan_info, csi_list; call, hash_input)
-
-Provenance record for a `reconstruct_deuterium` run. Every value the steps report
-comes from `plan`, which is assembled after the reconstruction from the resolved
-options and the decision helpers the reconstruction shares.
-"""
-deuterium_provenance(plan, scan_info, csi_list; call=nothing, hash_input=false) =
-    pipeline_provenance(deuterium_steps, plan, scan_info, csi_list, call, hash_input)
 
 """
     online_provenance(plan, scan_info, csi_list; call, hash_input)
