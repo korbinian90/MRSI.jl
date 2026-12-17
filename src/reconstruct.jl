@@ -275,7 +275,8 @@ function reconstruct_uncombined(scan_info::MeasurementInfo; scans=[:mrsi, :refer
 end
 
 # The prescan goes to FIRE without the Hamming windows, as on the scanner; they only shape the MRSI data.
-unfiltered_prescan_kw(kw) = merge(kw, Dict{Symbol,Any}(:do_hamming_filter => false, :do_hamming_filter_z => false))
+unfiltered_prescan_kw(kw) = merge(kw, Dict{Symbol,Any}(:do_hamming_filter => false, :do_hamming_filter_z => false,
+                                                         :density_weighted => false))
 
 function reconstruct_online(scan_info::MeasurementInfo; provenance=nothing, hash_input=false, kw...)
     r, setup = start_online(scan_info; kw...)
@@ -296,6 +297,8 @@ function start_online(scan_info::MeasurementInfo; prescan=true, larmor_frequency
     online, kw = online_options(scan_info; larmor_frequency, kw...)
     # handle_prescans consumes these, but the record and the replay need them
     prescan_options = (; (k => kw[k] for k in (:n_compressed_coils, :do_noise_decorrelation, :old_headers) if haskey(kw, k))...)
+    # a matrix the caller supplies is a setting, one handle_prescans computes is data
+    computed = haskey(kw, :channel_mixing_matrix) ? (;) : (; channel_mixing_matrix=0)
     kw = handle_prescans(scan_info; estimate_drift=false, kw...)
     circle_options = merge(kw, Dict{Symbol,Any}(:online => online,
         :kspace_window => get(kw, :kspace_window, default_kspace_window(scan_info))))
@@ -313,8 +316,8 @@ function start_online(scan_info::MeasurementInfo; prescan=true, larmor_frequency
     end
     # explicit keywords, not in kw; the record and the replay need them
     explicit = (; (k => v for (k, v) in pairs((; larmor_frequency, gyromagnetic_ratio, n_fid, denoise))
-                   if !(isnothing(v) || v === :auto || v === false))...)
-    return r, (; online, kw, prescan_options, explicit, denoise, on_result, images)
+                   if !(isnothing(v) || v === :auto || v === false))..., (prescan ? (;) : (; prescan))...)
+    return r, (; online, kw, prescan_options, computed, explicit, denoise, on_result, images)
 end
 
 # The nucleus and FID points the caller states, over those of the measurement; the radii it holds follow the
@@ -346,7 +349,7 @@ function finish_online!(r::Reconstruction, setup, scan_info::MeasurementInfo; pr
     end
     haskey(reco_scans, :mrsi) || error("No MRSI circle holds the ADCs of its $(scan_info[:mrsi][:n_fid]) FID points")
 
-    (; online, kw, prescan_options, explicit, denoise) = setup
+    (; online, kw, prescan_options, computed, explicit, denoise) = setup
     denoise_record = nothing
     if denoise !== false
         reps = sort!([i for (i, entries) in results if haskey(entries, :mrsi)])
@@ -361,8 +364,8 @@ function finish_online!(r::Reconstruction, setup, scan_info::MeasurementInfo; pr
     if !isnothing(provenance)
         # kw has already been through handle_prescans, so drop the two entries that
         # are computed data rather than settings
-        passed = merge(Base.structdiff(NamedTuple(kw), (; frequency_drift=0, channel_mixing_matrix=0)), prescan_options, explicit)
-        settings = Base.structdiff(passed, (; gyromagnetic_ratio=0, n_fid=0, denoise=0))
+        passed = merge(Base.structdiff(NamedTuple(kw), computed), prescan_options, explicit)
+        settings = Base.structdiff(passed, (; gyromagnetic_ratio=0, n_fid=0, denoise=0, prescan=0))
         plan = with_denoise_options(reconstruction_plan(:online, scan_info; online,
                                         data_channels=get_channel_size(scan_info[:mrsi], kw), settings...), denoise_record)
         write_provenance(provenance, online_provenance(plan, scan_info, reco_scans[:mrsi];
@@ -404,8 +407,11 @@ function online_options(scan_info::MeasurementInfo; online=true, larmor_frequenc
                         density_weighted=:auto, kw...)
     online, kw = renamed_options(online, kw)
     haskey(kw, :gradient_delay) && throw(ArgumentError("gradient_delay was renamed to gradient_delay_us"))
+    get(kw, :gradient_delay_us, nothing) === :protocol && (kw = Base.structdiff((; kw...), (; gradient_delay_us=0)))
     override_larmor_frequency!(scan_info, larmor_frequency)
-    kw = Dict{Symbol,Any}(kw...)
+    kw = Dict{Symbol,Any}(pairs(kw)...)
+    # the caller's choice of the partition sampling stays in kw, for the record and the replay
+    density_weighted === :auto || (kw[:density_weighted] = Bool(density_weighted))
     # density weighted (from the protocol, see `is_density_weighted`): in plane as usual, along z the DFT over the
     # measured kz; with `effective_area` the radii of the acquired circles
     if density_weighted === :auto ? is_density_weighted(scan_info[:mrsi]) : density_weighted
@@ -479,7 +485,7 @@ end
 provenance record resolves its numbers through here rather than restating them."""
 function denoise_options(csi, denoise::NamedTuple)
     patch = size(csi, 1) ÷ 4   # shape recommended by Christensen et al. 2023, doi:10.1002/mrm.29817
-    defaults = (; window=(patch, patch, patch), indices=[[4], [5], [1, 2], [3]])
+    defaults = (; window=min.((patch, patch, patch), size(csi)[1:3]), indices=[[4], [5], [1, 2], [3]])
     return merge(defaults, denoise)
 end
 

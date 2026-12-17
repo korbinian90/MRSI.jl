@@ -51,6 +51,9 @@ end
     streamed, batch = both(stream(readouts))
     @test streamed == batch
     @test streamed[:mrsi] == reconstruct_online(MRSITwix.read_scan_info(file))[:mrsi]
+    # a stated FID length holds for every repetition
+    streamed, batch = both(stream(two_repetitions); n_fid=136)
+    @test streamed == batch && size(streamed[:mrsi][2], 4) == 136
 end
 
 @testitem "stream reconstruction: each repetition is delivered when the next one begins" setup = [StreamVariants] begin

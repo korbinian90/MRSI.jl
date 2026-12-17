@@ -10,7 +10,8 @@ of the whole measurement, so all of it is reconstructed at the end.
 """
 function reconstruct_stream(io::IO; spill_file=tempname(), on_result=nothing, provenance=nothing, hash_input=false, kw...)
     r, setup = nothing, nothing
-    online = first(renamed_options(get(kw, :online, true), kw))
+    # the radii of the headers of the whole measurement: without `online` or with `effective_area`
+    online = first(renamed_options(get(kw, :online, true), kw)) && !get(kw, :effective_area, false)
     try
         parameters, readouts = open(spill_file, "w+") do spill
             read_stream(io; spill, on_readout=function (readouts, _, parameters)
@@ -32,7 +33,10 @@ function reconstruct_stream(io::IO; spill_file=tempname(), on_result=nothing, pr
         end
         final = measurement_info(parameters, readouts; filename=spill_file, kw...)
         isnothing(r) && return reconstruct_online(final; on_result, provenance, hash_input, kw...)
-        quietly(() -> override_larmor_frequency!(final, get(kw, :larmor_frequency, nothing)))
+        quietly() do
+            override_larmor_frequency!(final, get(kw, :larmor_frequency, nothing))
+            override_nucleus!(final, get(kw, :gyromagnetic_ratio, :auto), get(kw, :n_fid, nothing))
+        end
         update!(r, final)
         return finish_online!(r, setup, final; provenance, hash_input)
     finally
@@ -57,9 +61,11 @@ function so_far(info, parameters, readouts)
     scans = copy(info.scanInfos)
     for type in (:mrsi, :reference, :freqdrift)
         any(r -> r.type === type, readouts) || continue
-        scan = scan_info(info[:mrsi].general, parameters, type, readouts)
-        # the layout of a scan is reported once
-        scans[type] = haskey(info.scanInfos, type) ? ScanInfo(scan.general, scan.individual, info[type].layout_reported) : scan
+        haskey(info.scanInfos, type) || (scans[type] = scan_info(info[:mrsi].general, parameters, type, readouts); continue)
+        # the scan as the setup left it (such as a stated n_fid), with the headers so far; its layout is reported once
+        before = info[type]
+        headers = Dict{Symbol,Any}(:headers => filter(r -> r.type === type, readouts))
+        scans[type] = ScanInfo(before.general, merge(before.individual, headers), before.layout_reported)
     end
     return MeasurementInfo(scans)
 end

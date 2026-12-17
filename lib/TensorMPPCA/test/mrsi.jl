@@ -92,3 +92,15 @@ end
     @test startswith(replay, "using MRSI, MRSITwix, TensorMPPCA; reconstruct_online(")
     @test Core.eval(Module(), Meta.parse(replay))[:mrsi] == denoised[:mrsi]
 end
+
+@testitem "mrsi: with denoising the MRSI values come at the end, denoised and zero-filled" begin
+    import MRSI, MRSITwix
+
+    info = MRSITwix.read_scan_info(joinpath(pkgdir(MRSI), "test", "data", "test.dat"))
+    calls = []
+    reco = MRSI.reconstruct_online(info; denoise=true, zero_fill=true, on_result=(c...) -> push!(calls, c))
+    @test ndims(only(reco[:mrsi])) == 4   # combined, one channel
+    @test first(last(calls)) === :mrsi && count(c -> first(c) === :mrsi, calls) == 1
+    @test last(last(calls)) === only(reco[:mrsi])
+    @test size(only(reco[:mrsi]), 4) == info[:mrsi][:vec_size]
+end

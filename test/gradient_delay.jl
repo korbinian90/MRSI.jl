@@ -7,6 +7,7 @@ using TestItemRunner
     @test info[:protocol_do_grad_delay_correction]
     on = MRSI.reconstruct_deuterium(info)[:mrsi][1]
     @test on == MRSI.reconstruct_deuterium(info; gradient_delay_us=MRSI.GRADIENT_DELAY_US)[:mrsi][1]
+    @test on == MRSI.reconstruct_deuterium(info; gradient_delay_us=:protocol)[:mrsi][1]
     @test reconstruction_plan(:online, info).gradient_delay == MRSI.GRADIENT_DELAY_US
     @test reconstruction_plan(:deuterium, info).gradient_delay == MRSI.GRADIENT_DELAY_US
     @test_throws ArgumentError MRSI.reconstruct_deuterium(info; gradient_delay=[0, 0, 0])
