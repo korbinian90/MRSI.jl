@@ -93,8 +93,9 @@ end
 function end_repetition!(r::Reconstruction, keep=(scan, i_rep) -> true)
     r.repetition > 0 || return
     acquired = Dict{Symbol,Dict{NTuple{2,Int},Int}}()
-    # by partition and circle, the order in which the file loops sum circles
-    for key in sort!(collect(keys(r.open)))
+    # by partition (density weighted: measured kz) and circle, the order in which the file loops sum circles
+    position(key) = get(r.options, :density_weighted, false) ? read_z_density_weighted(first(r.open[key])) : key[3]
+    for key in sort!(collect(keys(r.open)); by=k -> (k[1], k[2], position(k), k[4]))
         key[2] == r.repetition || continue
         readouts = pop!(r.open, key)
         first(readouts)[:n_TI] == 0 || continue
