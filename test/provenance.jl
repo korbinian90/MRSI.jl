@@ -40,28 +40,30 @@ end
     software = MRSI.software_info()
     @test Dict(software)["Name"] == "MRSI.jl"
     @test Dict(software)["Version"] == "0.1.0"
-    @test isnothing(Dict(software)["GitTreeSha1"])   # tested from a checkout
+    # a checkout names its commit, an installed copy its tree
+    @test Dict(software)["GitTreeSha1"] == MRSI.INSTALLED_TREE_HASH
+    @test isnothing(Dict(software)["GitTreeSha1"]) || isnothing(Dict(software)["GitCommit"])
 
-    # an installed copy is named by its tree hash, which the manifest states
     mktempdir() do dir
-        uuid = MRSI.TOML.parsefile(joinpath(MRSI.PKG_ROOT, "Project.toml"))["uuid"]
+        uuid = Base.UUID(MRSI.TOML.parsefile(joinpath(MRSI.PKG_ROOT, "Project.toml"))["uuid"])
         tree = "0123456789abcdef0123456789abcdef01234567"
-        write(joinpath(dir, "Project.toml"), "")
-        write(joinpath(dir, "Manifest.toml"), """
+        project = joinpath(mkpath(joinpath(dir, "env")), "Project.toml")
+        write(project, "")
+        write(joinpath(dir, "env", "Manifest.toml"), """
             manifest_format = "2.0"
             [[deps.MRSI]]
             uuid = "$uuid"
             git-tree-sha1 = "$tree"
             """)
-        project = joinpath(dir, "Project.toml")
-        installed = mkpath(joinpath(dir, "MRSI", Base.version_slug(Base.UUID(uuid), Base.SHA1(tree))))
-        cp(joinpath(MRSI.PKG_ROOT, "Project.toml"), joinpath(installed, "Project.toml"))
-        @test MRSI.installed_tree_hash(installed; project) == tree
-        # another copy, or a manifest without the entry, gives none
-        other = mkpath(joinpath(dir, "MRSI", "abcde"))
-        cp(joinpath(MRSI.PKG_ROOT, "Project.toml"), joinpath(other, "Project.toml"))
-        @test isnothing(MRSI.installed_tree_hash(other; project))
-        @test isnothing(MRSI.installed_tree_hash(installed; project=joinpath(dir, "none", "Project.toml")))
+        copy_at(path) = (mkpath(path); cp(joinpath(MRSI.PKG_ROOT, "Project.toml"), joinpath(path, "Project.toml")); path)
+        installed(n) = copy_at(joinpath(dir, "depot", "packages", "MRSI", Base.version_slug(uuid, Base.SHA1(tree), n)))
+        tree_of(root, projects=[project]) = MRSI.installed_tree_hash(root; projects, depots=[joinpath(dir, "depot")])
+        copy5, copy4 = installed(5), installed(4)
+        @test tree_of(copy5) == tree
+        @test tree_of(copy4) == tree   # an older depot
+        # a directory of that name outside the depot, or an environment without a manifest
+        @test isnothing(tree_of(copy_at(joinpath(dir, "checkout", Base.version_slug(uuid, Base.SHA1(tree))))))
+        @test isnothing(tree_of(copy5, [joinpath(dir, "Project.toml")]))
     end
 
     # every citation carries a resolvable-looking DOI and a non-empty reference

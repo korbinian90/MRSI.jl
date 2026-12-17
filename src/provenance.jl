@@ -129,37 +129,48 @@ function git_head_from_files(root)
     end
 end
 
-"""The package entries of the project's manifest, or an empty `Dict`."""
-function manifest_entries(project=Base.active_project())
-    manifest = joinpath(dirname(something(project, "")), "Manifest.toml")
-    isfile(manifest) || return Dict{String,Any}()
-    entries = TOML.parsefile(manifest)
-    return get(entries, "deps", entries)   # manifest format 2 nests under "deps"
+"""The package entries of the manifest of a project file, or `nothing` without one."""
+function manifest_entries(project)
+    try
+        manifest = Base.project_file_manifest_path(project)
+        isnothing(manifest) && return nothing
+        entries = TOML.parsefile(manifest)
+        return haskey(entries, "manifest_format") ? get(entries, "deps", Dict{String,Any}()) : entries
+    catch
+        return nothing
+    end
 end
 
 """
-Tree hash of an installed copy of the package (one without a git checkout), from the manifest, or `nothing`.
-It counts only if the loaded copy is that tree: a depot names the directory of an installed package after it.
+Tree hash of an installed copy of the package (one without a git checkout), or `nothing`: the tree a manifest of the
+load path names, if the copy is the one a depot keeps for that tree.
 """
-function installed_tree_hash(root=PKG_ROOT; project=Base.active_project())
+function installed_tree_hash(root=PKG_ROOT; projects=Base.load_path(), depots=DEPOT_PATH)
     try
-        uuid = TOML.parsefile(joinpath(root, "Project.toml"))["uuid"]
-        for entry in get(manifest_entries(project), "MRSI", [])
+        uuid = Base.UUID(TOML.parsefile(joinpath(root, "Project.toml"))["uuid"])
+        for project in projects, entry in get(something(manifest_entries(project), Dict()), "MRSI", [])
             tree = get(entry, "git-tree-sha1", nothing)
-            (get(entry, "uuid", nothing) == uuid && !isnothing(tree)) || continue
-            last(splitpath(root)) == Base.version_slug(Base.UUID(uuid), Base.SHA1(tree)) && return tree
+            (get(entry, "uuid", nothing) == string(uuid) && !isnothing(tree)) || continue
+            # packages/MRSI/<slug of the tree> in a depot, four letters in older depots
+            copies = [joinpath(depot, "packages", "MRSI", Base.version_slug(uuid, Base.SHA1(tree), n))
+                      for depot in depots for n in (5, 4)]
+            any(copy -> isdir(copy) && samefile(copy, root), copies) && return tree
         end
     catch
     end
     return nothing
 end
 
+# Taken when the package is precompiled: an installed copy never changes, whatever environment is active later
+const INSTALLED_TREE_HASH = installed_tree_hash()
+
 """Versions of the direct dependencies, as resolved in the active manifest."""
 function dependency_versions()
     versions = JSONObject()
     try
         names = sort(collect(keys(get(TOML.parsefile(joinpath(PKG_ROOT, "Project.toml")), "deps", Dict()))))
-        entries = manifest_entries()
+        entries = manifest_entries(Base.active_project())
+        isnothing(entries) && return versions
         for name in names
             version = try
                 get(first(entries[name]), "version", nothing)   # stdlibs carry no version
@@ -174,7 +185,7 @@ function dependency_versions()
 end
 
 function software_info(; denoised=false)
-    tree = installed_tree_hash()
+    tree = INSTALLED_TREE_HASH
     # an installed copy has no repository of its own: git would answer for one it lies in
     commit, dirty = isnothing(tree) ? git_state() : (nothing, nothing)
     dependencies = dependency_versions()
