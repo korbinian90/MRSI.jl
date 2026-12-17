@@ -129,15 +129,37 @@ function git_head_from_files(root)
     end
 end
 
+"""The package entries of the project's manifest, or an empty `Dict`."""
+function manifest_entries(project=Base.active_project())
+    manifest = joinpath(dirname(something(project, "")), "Manifest.toml")
+    isfile(manifest) || return Dict{String,Any}()
+    entries = TOML.parsefile(manifest)
+    return get(entries, "deps", entries)   # manifest format 2 nests under "deps"
+end
+
+"""
+Tree hash of an installed copy of the package (one without a git checkout), from the manifest, or `nothing`.
+It counts only if the loaded copy is that tree: a depot names the directory of an installed package after it.
+"""
+function installed_tree_hash(root=PKG_ROOT; project=Base.active_project())
+    try
+        uuid = TOML.parsefile(joinpath(root, "Project.toml"))["uuid"]
+        for entry in get(manifest_entries(project), "MRSI", [])
+            tree = get(entry, "git-tree-sha1", nothing)
+            (get(entry, "uuid", nothing) == uuid && !isnothing(tree)) || continue
+            last(splitpath(root)) == Base.version_slug(Base.UUID(uuid), Base.SHA1(tree)) && return tree
+        end
+    catch
+    end
+    return nothing
+end
+
 """Versions of the direct dependencies, as resolved in the active manifest."""
 function dependency_versions()
     versions = JSONObject()
     try
         names = sort(collect(keys(get(TOML.parsefile(joinpath(PKG_ROOT, "Project.toml")), "deps", Dict()))))
-        manifest = joinpath(dirname(something(Base.active_project(), "")), "Manifest.toml")
-        isfile(manifest) || return versions
-        entries = TOML.parsefile(manifest)
-        entries = get(entries, "deps", entries)   # manifest format 2 nests under "deps"
+        entries = manifest_entries()
         for name in names
             version = try
                 get(first(entries[name]), "version", nothing)   # stdlibs carry no version
@@ -152,7 +174,9 @@ function dependency_versions()
 end
 
 function software_info(; denoised=false)
-    commit, dirty = git_state()
+    tree = installed_tree_hash()
+    # an installed copy has no repository of its own: git would answer for one it lies in
+    commit, dirty = isnothing(tree) ? git_state() : (nothing, nothing)
     dependencies = dependency_versions()
     # a weak dependency the user loads, so its version comes from the loaded package
     denoised && push!(dependencies, "TensorMPPCA" => tmppca_version())
@@ -161,6 +185,7 @@ function software_info(; denoised=false)
         "Version" => package_version(),
         "GitCommit" => commit,          # of the checkout MRSI.jl is loaded from
         "GitDirty" => dirty,            # null when git was unavailable
+        "GitTreeSha1" => tree,          # of an installed copy, null for a checkout
         "Julia" => string(VERSION),
         "Platform" => string(Sys.MACHINE),
         "Dependencies" => dependencies,
@@ -574,7 +599,7 @@ function reproduce_block(pipeline, source, options; denoised=false)
         "Options" => obj((string(k) => v isa Union{Number,AbstractString,Bool,Nothing} ? v : string(v)
                           for (k, v) in pairs(options))...),
         "Note" => (isnothing(source) ? "No replay command: the samples were not read from a file. " : "") *
-                  "Options not listed were at their library defaults for the recorded Version and GitCommit.",
+                  "Options not listed were at their library defaults for the recorded Version and GitCommit or GitTreeSha1.",
     )
 end
 

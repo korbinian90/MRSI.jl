@@ -40,6 +40,29 @@ end
     software = MRSI.software_info()
     @test Dict(software)["Name"] == "MRSI.jl"
     @test Dict(software)["Version"] == "0.1.0"
+    @test isnothing(Dict(software)["GitTreeSha1"])   # tested from a checkout
+
+    # an installed copy is named by its tree hash, which the manifest states
+    mktempdir() do dir
+        uuid = MRSI.TOML.parsefile(joinpath(MRSI.PKG_ROOT, "Project.toml"))["uuid"]
+        tree = "0123456789abcdef0123456789abcdef01234567"
+        write(joinpath(dir, "Project.toml"), "")
+        write(joinpath(dir, "Manifest.toml"), """
+            manifest_format = "2.0"
+            [[deps.MRSI]]
+            uuid = "$uuid"
+            git-tree-sha1 = "$tree"
+            """)
+        project = joinpath(dir, "Project.toml")
+        installed = mkpath(joinpath(dir, "MRSI", Base.version_slug(Base.UUID(uuid), Base.SHA1(tree))))
+        cp(joinpath(MRSI.PKG_ROOT, "Project.toml"), joinpath(installed, "Project.toml"))
+        @test MRSI.installed_tree_hash(installed; project) == tree
+        # another copy, or a manifest without the entry, gives none
+        other = mkpath(joinpath(dir, "MRSI", "abcde"))
+        cp(joinpath(MRSI.PKG_ROOT, "Project.toml"), joinpath(other, "Project.toml"))
+        @test isnothing(MRSI.installed_tree_hash(other; project))
+        @test isnothing(MRSI.installed_tree_hash(installed; project=joinpath(dir, "none", "Project.toml")))
+    end
 
     # every citation carries a resolvable-looking DOI and a non-empty reference
     for (key, (text, doi)) in MRSI.CITATIONS
