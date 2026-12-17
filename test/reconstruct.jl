@@ -6,6 +6,21 @@ using TestItemRunner
     @test size(image) == (16, 16, 1, 144)
 end
 
+@testitem "ADCs past those a circle needs are not read" begin
+    using MRSITwix
+    struct Unreadable end
+    MRSI.read_samples(_, ::Unreadable, ::MRSI.Readout) = error("a surplus ADC was read")
+    filename = "$(@__DIR__)/data/test.dat"
+    parameters, readouts = MRSITwix.read_measurement(filename)
+    # the first of the six ADCs of each reference TI holds all its FID points
+    surplus(r) = r.type === :reference && r.adc > 1
+    unreadable = [surplus(r) ? MRSI.Readout(; (f => getfield(r, f) for f in fieldnames(MRSI.Readout) if f !== :data)...,
+                                            data=Unreadable()) : r for r in readouts]
+    reference(rs) = reconstruct_online(MRSI.measurement_info(parameters, rs; filename); combine=false)[:reference_uncombined][1]
+    @test any(surplus, readouts)
+    @test reference(unreadable) == reference(readouts)
+end
+
 @testitem "reconstruct_online hands the prescan over without the Hamming windows" begin
     using MRSITwix
     file = "$(@__DIR__)/data/test.dat"
@@ -228,6 +243,9 @@ end
     MRSI.reconstruct_deuterium(info; gyromagnetic_ratio=MRSI.GYRO_MAGNETIC_RATIO_OVER_TWO_PI_2H)
     @test MRSI.gyromagnetic_ratio(info[:mrsi]) == MRSI.GYRO_MAGNETIC_RATIO_OVER_TWO_PI_2H
     @test info[:mrsi][:radii] ≈ reference[:radii] .* ratio
+
+    # FID points beyond those the ADCs hold leave no circle to reconstruct
+    @test_throws r"No circle holds the ADCs of its \d+ FID points" MRSI.reconstruct_deuterium(file; n_fid=10 * reference[:n_fid])
 end
 
 @testitem "reconstruct_deuterium density_weighted overrides the detection" begin

@@ -47,9 +47,9 @@ image = reconstruct(dat_file; old_headers=true)  # older sequences with non-stan
 convert_to_mrd(dat_file, "meas.mrd")
 image = reconstruct(read_mrd("meas.mrd"))
 
-# an MRD stream while it arrives (a socket, a pipe): the same result as reconstruct_online(read_mrd(io)),
-# with the work done during the scan where the data allows
-reco = reconstruct_stream(io)
+# an MRD stream while it arrives (a socket, a pipe): the same result as reconstruct_online(read_mrd(io)), each circle
+# transformed once its ADCs are in, and each repetition handed to on_result(key, i, value) when the next one begins
+reco = reconstruct_stream(io; on_result=(key, i, value) -> send(key, i, value))
 ```
 
 `reconstruct_online(dat_file)` reconstructs as the scanner's online reconstruction does, and `?reconstruct` in the REPL lists the options.
