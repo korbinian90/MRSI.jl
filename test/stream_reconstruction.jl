@@ -109,13 +109,6 @@ end
     @test keys_of(calls) == per_repetition(2) && all(value === streamed[key][i] for (key, i, value) in calls)
 end
 
-@testitem "stream reconstruction: an average the protocol does not state is an error" setup = [StreamVariants] begin
-    i = runs(:mrsi)[1]
-    averaged = [j == i ? MRSI.Readout(; (f => getfield(r, f) for f in fieldnames(MRSI.Readout) if f !== :average)..., average=2) : r
-                for (j, r) in pairs(readouts)]
-    @test_throws r"is average 2, the protocol states 1" with_logger(() -> reconstruct_stream(IOBuffer(stream(averaged))), NullLogger())
-end
-
 @testitem "stream reconstruction: an error of on_result ends the reconstruction" setup = [StreamVariants] begin
     fail(_...) = error("connection lost")
     @test_throws "connection lost" with_logger(() -> reconstruct_stream(IOBuffer(stream(two_repetitions)); on_result=fail), NullLogger())
@@ -256,4 +249,39 @@ end
     # the file acquires each partition's circles in order, so all three sum alike
     @test online(unstated) == online(readouts)
     @test online(acquired) == online(unstated)
+end
+
+@testitem "online reconstruction: incomplete data is reconstructed from what is there, with a warning" setup = [StreamVariants] begin
+    info(readouts) = MRSI.measurement_info(parameters, readouts; filename=file)
+    with(r; kw...) = MRSI.Readout(; (f => get(kw, f, getfield(r, f)) for f in fieldnames(MRSI.Readout))...)
+    quiet(f) = with_logger(f, NullLogger())
+    whole = quiet(() -> reconstruct_online(info(readouts)))
+    @test_throws ArgumentError reconstruct_online(info(readouts); kspace_window=:blackman)   # before any work
+
+    # a reference circle missing a TI is left out
+    c = maximum(r.circle for r in readouts if r.type === :reference && r.n_TI == 2)
+    gap = info(filter(r -> !(r.type === :reference && r.circle == c && r.TI == 2), readouts))
+    @test_logs (:warn, r"reference repetition 1: 1 circles lack ADCs, left out \(SEG/circle 0/\d\)") match_mode=:any reconstruct_online(gap)
+    @test_throws ErrorException quiet(() -> reconstruct_online(gap; strict=true))
+
+    # a file holds the averages it acquired, a stream's protocol does not expect them
+    second = [with(r; average=2, order=r.order + 10^6) for r in readouts if r.type === :mrsi]
+    doubled = vcat(readouts, second)
+    @test info(doubled)[:mrsi][:n_averages] == 2
+    @test quiet(() -> reconstruct_online(info(doubled)))[:mrsi] == whole[:mrsi]   # the mean of two equal averages
+    result, _, messages = delivered(stream(doubled))
+    @test result[:mrsi] == whole[:mrsi]
+    @test any(m -> occursin("mrsi repetition 1: 96 readouts of averages the protocol does not state, left out", m), messages)
+    @test_throws r"96 readouts of averages the protocol does not state" quiet(() -> reconstruct_stream(IOBuffer(stream(doubled)); strict=true))
+
+    # a repetition without readouts keeps its place, zero-filled
+    third = vcat(readouts, again.(readouts[length(runs(:noise))+1:end], 3))
+    streamed, batch = both(stream(third))
+    @test streamed == batch && length(batch[:mrsi]) == 3 && iszero(batch[:mrsi][2])
+    _, _, messages = delivered(stream(third))
+    @test any(m -> occursin("mrsi: repetitions [2] have no complete circle, zero-filled", m), messages)
+
+    # a circle one repetition lacks, which a later one holds: seen in a file
+    absent = filter(r -> !(r.type === :mrsi && r.repetition == 1 && r.circle == 3), two_repetitions)
+    @test_logs (:warn, "mrsi repetition 1: circles not acquired, continuing without them: SEG 0: [3]") match_mode=:any reconstruct_online(MRSI.read_mrd(IOBuffer(stream(absent))))
 end

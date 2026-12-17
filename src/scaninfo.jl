@@ -156,6 +156,8 @@ function complete_scan_info!(info::ScanInfo; strict=false)
         individual[:n_fid] > 0 || error("$type: no FID points after the header fixes")
         individual[:radii] = read_radii(info)
     end
+    # an older build may acquire more averages than its protocol states: the file's own count
+    individual[:n_averages] = max(n_averages(info), maximum(h -> h[:ave], individual[:headers]))
     type == :mrsi && check_stated_kspace_window(info; strict)
     # after the radii: an incomplete circle still tells its radius
     type == :mrsi && append!(individual[:old_headers_applied], apply_incomplete_repetition!(info; strict))

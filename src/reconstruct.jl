@@ -344,8 +344,13 @@ function finish_online!(r::Reconstruction, setup, scan_info::MeasurementInfo; pr
     # The reference scan is optional, so both keys stay absent without one.
     haskey(scan_info, :reference) || @warn "No reference scan in this measurement: no reference scan is returned"
     for key in (:reference_uncombined, :reference, :mrsi)
-        values = [results[i][key] for i in sort!(collect(keys(results))) if haskey(results[i], key)]
-        isempty(values) || (reco_scans[key] = values)
+        reps = sort!([i for (i, entries) in results if haskey(entries, key)])
+        isempty(reps) && continue
+        # a repetition without a complete circle keeps its place, zero-filled
+        absent = setdiff(1:last(reps), reps)
+        isempty(absent) || incomplete!(r, "$key: repetitions $absent have no complete circle, zero-filled")
+        reco_scans[key] = [i in reps ? results[i][key] : zeros(eltype(results[last(reps)][key]), size(results[last(reps)][key]))
+                           for i in 1:last(reps)]
     end
     haskey(reco_scans, :mrsi) || error("No MRSI circle holds the ADCs of its $(scan_info[:mrsi][:n_fid]) FID points")
 
@@ -407,6 +412,9 @@ function online_options(scan_info::MeasurementInfo; online=true, larmor_frequenc
                         density_weighted=:auto, kw...)
     online, kw = renamed_options(online, kw)
     haskey(kw, :gradient_delay) && throw(ArgumentError("gradient_delay was renamed to gradient_delay_us"))
+    # before the worker starts, which would raise them from its threads
+    check_kspace_window(get(kw, :kspace_window, :hamming))
+    check_fov_shift_rotation(get(kw, :fov_shift_rotation, :siemens))
     get(kw, :gradient_delay_us, nothing) === :protocol && (kw = Base.structdiff((; kw...), (; gradient_delay_us=0)))
     override_larmor_frequency!(scan_info, larmor_frequency)
     kw = Dict{Symbol,Any}(pairs(kw)...)
