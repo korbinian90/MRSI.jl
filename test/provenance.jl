@@ -308,16 +308,17 @@ end
     end
 
     # options that the prescan step and the file reader consume are recorded as well;
-    # reconstruct_online does not denoise, so its replay needs no TensorMPPCA;
+    # without denoising the replay needs no TensorMPPCA;
     # the filename methods are MRSITwix's, so the replay of a raw file loads it
-    online, json = record(reconstruct_online; do_noise_decorrelation=false, denoise=true)
+    online, json = record(reconstruct_online; do_noise_decorrelation=false)
     @test startswith(replay(json), "using MRSI, MRSITwix; reconstruct_online(raw\"")
     @test occursin("do_noise_decorrelation=false", replay(json))
     @test !occursin("from the noise scan", json)
     @test Core.eval(Module(), Meta.parse(replay(json)))[:mrsi] == online[:mrsi]
 
+    # the deprecated reconstruct_deuterium records the reconstruct_online run it is
     deuterium, json = record(reconstruct_deuterium; old_headers=false, n_fid=136)
-    @test startswith(replay(json), "using MRSI, MRSITwix; reconstruct_deuterium(raw\"")
+    @test startswith(replay(json), "using MRSI, MRSITwix; reconstruct_online(raw\"")
     @test occursin("old_headers=false", replay(json))
     @test occursin("n_fid=136", replay(json))
     @test Core.eval(Module(), Meta.parse(replay(json)))[:mrsi] == deuterium[:mrsi]

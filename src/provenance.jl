@@ -556,7 +556,7 @@ function denoise_provenance(csi_list, denoise)
     denoise === false && return nothing
     options = denoise_options(first(csi_list), denoise === true ? (;) : denoise)
     volume = size(first(csi_list))
-    merged = (volume[1:4]..., volume[5] * length(csi_list))
+    merged = (volume[1:4]..., (length(volume) > 4 ? volume[5] : 1) * length(csi_list))
     return (; options.window, options.indices,
         modes=tmppca_mode_sizes(merged, options.window, options.indices),
         opt_shrink=get(options, :opt_shrink, true))

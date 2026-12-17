@@ -77,7 +77,7 @@ end
 
     file = joinpath(pkgdir(MRSI), "test", "data", "test.dat")
     path = tempname() * ".json"
-    denoised = MRSI.reconstruct_deuterium(file; denoise=(; window=(2, 2, 1)), zero_fill=true, provenance=path)
+    denoised = MRSI.reconstruct_online(file; combine=false, denoise=(; window=(2, 2, 1)), zero_fill=true, provenance=path)
     json = read(path, String)
     rm(path)
 
@@ -89,6 +89,6 @@ end
     @test occursin("giving tensor modes [$n_fid, ", json)
 
     replay = unescape_string(match(r"\"Julia\": \"(using .*)\"", json).captures[1])
-    @test startswith(replay, "using MRSI, MRSITwix, TensorMPPCA; reconstruct_deuterium(")
+    @test startswith(replay, "using MRSI, MRSITwix, TensorMPPCA; reconstruct_online(")
     @test Core.eval(Module(), Meta.parse(replay))[:mrsi] == denoised[:mrsi]
 end
