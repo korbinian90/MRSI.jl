@@ -10,3 +10,14 @@ updates:
       github-actions:
         patterns:
           - "*"
+  - package-ecosystem: "julia"
+    directories:
+      - "/"
+      - "/lib/TensorMPPCA"
+      - "/test"
+    schedule:
+      interval: "monthly"
+    groups:
+      julia:
+        patterns:
+          - "*"
