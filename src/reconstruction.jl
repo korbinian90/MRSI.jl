@@ -73,7 +73,7 @@ The values of every repetition, after the last one is made from the volumes `kee
 unfinished last repetition, see `apply_incomplete_repetition!`).
 """
 function finish!(r::Reconstruction; keep=(scan, i_rep) -> true)
-    end_repetition!(r, keep, true)
+    end_repetition!(r, keep)
     close(r.work)
     rethrow_cause(() -> wait(r.worker))
     correction = get(r.options, :frequency_drift_correction, nothing)
@@ -92,7 +92,7 @@ end
 
 # The end of the current repetition. A circle that does not state its TIs (older builds) is judged when its
 # repetition ends, by `acquired_TIs`; one that lacks ADCs is left out, as `apply_incomplete_repetition!` does.
-function end_repetition!(r::Reconstruction, keep=(scan, i_rep) -> true, last=false)
+function end_repetition!(r::Reconstruction, keep=(scan, i_rep) -> true)
     r.repetition > 0 || return
     acquired = Dict{Symbol,Dict{NTuple{2,Int},Int}}()
     density_weighted = get(r.options, :density_weighted, false)
@@ -107,31 +107,42 @@ function end_repetition!(r::Reconstruction, keep=(scan, i_rep) -> true, last=fal
             is_complete(readouts, info, get(get!(() -> acquired_TIs(info[:headers]), acquired, key[1]), key[3:4], 0)) &&
             (push!(r.taken, key); enqueue!(r, circle(info, readouts)))
     end
+    # the repetition a stop interrupted: its MRSI readouts are dropped (`apply_incomplete_repetition!`), its
+    # reference is kept if complete
+    stopped = haskey(r.info.scanInfos, :mrsi) && !keep(:mrsi, r.repetition) &&
+              !get(r.info[:mrsi].general, :ended_regularly, true)
+    dropped = Symbol[]
     for scan in (:reference, :mrsi)
         haskey(r.info.scanInfos, scan) && keep(scan, r.repetition) || continue
-        # the unfinished repetition of a stop is dropped as a whole, which the measurement info reports
-        last && !get(r.info[scan].general, :ended_regularly, true) && continue
-        report_circles(r, scan, density_weighted)
+        problems = lacking(r, scan, density_weighted)
+        isempty(problems) && continue
+        if stopped
+            push!(dropped, scan)
+            @warn "$scan repetition $(r.repetition): the measurement stopped in it, left out"
+        else
+            foreach(p -> incomplete!(r, "$scan repetition $(r.repetition): $p"), problems)
+        end
     end
     empty!(r.taken)
-    enqueue!(r, (r.repetition, keep))
+    enqueue!(r, (r.repetition, isempty(dropped) ? keep : (scan, i_rep) -> keep(scan, i_rep) && scan ∉ dropped))
 end
 
-# The circles of the repetition that hold readouts but not all ADCs, and those of the layout so far (`acquired_circles`)
-# that the repetition, where it holds the scan, did not acquire
-function report_circles(r::Reconstruction, scan, density_weighted)
+# What the repetition, where it holds the scan, lacks: circles that hold readouts but not all ADCs, and circles of the
+# layout so far (`acquired_circles`) it did not acquire
+function lacking(r::Reconstruction, scan, density_weighted)
     info = r.info[scan]
     headers = [h for h in info[:headers] if h[:REP] == r.repetition]
-    isempty(headers) && return
+    problems = String[]
+    isempty(headers) && return problems
     left_out = sort!(collect(setdiff(Set((scan, r.repetition, h.partition, h.circle) for h in headers), r.taken)))
-    isempty(left_out) || incomplete!(r, "$scan repetition $(r.repetition): $(length(left_out)) circles lack ADCs, " *
-                                        "left out (SEG/circle $(join(("$(k[3])/$(k[4])" for k in left_out), ", ")))")
-    density_weighted && return
+    isempty(left_out) || push!(problems, "$(length(left_out)) circles lack ADCs, left out " *
+                                         "(SEG/circle $(join(("$(k[3])/$(k[4])" for k in left_out), ", ")))")
+    density_weighted && return problems
     present = Set((part_from_one(h, info), h[:circle]) for h in headers)
     absent = ["SEG $(partition_label(p, info)): $(sort!([c for c in circles if (p, c) ∉ present]))"
               for (p, circles) in enumerate(acquired_circles(info)) if any(c -> (p, c) ∉ present, circles)]
-    isempty(absent) || incomplete!(r, "$scan repetition $(r.repetition): circles not acquired, continuing without them: " *
-                                      join(absent, "; "))
+    isempty(absent) || push!(problems, "circles not acquired, continuing without them: " * join(absent, "; "))
+    return problems
 end
 
 # Incomplete data: a warning, with `strict` an error
@@ -159,7 +170,7 @@ function is_complete(readouts, info, n_TI=first(readouts)[:n_TI])
     needed = adcs_needed(first(readouts), info, n_TI)
     return all(count(h -> h.TI == TI && h.average == average, readouts) >= needed for TI in 1:n_TI, average in 1:n_averages(info))
 end
-n_averages(info) = haskey(info, :n_averages) ? info[:n_averages] : 1
+n_averages(info) = haskey(info, :n_averages) ? max(info[:n_averages], 1) : 1
 
 # The work items in order: drift readouts, complete circles, repetition ends, newer states of the measurement and the
 # caller's functions, taken as they are ready and split at each repetition end, so one repetition's volumes are held at

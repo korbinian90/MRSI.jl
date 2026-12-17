@@ -160,8 +160,10 @@ function complete_scan_info!(info::ScanInfo; strict=false)
     individual[:n_averages] = max(n_averages(info), maximum(h -> h[:ave], individual[:headers]))
     type == :mrsi && check_stated_kspace_window(info; strict)
     # after the radii: an incomplete circle still tells its radius
+    last_rep = individual[:headers][end][:REP]
     type == :mrsi && append!(individual[:old_headers_applied], apply_incomplete_repetition!(info; strict))
-    individual[:n_rep] = individual[:headers][end][:REP]
+    # a last repetition without a complete circle keeps its place unless the measurement stopped in it
+    individual[:n_rep] = get(info.general, :ended_regularly, true) ? last_rep : individual[:headers][end][:REP]
     individual[:max_n_points_on_circle] = get_max_points_on_circle(info)
     return info
 end

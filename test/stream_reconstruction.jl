@@ -286,11 +286,18 @@ end
     @test [i for (key, i, _) in calls if key === :mrsi] == [1, 3]
     @test any(m -> occursin("mrsi: repetitions [2] have no complete circle, zero-filled", m), messages)
 
-    # a stop within the reference scan of a repetition drops it, also with strict
+    # a stop within the reference scan of a repetition drops all of it, also with strict
     rest = again.(readouts[length(runs(:noise))+1:end])
     stopped = vcat(readouts, rest[1:findfirst(r -> r.type === :reference, rest)])
     stop = merge(parameters, Dict(:ended_regularly => false))
-    @test length(quiet(() -> reconstruct_stream(IOBuffer(stream(stopped; parameters=stop)); strict=true))[:mrsi]) == 1
+    result, calls, messages = delivered(stream(stopped; parameters=stop); strict=true)
+    @test length(result[:mrsi]) == 1 && length(result[:reference]) == 1 && keys_of(calls) == per_repetition(1)
+    @test any(m -> occursin("reference repetition 2: the measurement stopped in it, left out", m), messages)
+
+    # a last repetition whose circles all lack ADCs keeps its place when the measurement ended regularly
+    short = vcat(readouts, filter(r -> !(r.type === :mrsi && r.adc == 1), rest))
+    streamed, batch = both(stream(short))
+    @test streamed == batch && length(batch[:mrsi]) == 2 && iszero(batch[:mrsi][2])
 
     # a circle one repetition lacks, which a later one holds: seen in a file
     absent = filter(r -> !(r.type === :mrsi && r.repetition == 1 && r.circle == 3), two_repetitions)

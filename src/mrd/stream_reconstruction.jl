@@ -26,7 +26,8 @@ function reconstruct_stream(io::IO; spill_file=tempname(), on_result=nothing, pr
                     (h.type in (:noise, :prescan) || !online) && return
                     flush(spill)
                     # its warnings come again with the info of the whole measurement
-                    info = quietly(() -> early_info(parameters, readouts; filename=spill_file, kw...))
+                    info = quietly(() -> early_info(parameters, filter(h -> expected(h, parameters), readouts);
+                                                    filename=spill_file, kw...))
                     r, setup = start_online(info; on_result, reference_pending=true, kw...)
                 end
                 h.type in (:noise, :prescan) && return # late: not used, as `measurement_info` warns
@@ -72,7 +73,7 @@ expected(h, parameters) = !(h.type in (:mrsi, :reference) && h.average > max(get
 function so_far(info, parameters, readouts)
     scans = copy(info.scanInfos)
     for type in (:mrsi, :reference, :freqdrift)
-        any(r -> r.type === type, readouts) || continue
+        any(r -> r.type === type && expected(r, parameters), readouts) || continue
         haskey(info.scanInfos, type) ||
             (scans[type] = scan_info(info[:mrsi].general, parameters, type, filter(h -> expected(h, parameters), readouts)); continue)
         # the scan as the setup left it (such as a stated n_fid), with the headers so far; its layout is reported once
