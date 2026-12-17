@@ -495,6 +495,7 @@ function reconstruct_deuterium(scan_info::MeasurementInfo;
     finally
         stop!(r)
     end
+    isempty(results) && error("No circle holds the ADCs of its $(main_scan[:n_fid]) FID points")
     csi_list = [results[i][:mrsi] for i in sort!(collect(keys(results)))]
 
     # denoise the acquired FIDs, before any spectral zero fill

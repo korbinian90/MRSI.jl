@@ -65,13 +65,15 @@ end
     larmor = parameters[:larmor_frequency] + 1000
     @test ==(both(bytes; larmor_frequency=larmor)...)
 
-    # the first repetition is delivered before the stream ends
+    # the first repetition is delivered once the first readout of the second has arrived
     pipe, spill, first_delivered = Base.BufferStream(), tempname(), Threads.Atomic{Bool}(false)
-    write(pipe, bytes[1:end-2]) # all but the close message
+    # the stream up to that readout: as long as the stream of those readouts, without its close message
+    head = bytes[1:length(stream(two_repetitions[1:findfirst(r -> r.repetition == 2, two_repetitions)]))-2]
+    write(pipe, head)
     on_result(key, i, _) = (key, i) == (:mrsi, 1) && (first_delivered[] = true)
     task = Threads.@spawn with_logger(() -> reconstruct_stream(pipe; spill_file=spill, on_result), NullLogger())
     @test timedwait(() -> first_delivered[], 300) === :ok
-    write(pipe, bytes[end-1:end])
+    write(pipe, bytes[length(head)+1:end])
     close(pipe)
     @test fetch(task) == streamed
     @test !isfile(spill)
@@ -95,6 +97,17 @@ end
     @test streamed == both(bytes)[2]
     @test any(contains("arrived after repetition 2 began: left out"), messages)
     @test keys_of(calls) == per_repetition(2)
+end
+
+@testitem "stream reconstruction: with online=false all of it is reconstructed at the end" setup = [StreamVariants] begin
+    @test ==(both(stream(two_repetitions); online=false)...)
+end
+
+@testitem "stream reconstruction: an average the protocol does not state is an error" setup = [StreamVariants] begin
+    i = runs(:mrsi)[1]
+    averaged = [j == i ? MRSI.Readout(; (f => getfield(r, f) for f in fieldnames(MRSI.Readout) if f !== :average)..., average=2) : r
+                for (j, r) in pairs(readouts)]
+    @test_throws r"is average 2, the protocol states 1" with_logger(() -> reconstruct_stream(IOBuffer(stream(averaged))), NullLogger())
 end
 
 @testitem "stream reconstruction: an error of on_result ends the reconstruction" setup = [StreamVariants] begin
@@ -182,6 +195,10 @@ end
     @test streamed == with_logger(() -> reconstruct_online(MRSI.read_mrd(IOBuffer(bytes))), NullLogger())
     @test count(startswith("prescan left out"), logged(messages)) == 1
     @test !haskey(streamed, :prescan)
+
+    # without a reference scan the prescan is the coil reference, brought onto the circles of the whole MRSI scan
+    no_reference = filter(r -> r.type !== :reference, vcat(noise, prescan, two_repetitions[length(noise)+1:end]))
+    @test ==(both(stream(no_reference; parameters=merge(parameters, prescan_parameters)))...)
 end
 
 @testitem "stream reconstruction: the provenance has no input file and no replay, as for a stream in memory" setup = [StreamVariants] begin

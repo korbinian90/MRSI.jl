@@ -5,31 +5,35 @@ Reconstruct an MRD stream (docs/acquisition_schema.md) while it arrives, with th
 return what `reconstruct_online(read_mrd(io; kw...); kw...)` returns: both feed the same readouts to one
 `Reconstruction`. `on_result(key, i, value)` gets each value of the result once it is final: the prescan images at the
 first readout after the noise and prescan readouts, each repetition when the next one begins, the last at the end.
-The samples are kept in `spill_file`, which is removed at the end.
+The samples are kept in `spill_file`, which is removed at the end. With `online=false` the radii come from the headers
+of the whole measurement, so all of it is reconstructed at the end.
 """
 function reconstruct_stream(io::IO; spill_file=tempname(), on_result=nothing, provenance=nothing, hash_input=false, kw...)
-    r, setup, info = nothing, nothing, nothing
+    r, setup = nothing, nothing
+    online = first(renamed_options(get(kw, :online, true), kw))
     try
         parameters, readouts = open(spill_file, "w+") do spill
             read_stream(io; spill, on_readout=function (readouts, _, parameters)
                 h = readouts[end]
                 if isnothing(r)
-                    h.type in (:noise, :prescan) && return
+                    (h.type in (:noise, :prescan) || !online) && return
                     flush(spill)
                     # its warnings come again with the info of the whole measurement
                     info = quietly(() -> early_info(parameters, readouts; filename=spill_file, kw...))
                     r, setup = start_online(info; on_result, reference_pending=true, kw...)
                 end
-                # the first readout of a scan
-                haskey(info.scanInfos, h.type) ||
-                    (info.scanInfos[h.type] = scan_info(info[:mrsi].general, parameters, h.type, Readout[]))
+                h.type in (:noise, :prescan) && return # late: not used, as `measurement_info` warns
                 flush(spill) # the work reads the samples
+                # the first readout of a scan or a repetition: the repetitions before it are complete
+                haskey(r.info.scanInfos, h.type) && h.repetition <= r.repetition ||
+                    update!(r, so_far(r.info, parameters, readouts))
                 push!(r, h)
             end)
         end
         final = measurement_info(parameters, readouts; filename=spill_file, kw...)
         quietly(() -> override_larmor_frequency!(final, get(kw, :larmor_frequency, nothing)))
         isnothing(r) && return reconstruct_online(final; provenance, hash_input, kw...)
+        update!(r, final)
         return finish_online!(r, setup, final; provenance, hash_input)
     finally
         isnothing(r) || stop!(r)
@@ -46,6 +50,15 @@ function early_info(parameters, readouts; filename, gyromagnetic_ratio=nothing, 
         type in (:noise, :prescan) && complete_scan_info!(scans[type]; strict)
     end
     return measurement_info_from(general, scans; strict)
+end
+
+# The measurement as far as it arrived, on the parameters of the setup: a new info, as the work may read the one before
+function so_far(info, parameters, readouts)
+    scans = copy(info.scanInfos)
+    for type in (:mrsi, :reference, :freqdrift)
+        any(r -> r.type === type, readouts) && (scans[type] = scan_info(info[:mrsi].general, parameters, type, readouts))
+    end
+    return MeasurementInfo(scans)
 end
 
 quietly(f) = Base.CoreLogging.with_logger(f, Base.CoreLogging.NullLogger())

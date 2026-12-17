@@ -6,7 +6,7 @@ using TestItemRunner
     @test size(image) == (16, 16, 1, 144)
 end
 
-@testitem "ADCs past those a circle needs are not read" begin
+@testitem "ADCs past those a circle needs do not change it" begin
     using MRSITwix
     filename = "$(@__DIR__)/data/test.dat"
     parameters, readouts = MRSITwix.read_measurement(filename)

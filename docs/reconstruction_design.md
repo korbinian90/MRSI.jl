@@ -34,12 +34,19 @@ did not.
 | Event | Step (existing function) |
 |---|---|
 | drift readout | its estimate; each ADC takes the drift readouts before it (`get_frequency_drift_for_adc`) |
-| a circle of the MRSI or reference scan holds all its ADCs | per-circle step (`reconstruct(::Circle)`), added into its repetition's volume, by partition or, density weighted, by kz |
+| a circle of the MRSI or reference scan holds all its ADCs | per-circle step (`reconstruct(::Circle)`), added into its repetition's volume, by partition or, density weighted, by kz; with drift correction, the circles wait for the first drift readout (or their repetition's end), so all of them take the drift as in a file |
 | first readout of the next repetition | transform along z (FFT, or the non-uniform DFT when density weighted), coil combination, zero fill; the values go to `on_result` |
 | `finish!` | the last repetition by the rule of `apply_incomplete_repetition!` (kept, zero-filled or dropped), steps over all repetitions (denoising), provenance |
 
 The transforms run in a worker task, so reading never waits for them. Circles of an older build without TI counts
-cannot tell when they are complete; they are transformed at the end of their repetition.
+cannot tell when they are complete; they are judged at the end of their repetition. ADCs past those a circle needs
+are not read, and an average the protocol does not state is an error.
+
+The core and its caller share no state that changes: a stream's measurement grows as it arrives, so its caller makes
+a new measurement info at the first readout of a scan or a repetition (headers so far, the setup's parameters) and
+hands it to the core (`update!`), which passes it to the worker in order with the circles. The tail of a repetition
+thus sees all circles before it, as the coil reference from the prescan needs. With `online=false` the radii come from
+the headers of the whole measurement, so a stream is then reconstructed at its end.
 
 4. **Callers** are loops around the core:
    - `reconstruct_online(info)`: setup, `push!` of every readout of the file, `finish!`;
