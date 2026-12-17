@@ -55,15 +55,22 @@ end
             uuid = "$uuid"
             git-tree-sha1 = "$tree"
             """)
+        developed = joinpath(mkpath(joinpath(dir, "dev")), "Project.toml")
+        write(developed, "")
+        write(joinpath(dir, "dev", "Manifest.toml"), """
+            manifest_format = "2.0"
+            [[deps.MRSI]]
+            uuid = "$uuid"
+            path = "MRSI"
+            """)
         copy_at(path) = (mkpath(path); cp(joinpath(MRSI.PKG_ROOT, "Project.toml"), joinpath(path, "Project.toml")); path)
-        installed(n) = copy_at(joinpath(dir, "depot", "packages", "MRSI", Base.version_slug(uuid, Base.SHA1(tree), n)))
         tree_of(root, projects=[project]) = MRSI.installed_tree_hash(root; projects, depots=[joinpath(dir, "depot")])
-        copy5, copy4 = installed(5), installed(4)
-        @test tree_of(copy5) == tree
-        @test tree_of(copy4) == tree   # an older depot
-        # a directory of that name outside the depot, or an environment without a manifest
+        installed = copy_at(joinpath(dir, "depot", "packages", "MRSI", Base.version_slug(uuid, Base.SHA1(tree))))
+        @test tree_of(installed) == tree
+        @test tree_of(installed, [joinpath(dir, "Project.toml"), project]) == tree   # past an environment without a manifest
+        # a directory of that name outside the depot; a developed MRSI earlier on the load path
         @test isnothing(tree_of(copy_at(joinpath(dir, "checkout", Base.version_slug(uuid, Base.SHA1(tree))))))
-        @test isnothing(tree_of(copy5, [joinpath(dir, "Project.toml")]))
+        @test isnothing(tree_of(installed, [developed, project]))
     end
 
     # every citation carries a resolvable-looking DOI and a non-empty reference

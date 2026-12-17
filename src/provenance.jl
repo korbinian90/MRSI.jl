@@ -145,16 +145,18 @@ end
 Tree hash of an installed copy of the package (one without a git checkout), or `nothing`: the tree a manifest of the
 load path names, if the copy is the one a depot keeps for that tree.
 """
-function installed_tree_hash(root=PKG_ROOT; projects=Base.load_path(), depots=DEPOT_PATH)
+function installed_tree_hash(root=PKG_ROOT; projects=nothing, depots=DEPOT_PATH)
     try
         uuid = Base.UUID(TOML.parsefile(joinpath(root, "Project.toml"))["uuid"])
-        for project in projects, entry in get(something(manifest_entries(project), Dict()), "MRSI", [])
-            tree = get(entry, "git-tree-sha1", nothing)
-            (get(entry, "uuid", nothing) == string(uuid) && !isnothing(tree)) || continue
-            # packages/MRSI/<slug of the tree> in a depot, four letters in older depots
-            copies = [joinpath(depot, "packages", "MRSI", Base.version_slug(uuid, Base.SHA1(tree), n))
-                      for depot in depots for n in (5, 4)]
-            any(copy -> isdir(copy) && samefile(copy, root), copies) && return tree
+        for project in something(projects, Base.load_path())
+            entries = filter(e -> tryparse(Base.UUID, get(e, "uuid", "")) == uuid,
+                             get(something(manifest_entries(project), Dict()), "MRSI", []))
+            isempty(entries) && continue
+            # the first environment that has MRSI is the one it is loaded from, a developed path has no tree
+            tree = get(first(entries), "git-tree-sha1", nothing)
+            isnothing(tree) && return nothing
+            copies = [joinpath(depot, "packages", "MRSI", Base.version_slug(uuid, Base.SHA1(tree))) for depot in depots]
+            return any(copy -> isdir(copy) && samefile(copy, root), copies) ? tree : nothing
         end
     catch
     end
