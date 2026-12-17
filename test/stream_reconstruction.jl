@@ -238,3 +238,22 @@ end
     end
     @test !occursin(basename(spill), streamed)
 end
+
+@testitem "online reconstruction: circles without TI counts are summed by partition and circle" begin
+    using MRSITwix
+    file = joinpath(pkgdir(MRSI), "test", "data", "test.dat")
+    parameters, readouts = MRSITwix.read_measurement(file)
+    fields(r) = Dict(f => getfield(r, f) for f in fieldnames(MRSI.Readout))
+    # an older build states no TIs, so its circles are judged at the end of the repetition
+    unstated = [MRSI.Readout(; merge(fields(r), Dict(:n_TI => 0))...) for r in readouts]
+    imaging = findall(r -> r.type in (:mrsi, :reference), unstated)
+    reversed = sort(imaging; by=i -> (unstated[i].repetition, unstated[i].partition, -unstated[i].circle, unstated[i].order))
+    acquired = copy(unstated)
+    for (i, order) in zip(reversed, sort([unstated[i].order for i in imaging]))
+        acquired[i] = MRSI.Readout(; merge(fields(unstated[i]), Dict(:order => order))...)
+    end
+    online(readouts) = reconstruct_online(MRSI.measurement_info(parameters, readouts; filename=file))
+    # the file acquires each partition's circles in order, so all three sum alike
+    @test online(unstated) == online(readouts)
+    @test online(acquired) == online(unstated)
+end

@@ -74,6 +74,7 @@ The two entry points differ today only in defaults. Each becomes one rule:
 
 The core adds the circles of a repetition in the order they arrive; the batch adds them sorted by partition and
 circle. Where the scanner acquires in that order, the results are bit-identical; otherwise sums differ in rounding.
+Circles judged at the end of their repetition (no TI counts) are taken in that sorted order.
 The check: every corpus file reconstructed before and after in `ComplexF64`, maximum relative difference reported per
 output (expected at the level of the floating-point rounding), and stream against file bit-identical.
 
@@ -86,5 +87,8 @@ output (expected at the level of the floating-point rounding), and stream agains
    defaults, so its output stays), one provenance record; the 2H route of MRSIdeepFIRE moves to `reconstruct_online`.
    The z transform is decided by the volume (`reconstruct(::ScanInfo)`: the DFT over the measured kz for a
    density-weighted one), so every caller of the core takes density-weighted scans.
-3. The other entry points (`reconstruct`, `reconstruct_like_MATLAB_full`, `reconstruct_uncombined`) on the core; the
-   batch loops removed. `online=false` reads the radii from the headers of the whole file, so it stays offline.
+3. The other entry points (`reconstruct`, `reconstruct_like_MATLAB_full`, `reconstruct_uncombined`) keep their loops
+   over the circles of a whole file (`sort_into_circles`), with the per-circle step and the repetition tail
+   (`reconstruct_repetition`) shared with the core. They follow the file's rules, which see all its headers
+   (`apply_incomplete_repetition!`): pushing a file's readouts into the core would apply a stream's rules and change
+   their output on incomplete files, for no gain.
