@@ -344,20 +344,17 @@ function finish_online!(r::Reconstruction, setup, scan_info::MeasurementInfo; pr
     # The reference scan is optional, so both keys stay absent without one.
     haskey(scan_info, :reference) || @warn "No reference scan in this measurement: no reference scan is returned"
     for key in (:reference_uncombined, :reference, :mrsi)
-        reps = sort!([i for (i, entries) in results if haskey(entries, key)])
-        isempty(reps) && continue
-        # a repetition without a complete circle keeps its place, zero-filled
-        absent = setdiff(1:last(reps), reps)
-        isempty(absent) || incomplete!(r, "$key: repetitions $absent have no complete circle, zero-filled")
-        reco_scans[key] = [i in reps ? results[i][key] : zeros(eltype(results[last(reps)][key]), size(results[last(reps)][key]))
-                           for i in 1:last(reps)]
+        values = [results[i][key] for i in sort!(collect(keys(results))) if haskey(results[i], key)]
+        isempty(values) || (reco_scans[key] = values)
     end
     haskey(reco_scans, :mrsi) || error("No MRSI circle holds the ADCs of its $(scan_info[:mrsi][:n_fid]) FID points")
+    reps = sort!([i for (i, entries) in results if haskey(entries, :mrsi)])
+    absent = setdiff(1:scan_info[:mrsi][:n_rep], reps)
+    isempty(absent) || incomplete!(r, "mrsi: repetitions $absent have no complete circle, zero-filled")
 
     (; online, kw, prescan_options, computed, explicit, denoise) = setup
     denoise_record = nothing
     if denoise !== false
-        reps = sort!([i for (i, entries) in results if haskey(entries, :mrsi)])
         mrsi = denoise_reconstruction(reco_scans[:mrsi], denoise)
         # the tensor modes are those of the denoised FIDs, not of the zero-filled output
         isnothing(provenance) || (denoise_record = denoise_provenance(mrsi, denoise))
@@ -365,6 +362,8 @@ function finish_online!(r::Reconstruction, setup, scan_info::MeasurementInfo; pr
         reco_scans[:mrsi] = mrsi
         isnothing(setup.on_result) || foreach(((i, csi),) -> setup.on_result(:mrsi, i, csi), zip(reps, mrsi))
     end
+    # a repetition without a complete circle keeps its place
+    isempty(absent) || (reco_scans[:mrsi] = with_absent(reco_scans[:mrsi], reps, scan_info[:mrsi][:n_rep]))
 
     if !isnothing(provenance)
         # kw has already been through handle_prescans, so drop the two entries that
@@ -380,6 +379,13 @@ function finish_online!(r::Reconstruction, setup, scan_info::MeasurementInfo; pr
     end
 
     return reco_scans
+end
+
+# The values of repetitions 1:n from those of `reps`, the others an all-zero view that holds no memory
+function with_absent(values, reps, n)
+    v = first(values)
+    zero_volume = PaddedView(zero(eltype(v)), Array{eltype(v)}(undef, ntuple(_ -> 0, ndims(v))), size(v))
+    return [i in reps ? values[searchsortedfirst(reps, i)] : zero_volume for i in 1:n]
 end
 
 # The values of one repetition from its volumes: the reference scan's, uncombined and combined, and the MRSI scan's

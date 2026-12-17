@@ -13,7 +13,7 @@ mutable struct Reconstruction
     const tail::Function
     const on_result::Any
     const open::Dict{Tuple{Symbol,Int,Int,Int},Vector{Readout}}  # circles still arriving: (scan, repetition, partition, circle)
-    const unexpected::Dict{Symbol,Int}  # readouts of the repetition with averages the protocol does not state
+    const taken::Set{Tuple{Symbol,Int,Int,Int}}  # circles of the current repetition given to the work
     const work::Channel{Any}
     worker::Union{Task,Nothing}
     repetition::Int
@@ -27,7 +27,7 @@ mutable struct Reconstruction
 end
 
 function Reconstruction(info::MeasurementInfo, options, tail; on_result=nothing)
-    r = Reconstruction(info, Dict{Symbol,Any}(options), tail, on_result, Dict(), Dict(), Channel{Any}(Inf), nothing, 0,
+    r = Reconstruction(info, Dict{Symbol,Any}(options), tail, on_result, Dict(), Set(), Channel{Any}(Inf), nothing, 0,
                        Dict(), Dict(), Readout[], [], nothing, Circle[])
     r.worker = Threads.@spawn work!(r, info)
     bind(r.work, r.worker)
@@ -47,14 +47,15 @@ function Base.push!(r::Reconstruction, h::Readout)
         h.repetition > r.repetition && end_repetition!(r)
         r.repetition = h.repetition
         info = r.info[h.type]
-        # a file states the averages it holds (`complete_scan_info!`); a stream's protocol does not expect this one
-        h.average > n_averages(info) && (r.unexpected[h.type] = get(r.unexpected, h.type, 0) + 1; return r)
+        # a file states the averages it holds (`complete_scan_info!`), a stream leaves out the others
+        h.average > n_averages(info) &&
+            error("$(h.type) readout $(h.order) is average $(h.average), the protocol states $(n_averages(info))")
         key = (h.type, h.repetition, h.partition, h.circle)
         # ADCs past those a circle needs (by its first readout) are not read, as in the batch reconstruction
         f = first(get(r.open, key, [h]))
         f.n_TI > 0 && h.adc > adcs_needed(f, info, f.n_TI) && return r
         readouts = push!(get!(r.open, key, Readout[]), h)
-        is_complete(readouts, info) && enqueue!(r, circle(info, pop!(r.open, key)))
+        is_complete(readouts, info) && (push!(r.taken, key); enqueue!(r, circle(info, pop!(r.open, key))))
     end
     return r
 end
@@ -72,7 +73,7 @@ The values of every repetition, after the last one is made from the volumes `kee
 unfinished last repetition, see `apply_incomplete_repetition!`).
 """
 function finish!(r::Reconstruction; keep=(scan, i_rep) -> true)
-    end_repetition!(r, keep)
+    end_repetition!(r, keep, true)
     close(r.work)
     rethrow_cause(() -> wait(r.worker))
     correction = get(r.options, :frequency_drift_correction, nothing)
@@ -91,10 +92,9 @@ end
 
 # The end of the current repetition. A circle that does not state its TIs (older builds) is judged when its
 # repetition ends, by `acquired_TIs`; one that lacks ADCs is left out, as `apply_incomplete_repetition!` does.
-function end_repetition!(r::Reconstruction, keep=(scan, i_rep) -> true)
+function end_repetition!(r::Reconstruction, keep=(scan, i_rep) -> true, last=false)
     r.repetition > 0 || return
     acquired = Dict{Symbol,Dict{NTuple{2,Int},Int}}()
-    left_out = Dict{Symbol,Vector{String}}()
     density_weighted = get(r.options, :density_weighted, false)
     # by partition (density weighted: measured kz) and circle, the order in which the file loops sum circles
     position(key) = density_weighted ? read_z_density_weighted(first(r.open[key])) : key[3]
@@ -103,27 +103,31 @@ function end_repetition!(r::Reconstruction, keep=(scan, i_rep) -> true)
         readouts = pop!(r.open, key)
         info = r.info[key[1]]
         # one with stated TIs was taken when its last ADC arrived
-        complete = first(readouts)[:n_TI] == 0 &&
-                   is_complete(readouts, info, get(get!(() -> acquired_TIs(info[:headers]), acquired, key[1]), key[3:4], 0))
-        complete ? enqueue!(r, circle(info, readouts)) : push!(get!(left_out, key[1], String[]), "$(key[3])/$(key[4])")
+        first(readouts)[:n_TI] == 0 &&
+            is_complete(readouts, info, get(get!(() -> acquired_TIs(info[:headers]), acquired, key[1]), key[3:4], 0)) &&
+            (push!(r.taken, key); enqueue!(r, circle(info, readouts)))
     end
-    # a repetition the end drops (a stop) is not reported circle by circle
     for scan in (:reference, :mrsi)
-        n = pop!(r.unexpected, scan, 0)
         haskey(r.info.scanInfos, scan) && keep(scan, r.repetition) || continue
-        n > 0 && incomplete!(r, "$scan repetition $(r.repetition): $n readouts of averages the protocol does not state, left out")
-        haskey(left_out, scan) && incomplete!(r, "$scan repetition $(r.repetition): $(length(left_out[scan])) circles " *
-                                                 "lack ADCs, left out (SEG/circle $(join(left_out[scan], ", ")))")
-        density_weighted || report_absent_circles(r, scan)
+        # the unfinished repetition of a stop is dropped as a whole, which the measurement info reports
+        last && !get(r.info[scan].general, :ended_regularly, true) && continue
+        report_circles(r, scan, density_weighted)
     end
+    empty!(r.taken)
     enqueue!(r, (r.repetition, keep))
 end
 
-# Circles of the layout so far (`acquired_circles`) that the repetition, where it holds the scan, did not acquire
-function report_absent_circles(r::Reconstruction, scan)
+# The circles of the repetition that hold readouts but not all ADCs, and those of the layout so far (`acquired_circles`)
+# that the repetition, where it holds the scan, did not acquire
+function report_circles(r::Reconstruction, scan, density_weighted)
     info = r.info[scan]
-    present = Set((part_from_one(h, info), h[:circle]) for h in info[:headers] if h[:REP] == r.repetition)
-    isempty(present) && return
+    headers = [h for h in info[:headers] if h[:REP] == r.repetition]
+    isempty(headers) && return
+    left_out = sort!(collect(setdiff(Set((scan, r.repetition, h.partition, h.circle) for h in headers), r.taken)))
+    isempty(left_out) || incomplete!(r, "$scan repetition $(r.repetition): $(length(left_out)) circles lack ADCs, " *
+                                        "left out (SEG/circle $(join(("$(k[3])/$(k[4])" for k in left_out), ", ")))")
+    density_weighted && return
+    present = Set((part_from_one(h, info), h[:circle]) for h in headers)
     absent = ["SEG $(partition_label(p, info)): $(sort!([c for c in circles if (p, c) ∉ present]))"
               for (p, circles) in enumerate(acquired_circles(info)) if any(c -> (p, c) ∉ present, circles)]
     isempty(absent) || incomplete!(r, "$scan repetition $(r.repetition): circles not acquired, continuing without them: " *

@@ -263,23 +263,34 @@ end
     gap = info(filter(r -> !(r.type === :reference && r.circle == c && r.TI == 2), readouts))
     @test_logs (:warn, r"reference repetition 1: 1 circles lack ADCs, left out \(SEG/circle 0/\d\)") match_mode=:any reconstruct_online(gap)
     @test_throws ErrorException quiet(() -> reconstruct_online(gap; strict=true))
+    # also when every readout it holds is past the ADCs it needs
+    @test_logs (:warn, r"reference repetition 1: 1 circles lack ADCs") match_mode=:any reconstruct_online(
+        info(filter(r -> !(r.type === :reference && r.circle == c && r.adc == 1), readouts)))
 
-    # a file holds the averages it acquired, a stream's protocol does not expect them
-    second = [with(r; average=2, order=r.order + 10^6) for r in readouts if r.type === :mrsi]
-    doubled = vcat(readouts, second)
-    @test info(doubled)[:mrsi][:n_averages] == 2
-    @test quiet(() -> reconstruct_online(info(doubled)))[:mrsi] == whole[:mrsi]   # the mean of two equal averages
-    result, _, messages = delivered(stream(doubled))
+    # a file holds the averages it acquired; a stream leaves out those its protocol does not state
+    second = [with(r; average=2, order=r.order + 10^6, data=2 .* open(io -> MRSI.read_samples(io, r), file))
+              for r in readouts if r.type === :mrsi]
+    bytes = stream(vcat(readouts, second))
+    @test MRSI.read_mrd(IOBuffer(bytes))[:mrsi][:n_averages] == 2
+    @test quiet(() -> reconstruct_online(MRSI.read_mrd(IOBuffer(bytes))))[:mrsi] != whole[:mrsi]
+    result, _, messages = delivered(bytes)
     @test result[:mrsi] == whole[:mrsi]
-    @test any(m -> occursin("mrsi repetition 1: 96 readouts of averages the protocol does not state, left out", m), messages)
-    @test_throws r"96 readouts of averages the protocol does not state" quiet(() -> reconstruct_stream(IOBuffer(stream(doubled)); strict=true))
+    @test any(m -> occursin("mrsi: 96 readouts of averages the protocol does not state, left out", m), messages)
+    @test_throws r"96 readouts of averages the protocol does not state" quiet(() -> reconstruct_stream(IOBuffer(bytes); strict=true))
 
-    # a repetition without readouts keeps its place, zero-filled
+    # a repetition without readouts keeps its place, zero-filled, and is not delivered
     third = vcat(readouts, again.(readouts[length(runs(:noise))+1:end], 3))
     streamed, batch = both(stream(third))
     @test streamed == batch && length(batch[:mrsi]) == 3 && iszero(batch[:mrsi][2])
-    _, _, messages = delivered(stream(third))
+    _, calls, messages = delivered(stream(third))
+    @test [i for (key, i, _) in calls if key === :mrsi] == [1, 3]
     @test any(m -> occursin("mrsi: repetitions [2] have no complete circle, zero-filled", m), messages)
+
+    # a stop within the reference scan of a repetition drops it, also with strict
+    rest = again.(readouts[length(runs(:noise))+1:end])
+    stopped = vcat(readouts, rest[1:findfirst(r -> r.type === :reference, rest)])
+    stop = merge(parameters, Dict(:ended_regularly => false))
+    @test length(quiet(() -> reconstruct_stream(IOBuffer(stream(stopped; parameters=stop)); strict=true))[:mrsi]) == 1
 
     # a circle one repetition lacks, which a later one holds: seen in a file
     absent = filter(r -> !(r.type === :mrsi && r.repetition == 1 && r.circle == 3), two_repetitions)
