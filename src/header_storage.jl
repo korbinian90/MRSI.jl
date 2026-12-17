@@ -28,7 +28,7 @@ partition_label(part, info) = part - info[:n_part] ÷ 2 - 1
 
 # Once per scan: a scan is sorted per repetition, for the coil compression and for each reconstruction
 function report_circle_layout!(info)
-    get(info.individual, :circle_layout_reported, false) && return nothing
+    Threads.atomic_xchg!(info.layout_reported, true) && return nothing
     circles = acquired_circles(info)
     type = first(info[:headers]).type
     segs = "SEG $(partition_label(1, info)) to $(partition_label(info[:n_part], info))"
@@ -42,7 +42,6 @@ function report_circle_layout!(info)
     counts == spherical || all(==(cylindrical), counts) ||
         @warn "$type: circles per partition $counts match neither the spherical layout $spherical " *
               "nor the cylindrical layout of $cylindrical per partition, continuing with the acquired circles"
-    info.individual[:circle_layout_reported] = true
     return nothing
 end
 

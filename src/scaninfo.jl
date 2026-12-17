@@ -42,7 +42,10 @@ Base.setindex!(info::MeasurementInfo, value, key::Symbol) = first(info.scanInfos
 struct ScanInfo
     general
     individual
+    # outside the dictionaries, which another thread may read meanwhile
+    layout_reported::Threads.Atomic{Bool}
 end
+ScanInfo(general, individual) = ScanInfo(general, individual, Threads.Atomic{Bool}(false))
 function Base.getindex(info::ScanInfo, key::Symbol)
     # First look if key is in individual, then in general
     if haskey(info.individual, key)

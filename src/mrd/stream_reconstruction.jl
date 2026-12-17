@@ -31,8 +31,8 @@ function reconstruct_stream(io::IO; spill_file=tempname(), on_result=nothing, pr
             end)
         end
         final = measurement_info(parameters, readouts; filename=spill_file, kw...)
+        isnothing(r) && return reconstruct_online(final; on_result, provenance, hash_input, kw...)
         quietly(() -> override_larmor_frequency!(final, get(kw, :larmor_frequency, nothing)))
-        isnothing(r) && return reconstruct_online(final; provenance, hash_input, kw...)
         update!(r, final)
         return finish_online!(r, setup, final; provenance, hash_input)
     finally
@@ -56,7 +56,10 @@ end
 function so_far(info, parameters, readouts)
     scans = copy(info.scanInfos)
     for type in (:mrsi, :reference, :freqdrift)
-        any(r -> r.type === type, readouts) && (scans[type] = scan_info(info[:mrsi].general, parameters, type, readouts))
+        any(r -> r.type === type, readouts) || continue
+        scan = scan_info(info[:mrsi].general, parameters, type, readouts)
+        # the layout of a scan is reported once
+        scans[type] = haskey(info.scanInfos, type) ? ScanInfo(scan.general, scan.individual, info[type].layout_reported) : scan
     end
     return MeasurementInfo(scans)
 end

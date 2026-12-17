@@ -100,7 +100,10 @@ end
 end
 
 @testitem "stream reconstruction: with online=false all of it is reconstructed at the end" setup = [StreamVariants] begin
-    @test ==(both(stream(two_repetitions); online=false)...)
+    bytes = stream(two_repetitions)
+    @test ==(both(bytes; online=false)...)
+    streamed, calls = delivered(bytes; online=false)
+    @test keys_of(calls) == per_repetition(2) && all(value === streamed[key][i] for (key, i, value) in calls)
 end
 
 @testitem "stream reconstruction: an average the protocol does not state is an error" setup = [StreamVariants] begin
@@ -149,14 +152,16 @@ end
     drift(i) = MRSI.Readout(; type=:freqdrift, n_samples=50, n_channels=readouts[1].n_channels,
                             data=repeat(ComplexF32.(cis.(2pi * (10 + 3i) .* (0:49) .* dwell ./ 1e9)), 1, readouts[1].n_channels))
     # one drift readout before each group of reference readouts and MRSI circle, as the sequence acquires them
-    function with_drift(before)
+    function drifted(before)
         out = MRSI.Readout[]
         for (i, r) in pairs(readouts)
             before(r, i) && push!(out, drift(length(out)))
             push!(out, r)
         end
-        return stream(out; parameters=merge(parameters, Dict(:freqdrift_dwelltime => dwell)))
+        return out
     end
+    drift_parameters = merge(parameters, Dict(:freqdrift_dwelltime => dwell))
+    with_drift(before) = stream(drifted(before); parameters=drift_parameters)
     bytes = with_drift((r, i) -> r.type === :reference && readouts[i-1].type !== :reference)
     for correction in (:per_circle, :per_TI)
         streamed, batch = both(bytes; frequency_drift_correction=correction)
@@ -167,6 +172,17 @@ end
     given = (:per_TI, MRSI.FrequencyDrift([1], [50.0]))
     @test both(bytes; frequency_drift_correction=:per_circle, frequency_drift=given) ==
           both(bytes; frequency_drift_correction=:per_circle)
+    # the circles before the first drift readout wait for it, also when the stream pauses before it
+    out = drifted((r, i) -> r.type === :reference && readouts[i-1].type !== :reference)
+    head = bytes[1:length(stream(out[1:findfirst(r -> r.type === :freqdrift, out)-1]; parameters=drift_parameters))-2]
+    pipe = Base.BufferStream()
+    write(pipe, head)
+    task = Threads.@spawn with_logger(() -> reconstruct_stream(pipe; frequency_drift_correction=:per_circle,
+                                                               frequency_drift=given), NullLogger())
+    sleep(2)
+    write(pipe, bytes[length(head)+1:end])
+    close(pipe)
+    @test fetch(task) == both(bytes; frequency_drift_correction=:per_circle)[2]
     streamed, batch = both(bytes; frequency_drift_correction=nothing, frequency_drift=given)
     @test streamed == batch
     @test streamed[:mrsi] != both(bytes; frequency_drift_correction=nothing)[1][:mrsi]
