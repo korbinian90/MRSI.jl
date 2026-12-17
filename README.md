@@ -32,7 +32,8 @@ DAT files need the adapter package MRSITwix from the same repository, added afte
 julia> import Pkg; Pkg.add(url="https://github.com/korbinian90/MRSI.jl", subdir="lib/MRSITwix")
 ```
 
-There is no release yet, so this tracks the `main` branch; `pkg> update MRSI` moves to its newest commit.
+There is no release yet, so this tracks the `main` branch; `pkg> update MRSI MRSITwix` moves both to its newest
+commit. [NEWS.md](NEWS.md) lists the changes that need edits to existing scripts.
 
 ## Quick start
 
