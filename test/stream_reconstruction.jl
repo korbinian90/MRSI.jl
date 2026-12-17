@@ -23,62 +23,112 @@ using TestItemRunner
     Logging.handle_message(m::Messages, level, message, args...; kwargs...) = lock(() -> push!(m.list, string(message)), m.lock)
     logged(m::Messages) = lock(() -> copy(m.list), m.lock)
 
-    # The stream reconstruction and its batch reconstruction, and what the stream reconstruction did while the
-    # stream arrived (its debug message)
+    # The stream reconstruction and the reconstruction of its file
     function both(bytes; kw...)
-        messages = Messages()
-        streamed = with_logger(() -> reconstruct_stream(IOBuffer(bytes); kw...), messages)
-        early = only(m for m in logged(messages) if startswith(m, "Stream reconstruction: done"))
+        streamed = with_logger(() -> reconstruct_stream(IOBuffer(bytes); kw...), NullLogger())
         batch = with_logger(() -> reconstruct_online(MRSI.read_mrd(IOBuffer(bytes); kw...); kw...), NullLogger())
-        return streamed, batch, early
+        return streamed, batch
     end
+
+    # The readouts after the noise once more as repetition `rep`, its MRSI samples multiplied by `rep`
+    function again(r, rep=2)
+        data = r.type === :mrsi ? rep .* open(io -> MRSI.read_samples(io, r), file) : r.data
+        return MRSI.Readout(; (f => getfield(r, f) for f in fieldnames(MRSI.Readout) if f ∉ (:repetition, :data))...,
+                            repetition=rep, data)
+    end
+    two_repetitions = vcat(readouts, again.(readouts[length(runs(:noise))+1:end]))
+    # The stream reconstruction, the values it handed to `on_result` as (key, i, value), and its log
+    function delivered(bytes; kw...)
+        calls, messages = [], Messages()
+        result = with_logger(() -> reconstruct_stream(IOBuffer(bytes); on_result=(c...) -> push!(calls, c), kw...), messages)
+        return result, calls, logged(messages)
+    end
+    keys_of(calls) = [(key, i) for (key, i, _) in calls]
+    per_repetition(n) = [(key, i) for i in 1:n for key in (:reference_uncombined, :reference, :mrsi)]
 end
 
-@testitem "stream reconstruction: the MRSI circles are added while the stream arrives" setup = [StreamVariants] begin
-    streamed, batch, early = both(stream(readouts))
+@testitem "stream reconstruction: a stream gives what its file gives" setup = [StreamVariants] begin
+    streamed, batch = both(stream(readouts))
     @test streamed == batch
-    @test occursin("MRSI repetitions [1]", early)
     @test streamed[:mrsi] == reconstruct_online(MRSITwix.read_scan_info(file))[:mrsi]
 end
 
-@testitem "stream reconstruction: circles are added before the stream ends" setup = [StreamVariants] begin
-    bytes, pipe, messages, spill = stream(readouts), Base.BufferStream(), Messages(), tempname()
+@testitem "stream reconstruction: each repetition is delivered when the next one begins" setup = [StreamVariants] begin
+    bytes = stream(two_repetitions)
+    streamed, calls = delivered(bytes)
+    @test streamed == both(bytes)[2]
+    @test length(streamed[:mrsi]) == 2 && streamed[:mrsi][1] != streamed[:mrsi][2]
+    # every value of the result once, repetition by repetition, and the result holds the values delivered
+    @test keys_of(calls) == per_repetition(2)
+    @test all(value === streamed[key][i] for (key, i, value) in calls)
+    # a caller's Larmor frequency
+    larmor = parameters[:larmor_frequency] + 1000
+    @test ==(both(bytes; larmor_frequency=larmor)...)
+
+    # the first repetition is delivered before the stream ends
+    pipe, spill, first_delivered = Base.BufferStream(), tempname(), Threads.Atomic{Bool}(false)
     write(pipe, bytes[1:end-2]) # all but the close message
-    task = Threads.@spawn with_logger(() -> reconstruct_stream(pipe; spill_file=spill), messages)
-    @test timedwait(() -> any(startswith("Stream reconstruction: added"), logged(messages)), 300) === :ok
+    on_result(key, i, _) = (key, i) == (:mrsi, 1) && (first_delivered[] = true)
+    task = Threads.@spawn with_logger(() -> reconstruct_stream(pipe; spill_file=spill, on_result), NullLogger())
+    @test timedwait(() -> first_delivered[], 300) === :ok
     write(pipe, bytes[end-1:end])
     close(pipe)
-    @test fetch(task) == both(bytes)[2]
+    @test fetch(task) == streamed
     @test !isfile(spill)
 end
 
-@testitem "stream reconstruction: a partition whose circles arrive out of order is added at the end" setup = [StreamVariants] begin
+@testitem "stream reconstruction: a stop in the second repetition keeps the first" setup = [StreamVariants] begin
+    stopped = stream(two_repetitions[1:end-5]; parameters=merge(parameters, Dict(:ended_regularly => false)))
+    streamed, calls = delivered(stopped)
+    @test streamed == both(stopped)[2]
+    @test length(streamed[:mrsi]) == 1
+    # the reference scan of the stopped repetition is complete and comes at the end
+    @test keys_of(calls) == vcat(per_repetition(1), [(:reference_uncombined, 2), (:reference, 2)])
+end
+
+@testitem "stream reconstruction: a readout of a repetition after the next began is left out" setup = [StreamVariants] begin
+    second = findfirst(r -> r.repetition == 2, two_repetitions)
+    last_adc = findlast(r -> r.type === :mrsi && r.repetition == 1, two_repetitions)
+    order = vcat(setdiff(1:second, last_adc), last_adc, second+1:length(two_repetitions))
+    bytes = stream(two_repetitions[order])
+    streamed, calls, messages = delivered(bytes)
+    @test streamed == both(bytes)[2]
+    @test any(contains("arrived after repetition 2 began: left out"), messages)
+    @test keys_of(calls) == per_repetition(2)
+end
+
+@testitem "stream reconstruction: an error of on_result ends the reconstruction" setup = [StreamVariants] begin
+    fail(_...) = error("connection lost")
+    @test_throws "connection lost" with_logger(() -> reconstruct_stream(IOBuffer(stream(two_repetitions)); on_result=fail), NullLogger())
+end
+
+@testitem "stream reconstruction: a partition whose circles arrive out of order" setup = [StreamVariants] begin
     mrsi = runs(:mrsi)
     first_circle = filter(i -> readouts[i].circle == readouts[mrsi[1]].circle, mrsi)
     second_circle = filter(i -> readouts[i].circle == readouts[mrsi[1]].circle + 1, mrsi)
     order = collect(eachindex(readouts))
     order[vcat(first_circle, second_circle)] = vcat(second_circle, first_circle)
-    streamed, batch, early = both(stream(readouts[order]))
+    streamed, batch = both(stream(readouts[order]))
     @test streamed == batch
-    @test occursin("MRSI repetitions []", early)
 end
 
 @testitem "stream reconstruction: a stream cut inside a circle" setup = [StreamVariants] begin
-    streamed, batch, early = both(stream(readouts[1:end-5]))
+    streamed, batch = both(stream(readouts[1:end-5]))
     @test streamed == batch
-    @test occursin("MRSI repetitions [1]", early)
     # stopped: the only repetition is incomplete and dropped, nothing is left to reconstruct
     stopped = stream(readouts[1:end-5]; parameters=merge(parameters, Dict(:ended_regularly => false)))
     @test_throws r"no repetition holds" with_logger(() -> reconstruct_stream(IOBuffer(stopped)), NullLogger())
 end
 
-@testitem "stream reconstruction: a noise readout after the start leaves the work to the end" setup = [StreamVariants] begin
+@testitem "stream reconstruction: a noise readout after the first MRSI readout is not used" setup = [StreamVariants] begin
     noise = runs(:noise)[end]
     order = vcat(setdiff(eachindex(readouts), noise)[1:length(runs(:noise)) + 3], noise,
                  setdiff(eachindex(readouts), noise)[length(runs(:noise)) + 4:end])
-    streamed, batch, early = both(stream(readouts[order]))
-    @test streamed == batch
-    @test occursin("computed [], prescan images false, MRSI repetitions []", early)
+    bytes = stream(readouts[order])
+    streamed, calls, messages = delivered(bytes)
+    @test streamed == both(bytes)[2]
+    @test count(contains("noise or prescan readouts after the first"), messages) == 1
+    @test streamed != both(stream(readouts))[1]
 end
 
 @testitem "stream reconstruction: drift readouts, estimated as they arrive" setup = [StreamVariants] begin
@@ -96,24 +146,19 @@ end
     end
     bytes = with_drift((r, i) -> r.type === :reference && readouts[i-1].type !== :reference)
     for correction in (:per_circle, :per_TI)
-        streamed, batch, early = both(bytes; frequency_drift_correction=correction)
+        streamed, batch = both(bytes; frequency_drift_correction=correction)
         @test streamed == batch
-        @test occursin("computed [channel_mixing_matrix, frequency_drift]", early) && occursin("MRSI repetitions [1]", early)
         @test streamed[:mrsi] != both(bytes; frequency_drift_correction=nothing)[1][:mrsi]
     end
     # a caller's drift: replaced by the estimate with the correction on, applied as given with it off
     given = (:per_TI, MRSI.FrequencyDrift([1], [50.0]))
-    @test both(bytes; frequency_drift_correction=:per_circle, frequency_drift=given)[1:2] ==
-          both(bytes; frequency_drift_correction=:per_circle)[1:2]
-    streamed, batch, early = both(bytes; frequency_drift_correction=nothing, frequency_drift=given)
+    @test both(bytes; frequency_drift_correction=:per_circle, frequency_drift=given) ==
+          both(bytes; frequency_drift_correction=:per_circle)
+    streamed, batch = both(bytes; frequency_drift_correction=nothing, frequency_drift=given)
     @test streamed == batch
-    @test occursin("computed [channel_mixing_matrix]", early) && occursin("MRSI repetitions [1]", early)
     @test streamed[:mrsi] != both(bytes; frequency_drift_correction=nothing)[1][:mrsi]
-    # a first drift readout after the start of the work: the circles are added at the end
-    late = with_drift((r, i) -> r.type === :mrsi && r.adc == 1 && r.TI == 1)
-    streamed, batch, early = both(late; frequency_drift_correction=:per_circle)
-    @test streamed == batch
-    @test occursin("computed [channel_mixing_matrix]", early) && occursin("MRSI repetitions []", early)
+    # a first drift readout after the first MRSI readout
+    @test ==(both(with_drift((r, i) -> r.type === :mrsi && r.adc == 1 && r.TI == 1); frequency_drift_correction=:per_circle)...)
 end
 
 @testitem "stream reconstruction: the prescan images are made while the stream arrives" setup = [StreamVariants] begin
@@ -124,10 +169,9 @@ end
     with_prescan = vcat(noise, prescan, readouts[length(noise)+1:end])
     prescan_parameters = Dict(:prescan_n_frequency => parameters[:n_frequency], :prescan_n_part => parameters[:n_part],
                               :prescan_n_fid => parameters[:reference_n_fid], :prescan_dwelltime => parameters[:reference_dwelltime])
-    streamed, batch, early = both(stream(with_prescan; parameters=merge(parameters, prescan_parameters)))
-    @test streamed == batch
-    @test haskey(streamed, :prescan)
-    @test occursin("prescan images true", early) && occursin("MRSI repetitions [1]", early)
+    streamed, calls = delivered(stream(with_prescan; parameters=merge(parameters, prescan_parameters)))
+    @test streamed == both(stream(with_prescan; parameters=merge(parameters, prescan_parameters)))[2]
+    @test keys_of(calls) == vcat([(:prescan, 1)], per_repetition(1)) && calls[1][3] === streamed[:prescan][1]
 
     # a prescan whose circles lack ADCs (parameters that state ten times the FID points its ADCs hold) is left out
     # during the stream as at its end, and warned about once
@@ -137,8 +181,7 @@ end
     streamed = with_logger(() -> reconstruct_stream(IOBuffer(bytes)), messages)
     @test streamed == with_logger(() -> reconstruct_online(MRSI.read_mrd(IOBuffer(bytes))), NullLogger())
     @test count(startswith("prescan left out"), logged(messages)) == 1
-    early = only(m for m in logged(messages) if startswith(m, "Stream reconstruction: done"))
-    @test occursin("prescan images false", early) && occursin("MRSI repetitions [1]", early)
+    @test !haskey(streamed, :prescan)
 end
 
 @testitem "stream reconstruction: the provenance has no input file and no replay, as for a stream in memory" setup = [StreamVariants] begin

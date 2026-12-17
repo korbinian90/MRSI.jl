@@ -191,9 +191,8 @@ end
     using MRSI
     filename = "$(@__DIR__)/data/test.dat"
     parameters, readouts = MRSITwix.read_measurement(filename)
-    # no reference scan, and the MRSI readouts again as the prescan
-    scans = filter(r -> r.type != :reference, readouts)
-    append!(scans, [changed(r; type=:prescan) for r in readouts if r.type == :mrsi])
+    # no reference scan, and the MRSI readouts again as the prescan, before them
+    scans = [[changed(r; type=:prescan) for r in readouts if r.type == :mrsi]; filter(r -> r.type != :reference, readouts)]
     for (prescan, mrsi) in (:prescan_n_frequency => :n_frequency, :prescan_n_part => :n_part, :prescan_n_fid => :n_fid,
                             :prescan_dwelltime => :dwelltime)
         parameters[prescan] = parameters[mrsi]

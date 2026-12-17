@@ -6,6 +6,17 @@ using TestItemRunner
     @test size(image) == (16, 16, 1, 144)
 end
 
+@testitem "ADCs past those a circle needs are not read" begin
+    using MRSITwix
+    filename = "$(@__DIR__)/data/test.dat"
+    parameters, readouts = MRSITwix.read_measurement(filename)
+    # the first of the six ADCs of each reference TI holds all its FID points
+    needed = filter(r -> r.type != :reference || r.adc == 1, readouts)
+    reference(rs) = reconstruct_online(MRSI.measurement_info(parameters, rs; filename); combine=false)[:reference_uncombined][1]
+    @test length(needed) < length(readouts)
+    @test reference(needed) == reference(readouts)
+end
+
 @testitem "reconstruct_online hands the prescan over without the Hamming windows" begin
     using MRSITwix
     file = "$(@__DIR__)/data/test.dat"

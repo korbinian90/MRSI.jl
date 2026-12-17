@@ -89,6 +89,13 @@ whose circles lack ADCs (left out otherwise) would be warned about.
 """
 function measurement_info(parameters, readouts; filename=nothing, gyromagnetic_ratio=nothing, strict=false, _...)
     general = general_info(parameters; filename, gyromagnetic_ratio)
+    # the noise and prescan readouts set up the reconstruction (`start_online`), before the first other readout
+    start = something(findfirst(r -> r.type ∉ (:noise, :prescan), readouts), length(readouts) + 1)
+    late = count(r -> r.type in (:noise, :prescan), @view readouts[start:end])
+    if late > 0
+        @warn "$late noise or prescan readouts after the first MRSI, reference or drift readout are not used"
+        readouts = [r for (i, r) in pairs(readouts) if i < start || r.type ∉ (:noise, :prescan)]
+    end
     scans = Dict{Symbol,ScanInfo}(type => complete_scan_info!(scan_info(general, parameters, type, readouts); strict)
                                   for type in unique(r.type for r in readouts))
     return measurement_info_from(general, scans; strict)
