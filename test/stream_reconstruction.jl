@@ -172,17 +172,21 @@ end
     given = (:per_TI, MRSI.FrequencyDrift([1], [50.0]))
     @test both(bytes; frequency_drift_correction=:per_circle, frequency_drift=given) ==
           both(bytes; frequency_drift_correction=:per_circle)
-    # the circles before the first drift readout wait for it, also when the stream pauses before it
-    out = drifted((r, i) -> r.type === :reference && readouts[i-1].type !== :reference)
-    head = bytes[1:length(stream(out[1:findfirst(r -> r.type === :freqdrift, out)-1]; parameters=drift_parameters))-2]
+    # the circles before the first drift readout wait for it, also when the stream pauses before it: here the first
+    # reference circle and MRSI circle are complete then
+    out = drifted((r, i) -> r.type === :reference && r.circle > 1 && readouts[i-1].type !== :reference)
+    first_drift = findfirst(r -> r.type === :freqdrift, out)
+    @test count(r -> r.type === :mrsi, out[1:first_drift]) >= 12
+    late = stream(out; parameters=drift_parameters)
+    head = late[1:length(stream(out[1:first_drift-1]; parameters=drift_parameters))-2]
     pipe = Base.BufferStream()
     write(pipe, head)
     task = Threads.@spawn with_logger(() -> reconstruct_stream(pipe; frequency_drift_correction=:per_circle,
                                                                frequency_drift=given), NullLogger())
     sleep(2)
-    write(pipe, bytes[length(head)+1:end])
+    write(pipe, late[length(head)+1:end])
     close(pipe)
-    @test fetch(task) == both(bytes; frequency_drift_correction=:per_circle)[2]
+    @test fetch(task) == both(late; frequency_drift_correction=:per_circle)[2]
     streamed, batch = both(bytes; frequency_drift_correction=nothing, frequency_drift=given)
     @test streamed == batch
     @test streamed[:mrsi] != both(bytes; frequency_drift_correction=nothing)[1][:mrsi]

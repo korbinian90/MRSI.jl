@@ -28,8 +28,9 @@ partition_label(part, info) = part - info[:n_part] ÷ 2 - 1
 
 # Once per scan: a scan is sorted per repetition, for the coil compression and for each reconstruction
 function report_circle_layout!(info)
+    info.layout_reported[] && return nothing
+    circles = acquired_circles(info) # checks the layout, until it passes
     Threads.atomic_xchg!(info.layout_reported, true) && return nothing
-    circles = acquired_circles(info)
     type = first(info[:headers]).type
     segs = "SEG $(partition_label(1, info)) to $(partition_label(info[:n_part], info))"
     @info "$type: circles per partition ($segs): $(length.(circles))"

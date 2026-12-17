@@ -50,7 +50,8 @@ function Base.push!(r::Reconstruction, h::Readout)
             error("$(h.type) readout $(h.order) is average $(h.average), the protocol states $(n_averages(info))")
         key = (h.type, h.repetition, h.partition, h.circle)
         # ADCs past those a circle needs (by its first readout) are not read, as in the batch reconstruction
-        h.n_TI > 0 && h.adc > adcs_needed(first(get(r.open, key, [h])), info, h.n_TI) && return r
+        f = first(get(r.open, key, [h]))
+        f.n_TI > 0 && h.adc > adcs_needed(f, info, f.n_TI) && return r
         readouts = push!(get!(r.open, key, Readout[]), h)
         is_complete(readouts, info) && enqueue!(r, circle(info, pop!(r.open, key)))
     end
