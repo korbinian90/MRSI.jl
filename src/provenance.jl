@@ -467,7 +467,7 @@ function denoise_steps(o)
     isnothing(o.denoise_options) && return Step[]
     d = o.denoise_options
     return [Step("Denoising",
-        "Tensor MP-PCA over a $(d.window) voxel sliding window, index groups $(d.indices) giving tensor modes $(d.modes), optimal shrinkage $(onoff(d.opt_shrink)). All $(o.n_rep) repetition(s) denoised together as one (x, y, z, FID, rep) array, as in MRSI_Reconstruction.m.",
+        "Tensor MP-PCA over a $(d.window) voxel sliding window, index groups $(d.indices) giving tensor modes $(d.modes), optimal shrinkage $(onoff(d.opt_shrink)). All $(d.n_rep) repetition(s) denoised together as one (x, y, z, FID, rep) array, as in MRSI_Reconstruction.m.",
         ["tmppca", "mppca", "shrinkage", "xnuclei"])]
 end
 
@@ -579,7 +579,7 @@ function denoise_provenance(csi_list, denoise)
     merged = (volume[1:4]..., (length(volume) > 4 ? volume[5] : 1) * length(csi_list))
     return (; options.window, options.indices,
         modes=tmppca_mode_sizes(merged, options.window, options.indices),
-        opt_shrink=get(options, :opt_shrink, true))
+        opt_shrink=get(options, :opt_shrink, true), n_rep=length(csi_list))
 end
 
 """

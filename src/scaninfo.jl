@@ -159,10 +159,17 @@ function complete_scan_info!(info::ScanInfo; strict=false)
         individual[:n_fid] > 0 || error("$type: no FID points after the header fixes")
         individual[:radii] = read_radii(info)
     end
+    # an older build may acquire more averages than its protocol states: the file's own count
+    individual[:n_averages] = max(n_averages(info), maximum(h -> h[:ave], individual[:headers]))
     type == :mrsi && check_stated_kspace_window(info; strict)
     # after the radii: an incomplete circle still tells its radius
+    last_rep = individual[:headers][end][:REP]
     type == :mrsi && append!(individual[:old_headers_applied], apply_incomplete_repetition!(info; strict))
-    individual[:n_rep] = individual[:headers][end][:REP]
+    # a last repetition without a complete circle keeps its place unless the measurement stopped in it
+    ended = get(info.general, :ended_regularly, true)
+    individual[:n_rep] = ended ? last_rep : individual[:headers][end][:REP]
+    # the repetition a stop interrupted, which the online reconstruction does not hold to `strict`
+    ended || (individual[:stopped_repetition] = last_rep)
     individual[:max_n_points_on_circle] = get_max_points_on_circle(info)
     return info
 end

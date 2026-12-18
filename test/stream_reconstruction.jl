@@ -109,13 +109,6 @@ end
     @test keys_of(calls) == per_repetition(2) && all(value === streamed[key][i] for (key, i, value) in calls)
 end
 
-@testitem "stream reconstruction: an average the protocol does not state is an error" setup = [StreamVariants] begin
-    i = runs(:mrsi)[1]
-    averaged = [j == i ? MRSI.Readout(; (f => getfield(r, f) for f in fieldnames(MRSI.Readout) if f !== :average)..., average=2) : r
-                for (j, r) in pairs(readouts)]
-    @test_throws r"is average 2, the protocol states 1" with_logger(() -> reconstruct_stream(IOBuffer(stream(averaged))), NullLogger())
-end
-
 @testitem "stream reconstruction: an error of on_result ends the reconstruction" setup = [StreamVariants] begin
     fail(_...) = error("connection lost")
     @test_throws "connection lost" with_logger(() -> reconstruct_stream(IOBuffer(stream(two_repetitions)); on_result=fail), NullLogger())
@@ -256,4 +249,89 @@ end
     # the file acquires each partition's circles in order, so all three sum alike
     @test online(unstated) == online(readouts)
     @test online(acquired) == online(unstated)
+end
+
+@testitem "online reconstruction: incomplete data is reconstructed from what is there, with a warning" setup = [StreamVariants] begin
+    info(readouts) = MRSI.measurement_info(parameters, readouts; filename=file)
+    with(r; kw...) = MRSI.Readout(; (f => get(kw, f, getfield(r, f)) for f in fieldnames(MRSI.Readout))...)
+    quiet(f) = with_logger(f, NullLogger())
+    whole = quiet(() -> reconstruct_online(info(readouts)))
+    @test_throws ArgumentError reconstruct_online(info(readouts); kspace_window=:blackman)   # before any work
+
+    # a reference circle missing a TI is left out
+    c = maximum(r.circle for r in readouts if r.type === :reference && r.n_TI == 2)
+    gap = info(filter(r -> !(r.type === :reference && r.circle == c && r.TI == 2), readouts))
+    @test_logs (:warn, r"reference repetition 1: 1 circles lack ADCs, left out \(SEG/circle 0/\d\)") match_mode=:any reconstruct_online(gap)
+    @test_throws ErrorException quiet(() -> reconstruct_online(gap; strict=true))
+    # also when every readout it holds is past the ADCs it needs
+    @test_logs (:warn, r"reference repetition 1: 1 circles lack ADCs") match_mode=:any reconstruct_online(
+        info(filter(r -> !(r.type === :reference && r.circle == c && r.adc == 1), readouts)))
+
+    # a file holds the averages it acquired; a stream leaves out those its protocol does not state
+    second = [with(r; average=2, order=r.order + 10^6, data=2 .* open(io -> MRSI.read_samples(io, r), file))
+              for r in readouts if r.type === :mrsi]
+    bytes = stream(vcat(readouts, second))
+    @test MRSI.read_mrd(IOBuffer(bytes))[:mrsi][:n_averages] == 2
+    @test quiet(() -> reconstruct_online(MRSI.read_mrd(IOBuffer(bytes))))[:mrsi] != whole[:mrsi]
+    result, _, messages = delivered(bytes)
+    @test result[:mrsi] == whole[:mrsi]
+    @test any(m -> occursin("mrsi: 96 readouts of averages the protocol does not state, left out", m), messages)
+    @test_throws r"96 readouts of averages the protocol does not state" quiet(() -> reconstruct_stream(IOBuffer(bytes); strict=true))
+
+    # a repetition without readouts keeps its place, zero-filled, and is not delivered
+    third = vcat(readouts, again.(readouts[length(runs(:noise))+1:end], 3))
+    streamed, batch = both(stream(third))
+    @test streamed == batch && length(batch[:mrsi]) == 3 && iszero(batch[:mrsi][2])
+    _, calls, messages = delivered(stream(third))
+    @test [i for (key, i, _) in calls if key === :mrsi] == [1, 3]
+    @test any(m -> occursin("mrsi: repetitions [2] have no complete circle, zero-filled", m), messages)
+
+    # a stop within the reference scan of a repetition drops all of it, also with strict
+    rest = again.(readouts[length(runs(:noise))+1:end])
+    stopped = vcat(readouts, rest[1:findfirst(r -> r.type === :reference, rest)])
+    stop = merge(parameters, Dict(:ended_regularly => false))
+    result, calls, messages = delivered(stream(stopped; parameters=stop); strict=true)
+    @test length(result[:mrsi]) == 1 && length(result[:reference]) == 1 && keys_of(calls) == per_repetition(1)
+    @test any(m -> occursin("reference repetition 2: the measurement stopped in it, left out", m), messages)
+    # density weighted, also a stop after the reference's first complete circle
+    k = findfirst(r -> r.type === :reference, rest)
+    after_first = vcat(readouts, rest[1:findlast(r -> r.type === :reference && (r.partition, r.circle) == (rest[k].partition, rest[k].circle), rest)])
+    streamed, batch = both(stream(after_first; parameters=stop); strict=true, density_weighted=true)
+    @test streamed == batch && length(batch[:reference]) == 1
+    result, calls, messages = delivered(stream(after_first; parameters=stop); strict=true, density_weighted=true)
+    @test keys_of(calls) == per_repetition(1)
+    @test any(m -> occursin("reference repetition 2: the measurement stopped in it, left out", m), messages)
+    # a stop before the last circle's second TI drops the reference, one after its first readout keeps it
+    last_TI = findfirst(r -> r.type === :reference && r.circle == c && r.TI == 2, rest)
+    for density_weighted in (false, true), (n, kept) in ((last_TI - 1, false), (last_TI, true))
+        bytes = stream(vcat(readouts, rest[1:n]); parameters=stop)
+        streamed, batch = both(bytes; strict=true, density_weighted)
+        @test streamed == batch && length(batch[:reference]) == 1 + kept && length(batch[:mrsi]) == 1
+        _, calls, _ = delivered(bytes; strict=true, density_weighted)
+        @test keys_of(calls) == vcat(per_repetition(1), kept ? [(:reference_uncombined, 2), (:reference, 2)] : [])
+    end
+
+    # a last repetition whose circles all lack ADCs keeps its place when the measurement ended regularly
+    short = vcat(readouts, filter(r -> !(r.type === :mrsi && r.adc == 1), rest))
+    streamed, batch = both(stream(short))
+    @test streamed == batch && length(batch[:mrsi]) == 2 && iszero(batch[:mrsi][2])
+    # also one without any MRSI readout, which strict raises
+    no_mrsi = stream(vcat(readouts, filter(r -> r.type !== :mrsi, rest)))
+    streamed, batch = both(no_mrsi)
+    @test streamed == batch && length(batch[:mrsi]) == 2 && iszero(batch[:mrsi][2]) && length(batch[:reference]) == 2
+    @test_throws r"mrsi: repetitions \[2\] have no complete circle" quiet(() -> reconstruct_stream(IOBuffer(no_mrsi); strict=true))
+
+    # a circle one repetition lacks, which a later one holds: seen in a file
+    absent = filter(r -> !(r.type === :mrsi && r.repetition == 1 && r.circle == 3), two_repetitions)
+    @test_logs (:warn, "mrsi repetition 1: circles not acquired, continuing without them: SEG 0: [3]") match_mode=:any reconstruct_online(MRSI.read_mrd(IOBuffer(stream(absent))))
+
+    # a cylindrical acquisition (8 circles on each of 3 partitions) stopped once it holds the spherical layout's 2, 8 and
+    # 2: kept, its absent circles a warning, also with strict
+    cylinder(rs) = vcat(filter(r -> r.type !== :mrsi, rs), [with(r; partition=p) for p in -1:1 for r in rs if r.type === :mrsi])
+    cut = filter(r -> !(r.type === :mrsi && r.partition == 1 && r.circle > 2), cylinder(rest))
+    bytes = stream(vcat(cylinder(readouts), cut); parameters=merge(stop, Dict(:n_part => 3)))
+    streamed, batch = both(bytes; strict=true)
+    @test streamed == batch && length(batch[:mrsi]) == 2
+    _, _, messages = delivered(bytes; strict=true)
+    @test any(m -> occursin("mrsi repetition 2: circles not acquired, continuing without them: SEG 1: [3, 4, 5, 6, 7, 8]", m), messages)
 end

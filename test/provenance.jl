@@ -254,7 +254,7 @@ end
         "Density compensation", "Fourier transform", "Fourier transform", "Nuisance peak removal",
         "Apodization", "RF coil combination", "B0 correction", "Zero-filling"]
 
-    denoise = (; window=(2, 2, 1), indices=[[4], [5], [1, 2], [3]], modes=[144, 4], opt_shrink=true)
+    denoise = (; window=(2, 2, 1), indices=[[4], [5], [1, 2], [3]], modes=[144, 4], opt_shrink=true, n_rep=1)
     steps, skipped = MRSI.online_steps(with(reconstruction_plan(:deuterium, info); shared..., denoise_options=denoise))
     @test label.(steps) == ["Raw data reading", "Noise decorrelation and coil compression", "FOV shift",
         "Conjugation", "Frequency offset", "Density compensation", "Fourier transform", "Fourier transform",

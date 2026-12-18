@@ -246,6 +246,8 @@ end
 
     # FID points beyond those the ADCs hold leave no circle to reconstruct
     @test_throws r"No MRSI circle holds the ADCs of its \d+ FID points" MRSI.reconstruct_deuterium(file; n_fid=10 * reference[:n_fid])
+    # strict reaches the reconstruction, not only the reading
+    @test_throws r"mrsi repetition 1: \d+ circles lack ADCs" MRSI.reconstruct_deuterium(file; strict=true, n_fid=10 * reference[:n_fid])
 end
 
 @testitem "reconstruct_deuterium density_weighted overrides the detection" begin

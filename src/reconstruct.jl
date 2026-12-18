@@ -14,7 +14,7 @@ Set `coil_reference=:auto` (default) to take the coil reference as the online re
 Set `combine_method=:musical` (default) for sensitivity-corrected MUSICAL, or `:phase_only` to apply only the refscan phase (`|weights|=1`), which matches the MATLAB reference `MRSI_Reconstruction.m` single-channel "Phase VC" branch.
 Set `online=false` (default) to read radii for density compensation from headers, or `true` to use calculated radii.
 Set `old_headers=:auto` (default) to detect the header layout from the data; `false` forces the newer layout, `true` the older one with part and circle stored in LIN.
-Set `strict=false` (default) to leave out circles the acquisition did not finish and to zero-fill an incomplete last repetition, with a warning; `true` raises instead. A last repetition of a measurement that did not end regularly (stopped, failed or cut) is dropped with a warning either way.
+Set `strict=false` (default) to leave out circles the acquisition did not finish and to zero-fill an incomplete last repetition, with a warning; `true` raises instead. The repetition a measurement stopped in (stopped, failed or cut) is not held to `strict`: dropped with a warning where it lacks circles of the protocol's spherical layout, kept with a warning otherwise.
 Set `lipid_decon=nothing` (default), or `:L1`/`:L2` to perform lipid decontamination.
 Set `n_compressed_coils=:from_dat` (default), or specify the number of compressed coils. Use `0` to disable coil compression.
 Set `do_noise_decorrelation=:auto` (default) to decorrelate when the measurement has a noise scan, `true` to require one, or `false` to skip it.
@@ -349,11 +349,16 @@ function finish_online!(r::Reconstruction, setup, scan_info::MeasurementInfo; pr
         isempty(values) || (reco_scans[key] = values)
     end
     haskey(reco_scans, :mrsi) || error("No MRSI circle holds the ADCs of its $(scan_info[:mrsi][:n_fid]) FID points")
+    # a regularly ended measurement holds the repetitions of either circle scan, also one without MRSI readouts
+    get(scan_info[:mrsi].general, :ended_regularly, true) && haskey(scan_info, :reference) &&
+        (scan_info[:mrsi][:n_rep] = max(scan_info[:mrsi][:n_rep], scan_info[:reference][:n_rep]))
+    reps = sort!([i for (i, entries) in results if haskey(entries, :mrsi)])
+    absent = setdiff(1:scan_info[:mrsi][:n_rep], reps)
+    isempty(absent) || incomplete!(r, "mrsi: repetitions $absent have no complete circle, zero-filled")
 
     (; online, kw, prescan_options, computed, explicit, denoise) = setup
     denoise_record = nothing
     if denoise !== false
-        reps = sort!([i for (i, entries) in results if haskey(entries, :mrsi)])
         mrsi = denoise_reconstruction(reco_scans[:mrsi], denoise)
         # the tensor modes are those of the denoised FIDs, not of the zero-filled output
         isnothing(provenance) || (denoise_record = denoise_provenance(mrsi, denoise))
@@ -361,6 +366,8 @@ function finish_online!(r::Reconstruction, setup, scan_info::MeasurementInfo; pr
         reco_scans[:mrsi] = mrsi
         isnothing(setup.on_result) || foreach(((i, csi),) -> setup.on_result(:mrsi, i, csi), zip(reps, mrsi))
     end
+    # a repetition without a complete circle keeps its place
+    isempty(absent) || (reco_scans[:mrsi] = with_absent(reco_scans[:mrsi], reps, scan_info[:mrsi][:n_rep]))
 
     if !isnothing(provenance)
         # kw has already been through handle_prescans, so drop the two entries that
@@ -378,6 +385,13 @@ function finish_online!(r::Reconstruction, setup, scan_info::MeasurementInfo; pr
     end
 
     return reco_scans
+end
+
+# The values of repetitions 1:n from those of `reps`, the others an all-zero view that holds no memory
+function with_absent(values, reps, n)
+    v = first(values)
+    zero_volume = PaddedView(zero(eltype(v)), Array{eltype(v)}(undef, ntuple(_ -> 0, ndims(v))), size(v))
+    return [i in reps ? values[searchsortedfirst(reps, i)] : zero_volume for i in 1:n]
 end
 
 # The values of one repetition from its volumes: the reference scan's, uncombined and combined, and the MRSI scan's
@@ -410,6 +424,9 @@ function online_options(scan_info::MeasurementInfo; online=true, larmor_frequenc
                         density_weighted=:auto, kw...)
     online, kw = renamed_options(online, kw)
     haskey(kw, :gradient_delay) && throw(ArgumentError("gradient_delay was renamed to gradient_delay_us"))
+    # before the worker starts, which would raise them from its threads
+    check_kspace_window(get(kw, :kspace_window, :hamming))
+    check_fov_shift_rotation(get(kw, :fov_shift_rotation, :siemens))
     get(kw, :gradient_delay_us, nothing) === :protocol && (kw = Base.structdiff((; kw...), (; gradient_delay_us=0)))
     override_larmor_frequency!(scan_info, larmor_frequency)
     kw = Dict{Symbol,Any}(pairs(kw)...)

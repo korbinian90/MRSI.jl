@@ -67,6 +67,7 @@ end
     @test resolved.indices == [[4], [5], [1, 2], [3]]
     # two repetitions of one coil give a mode of 2, which per-repetition denoising loses
     @test resolved.modes == [6, 2, 4, 2]
+    @test resolved.n_rep == 2
     @test isnothing(MRSI.denoise_provenance([csi], false))
 
     @test MRSI.tmppca_mode_sizes(size(csi), (2, 2, 2), [[4], [5], [1, 2], [3]]) == [6, 4, 2]
@@ -103,4 +104,21 @@ end
     @test first(last(calls)) === :mrsi && count(c -> first(c) === :mrsi, calls) == 1
     @test last(last(calls)) === only(reco[:mrsi])
     @test size(only(reco[:mrsi]), 4) == info[:mrsi][:vec_size]
+end
+
+@testitem "mrsi: the record counts the repetitions denoised, not the place of an absent one" begin
+    import MRSI, MRSITwix
+
+    file = joinpath(pkgdir(MRSI), "test", "data", "test.dat")
+    parameters, readouts = MRSITwix.read_measurement(file)
+    # the MRSI and reference readouts once more as repetition 3, so repetition 2 is absent
+    third = [MRSI.Readout(; (f => getfield(r, f) for f in fieldnames(MRSI.Readout) if f ∉ (:repetition, :order))...,
+                          repetition=3, order=r.order + 10^6) for r in readouts if r.type in (:mrsi, :reference)]
+    path = tempname() * ".json"
+    reco = MRSI.reconstruct_online(MRSI.measurement_info(parameters, vcat(readouts, third); filename=file);
+                                   denoise=(; window=(2, 2, 1)), provenance=path)
+    json = read(path, String)
+    rm(path)
+    @test length(reco[:mrsi]) == 3 && iszero(reco[:mrsi][2])
+    @test occursin("All 2 repetition(s) denoised together", json)
 end
