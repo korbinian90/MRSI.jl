@@ -336,3 +336,11 @@ end
         @test (@test_logs MRSI.compressed_coil_count(n, 32, (:mrsi, :prescan))) == 32
     end
 end
+
+@testitem "reconstruct_online warns of a missing reference scan only when the protocol announces one" setup = [CoilReferenceData] begin
+    without_reference(general) = MRSI.reconstruct_online(measurement(; general); do_noise_decorrelation=false,
+                                                         n_compressed_coils=0, combine=false)
+    @test_logs (:warn, "No reference scan in this measurement: no reference scan is returned") match_mode=:any without_reference((;))
+    logs, _ = Test.collect_test_logs(() -> without_reference((; protocol_n_fid_patref=0)))
+    @test !any(l -> occursin("no reference scan is returned", string(l.message)), logs)
+end

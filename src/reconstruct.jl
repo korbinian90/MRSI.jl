@@ -342,7 +342,8 @@ function finish_online!(r::Reconstruction, setup, scan_info::MeasurementInfo; pr
     # combine_patrefscan takes an RSOS over channels and discards the phase, so
     # the uncombined scans are kept as well: B0 estimation needs the phase.
     # The reference scan is optional, so both keys stay absent without one.
-    haskey(scan_info, :reference) || @warn "No reference scan in this measurement: no reference scan is returned"
+    haskey(scan_info, :reference) || !reference_scan_expected(scan_info) ||
+        @warn "No reference scan in this measurement: no reference scan is returned"
     for key in (:reference_uncombined, :reference, :mrsi)
         values = [results[i][key] for i in sort!(collect(keys(results))) if haskey(results[i], key)]
         isempty(values) || (reco_scans[key] = values)
