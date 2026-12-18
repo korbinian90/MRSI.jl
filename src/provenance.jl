@@ -129,15 +129,50 @@ function git_head_from_files(root)
     end
 end
 
+"""The package entries of the manifest of a project file, or `nothing` without one."""
+function manifest_entries(project)
+    try
+        manifest = Base.project_file_manifest_path(project)
+        isnothing(manifest) && return nothing
+        entries = TOML.parsefile(manifest)
+        return haskey(entries, "manifest_format") ? get(entries, "deps", Dict{String,Any}()) : entries
+    catch
+        return nothing
+    end
+end
+
+"""
+Tree hash of an installed copy of the package (one without a git checkout), or `nothing`: the tree a manifest of the
+load path names, if the copy is the one a depot keeps for that tree.
+"""
+function installed_tree_hash(root=PKG_ROOT; projects=nothing, depots=DEPOT_PATH)
+    try
+        uuid = Base.UUID(TOML.parsefile(joinpath(root, "Project.toml"))["uuid"])
+        for project in something(projects, Base.load_path())
+            entries = filter(e -> tryparse(Base.UUID, get(e, "uuid", "")) == uuid,
+                             get(something(manifest_entries(project), Dict()), "MRSI", []))
+            isempty(entries) && continue
+            # the first environment that has MRSI is the one it is loaded from, a developed path has no tree
+            tree = get(first(entries), "git-tree-sha1", nothing)
+            isnothing(tree) && return nothing
+            copies = [joinpath(depot, "packages", "MRSI", Base.version_slug(uuid, Base.SHA1(tree))) for depot in depots]
+            return any(copy -> isdir(copy) && samefile(copy, root), copies) ? tree : nothing
+        end
+    catch
+    end
+    return nothing
+end
+
+# Taken when the package is precompiled: an installed copy never changes, whatever environment is active later
+const INSTALLED_TREE_HASH = installed_tree_hash()
+
 """Versions of the direct dependencies, as resolved in the active manifest."""
 function dependency_versions()
     versions = JSONObject()
     try
         names = sort(collect(keys(get(TOML.parsefile(joinpath(PKG_ROOT, "Project.toml")), "deps", Dict()))))
-        manifest = joinpath(dirname(something(Base.active_project(), "")), "Manifest.toml")
-        isfile(manifest) || return versions
-        entries = TOML.parsefile(manifest)
-        entries = get(entries, "deps", entries)   # manifest format 2 nests under "deps"
+        entries = manifest_entries(Base.active_project())
+        isnothing(entries) && return versions
         for name in names
             version = try
                 get(first(entries[name]), "version", nothing)   # stdlibs carry no version
@@ -152,7 +187,9 @@ function dependency_versions()
 end
 
 function software_info(; denoised=false)
-    commit, dirty = git_state()
+    tree = INSTALLED_TREE_HASH
+    # an installed copy has no repository of its own: git would answer for one it lies in
+    commit, dirty = isnothing(tree) ? git_state() : (nothing, nothing)
     dependencies = dependency_versions()
     # a weak dependency the user loads, so its version comes from the loaded package
     denoised && push!(dependencies, "TensorMPPCA" => tmppca_version())
@@ -161,6 +198,7 @@ function software_info(; denoised=false)
         "Version" => package_version(),
         "GitCommit" => commit,          # of the checkout MRSI.jl is loaded from
         "GitDirty" => dirty,            # null when git was unavailable
+        "GitTreeSha1" => tree,          # of an installed copy, null for a checkout
         "Julia" => string(VERSION),
         "Platform" => string(Sys.MACHINE),
         "Dependencies" => dependencies,
@@ -574,7 +612,7 @@ function reproduce_block(pipeline, source, options; denoised=false)
         "Options" => obj((string(k) => v isa Union{Number,AbstractString,Bool,Nothing} ? v : string(v)
                           for (k, v) in pairs(options))...),
         "Note" => (isnothing(source) ? "No replay command: the samples were not read from a file. " : "") *
-                  "Options not listed were at their library defaults for the recorded Version and GitCommit.",
+                  "Options not listed were at their library defaults for the recorded Version and GitCommit or GitTreeSha1.",
     )
 end
 

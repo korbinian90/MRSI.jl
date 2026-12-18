@@ -40,6 +40,38 @@ end
     software = MRSI.software_info()
     @test Dict(software)["Name"] == "MRSI.jl"
     @test Dict(software)["Version"] == "0.1.0"
+    # a checkout names its commit, an installed copy its tree
+    @test Dict(software)["GitTreeSha1"] == MRSI.INSTALLED_TREE_HASH
+    @test isnothing(Dict(software)["GitTreeSha1"]) || isnothing(Dict(software)["GitCommit"])
+
+    mktempdir() do dir
+        uuid = Base.UUID(MRSI.TOML.parsefile(joinpath(MRSI.PKG_ROOT, "Project.toml"))["uuid"])
+        tree = "0123456789abcdef0123456789abcdef01234567"
+        project = joinpath(mkpath(joinpath(dir, "env")), "Project.toml")
+        write(project, "")
+        write(joinpath(dir, "env", "Manifest.toml"), """
+            manifest_format = "2.0"
+            [[deps.MRSI]]
+            uuid = "$uuid"
+            git-tree-sha1 = "$tree"
+            """)
+        developed = joinpath(mkpath(joinpath(dir, "dev")), "Project.toml")
+        write(developed, "")
+        write(joinpath(dir, "dev", "Manifest.toml"), """
+            manifest_format = "2.0"
+            [[deps.MRSI]]
+            uuid = "$uuid"
+            path = "MRSI"
+            """)
+        copy_at(path) = (mkpath(path); cp(joinpath(MRSI.PKG_ROOT, "Project.toml"), joinpath(path, "Project.toml")); path)
+        tree_of(root, projects=[project]) = MRSI.installed_tree_hash(root; projects, depots=[joinpath(dir, "depot")])
+        installed = copy_at(joinpath(dir, "depot", "packages", "MRSI", Base.version_slug(uuid, Base.SHA1(tree))))
+        @test tree_of(installed) == tree
+        @test tree_of(installed, [joinpath(dir, "Project.toml"), project]) == tree   # past an environment without a manifest
+        # a directory of that name outside the depot; a developed MRSI earlier on the load path
+        @test isnothing(tree_of(copy_at(joinpath(dir, "checkout", Base.version_slug(uuid, Base.SHA1(tree))))))
+        @test isnothing(tree_of(installed, [developed, project]))
+    end
 
     # every citation carries a resolvable-looking DOI and a non-empty reference
     for (key, (text, doi)) in MRSI.CITATIONS
