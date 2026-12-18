@@ -191,9 +191,8 @@ end
     using MRSI
     filename = "$(@__DIR__)/data/test.dat"
     parameters, readouts = MRSITwix.read_measurement(filename)
-    # no reference scan, and the MRSI readouts again as the prescan
-    scans = filter(r -> r.type != :reference, readouts)
-    append!(scans, [changed(r; type=:prescan) for r in readouts if r.type == :mrsi])
+    # no reference scan, and the MRSI readouts again as the prescan, before them
+    scans = [[changed(r; type=:prescan) for r in readouts if r.type == :mrsi]; filter(r -> r.type != :reference, readouts)]
     for (prescan, mrsi) in (:prescan_n_frequency => :n_frequency, :prescan_n_part => :n_part, :prescan_n_fid => :n_fid,
                             :prescan_dwelltime => :dwelltime)
         parameters[prescan] = parameters[mrsi]
@@ -336,4 +335,12 @@ end
     for n in (0, 32, 40)
         @test (@test_logs MRSI.compressed_coil_count(n, 32, (:mrsi, :prescan))) == 32
     end
+end
+
+@testitem "reconstruct_online warns of a missing reference scan only when the protocol announces one" setup = [CoilReferenceData] begin
+    without_reference(general) = MRSI.reconstruct_online(measurement(; general); do_noise_decorrelation=false,
+                                                         n_compressed_coils=0, combine=false)
+    @test_logs (:warn, "No reference scan in this measurement: no reference scan is returned") match_mode=:any without_reference((;))
+    logs, _ = Test.collect_test_logs(() -> without_reference((; protocol_n_fid_patref=0)))
+    @test !any(l -> occursin("no reference scan is returned", string(l.message)), logs)
 end

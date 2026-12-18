@@ -40,6 +40,38 @@ end
     software = MRSI.software_info()
     @test Dict(software)["Name"] == "MRSI.jl"
     @test Dict(software)["Version"] == "0.1.0"
+    # a checkout names its commit, an installed copy its tree
+    @test Dict(software)["GitTreeSha1"] == MRSI.INSTALLED_TREE_HASH
+    @test isnothing(Dict(software)["GitTreeSha1"]) || isnothing(Dict(software)["GitCommit"])
+
+    mktempdir() do dir
+        uuid = Base.UUID(MRSI.TOML.parsefile(joinpath(MRSI.PKG_ROOT, "Project.toml"))["uuid"])
+        tree = "0123456789abcdef0123456789abcdef01234567"
+        project = joinpath(mkpath(joinpath(dir, "env")), "Project.toml")
+        write(project, "")
+        write(joinpath(dir, "env", "Manifest.toml"), """
+            manifest_format = "2.0"
+            [[deps.MRSI]]
+            uuid = "$uuid"
+            git-tree-sha1 = "$tree"
+            """)
+        developed = joinpath(mkpath(joinpath(dir, "dev")), "Project.toml")
+        write(developed, "")
+        write(joinpath(dir, "dev", "Manifest.toml"), """
+            manifest_format = "2.0"
+            [[deps.MRSI]]
+            uuid = "$uuid"
+            path = "MRSI"
+            """)
+        copy_at(path) = (mkpath(path); cp(joinpath(MRSI.PKG_ROOT, "Project.toml"), joinpath(path, "Project.toml")); path)
+        tree_of(root, projects=[project]) = MRSI.installed_tree_hash(root; projects, depots=[joinpath(dir, "depot")])
+        installed = copy_at(joinpath(dir, "depot", "packages", "MRSI", Base.version_slug(uuid, Base.SHA1(tree))))
+        @test tree_of(installed) == tree
+        @test tree_of(installed, [joinpath(dir, "Project.toml"), project]) == tree   # past an environment without a manifest
+        # a directory of that name outside the depot; a developed MRSI earlier on the load path
+        @test isnothing(tree_of(copy_at(joinpath(dir, "checkout", Base.version_slug(uuid, Base.SHA1(tree))))))
+        @test isnothing(tree_of(installed, [developed, project]))
+    end
 
     # every citation carries a resolvable-looking DOI and a non-empty reference
     for (key, (text, doi)) in MRSI.CITATIONS
@@ -223,22 +255,16 @@ end
         "Apodization", "RF coil combination", "B0 correction", "Zero-filling"]
 
     denoise = (; window=(2, 2, 1), indices=[[4], [5], [1, 2], [3]], modes=[144, 4], opt_shrink=true)
-    steps, skipped = MRSI.deuterium_steps(with(reconstruction_plan(:deuterium, info); shared..., denoise_options=denoise))
+    steps, skipped = MRSI.online_steps(with(reconstruction_plan(:deuterium, info); shared..., denoise_options=denoise))
     @test label.(steps) == ["Raw data reading", "Noise decorrelation and coil compression", "FOV shift",
         "Conjugation", "Frequency offset", "Density compensation", "Fourier transform", "Fourier transform",
         "Denoising", "Zero-filling"]
-    @test only(filter(s -> s.method == "Frequency drift correction", skipped)).reason == "reconstruct_deuterium does not correct it"
+    @test only(filter(s -> s.method == "Frequency drift correction", skipped)).reason == "frequency_drift_correction=nothing"
 end
 
-@testitem "provenance: reconstruct_deuterium names no nucleus it was not given" setup = [ProvenanceData] begin
+@testitem "provenance: a run of another nucleus names no nucleus it was not given" setup = [ProvenanceData] begin
     info = read_scan_info(datfile)
-    with(plan; kw...) = MRSI.ReconstructionPlan(; (f => get(kw, f, getfield(plan, f)) for f in fieldnames(MRSI.ReconstructionPlan))...)
-    combination(plan) = only(filter(s -> s.method == "RF coil combination", last(MRSI.deuterium_steps(plan)))).reason
-
-    plan = reconstruction_plan(:deuterium, info)
-    @test plan.nucleus == "1H"
-    @test combination(with(plan; n_channels=1)) == "single channel, nothing to combine"
-    @test combination(with(plan; n_channels=8, nucleus="31P")) == "reconstruct_deuterium does not coil-combine (8 channels kept separate)"
+    @test reconstruction_plan(:online, info).nucleus == "1H"
 
     # a 31P run records 31P and nothing of 2H
     json = mktemp() do path, io
@@ -282,19 +308,19 @@ end
 
     # 2H data cite the deuterium CRT paper instead, on either route; 31P neither; 1H the 3D proton papers on either route
     deuterium = with(reconstruction_plan(:deuterium, info); grid=(32, 32, 5), field_strength=2.89, proton=false, nucleus="2H")
-    steps, _ = MRSI.deuterium_steps(deuterium)
+    steps, _ = MRSI.online_steps(deuterium)
     @test cited(steps, "Raw data reading") == ["crt", "dmi"]
     @test isempty(last(filter(s -> s.method == "Fourier transform", steps)).citations)
     @test cited(first(MRSI.online_steps(with(online; proton=false, nucleus="2H"))), "Raw data reading") == ["crt", "dmi"]
-    @test cited(first(MRSI.deuterium_steps(with(deuterium; nucleus="31P"))), "Raw data reading") == ["crt"]
+    @test cited(first(MRSI.online_steps(with(deuterium; nucleus="31P"))), "Raw data reading") == ["crt"]
     @test cited(first(MRSI.online_steps(online)), "Raw data reading") == ["crt"]
-    proton_steps = first(MRSI.deuterium_steps(with(reconstruction_plan(:deuterium, info); grid=(32, 32, 5), field_strength=2.89)))
+    proton_steps = first(MRSI.online_steps(with(reconstruction_plan(:online, info); grid=(32, 32, 5), field_strength=2.89)))
     @test cited(proton_steps, "Raw data reading") == ["crt"]
     @test last(filter(s -> s.method == "Fourier transform", proton_steps)).citations == ["crt3d", "crt3t"]
 
     # every key a step can cite resolves
     for plan in (online, with(online; grid=(32, 32, 5), field_strength=2.89), deuterium),
-        steps in (first(MRSI.online_steps(plan)), first(MRSI.deuterium_steps(plan))), s in steps
+        steps in (first(MRSI.online_steps(plan)),), s in steps
         @test all(k -> haskey(MRSI.CITATIONS, k), s.citations)
     end
 end
@@ -308,16 +334,17 @@ end
     end
 
     # options that the prescan step and the file reader consume are recorded as well;
-    # reconstruct_online does not denoise, so its replay needs no TensorMPPCA;
+    # without denoising the replay needs no TensorMPPCA;
     # the filename methods are MRSITwix's, so the replay of a raw file loads it
-    online, json = record(reconstruct_online; do_noise_decorrelation=false, denoise=true)
+    online, json = record(reconstruct_online; do_noise_decorrelation=false)
     @test startswith(replay(json), "using MRSI, MRSITwix; reconstruct_online(raw\"")
     @test occursin("do_noise_decorrelation=false", replay(json))
     @test !occursin("from the noise scan", json)
     @test Core.eval(Module(), Meta.parse(replay(json)))[:mrsi] == online[:mrsi]
 
+    # the deprecated reconstruct_deuterium records the reconstruct_online run it is
     deuterium, json = record(reconstruct_deuterium; old_headers=false, n_fid=136)
-    @test startswith(replay(json), "using MRSI, MRSITwix; reconstruct_deuterium(raw\"")
+    @test startswith(replay(json), "using MRSI, MRSITwix; reconstruct_online(raw\"")
     @test occursin("old_headers=false", replay(json))
     @test occursin("n_fid=136", replay(json))
     @test Core.eval(Module(), Meta.parse(replay(json)))[:mrsi] == deuterium[:mrsi]

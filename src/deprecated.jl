@@ -34,7 +34,8 @@ end
 
 renamed_pipeline(pipeline::Symbol) = pipeline === :ice ? (Base.depwarn("the pipeline :ice is deprecated, use :online", :renamed_pipeline); :online) : pipeline
 
-# `kw` with the old option names and values replaced by the current ones
+# `kw` with the old option names and values replaced by the current ones. Keyword pairs in, keyword pairs out:
+# callers splat the result as keywords and iterate it as pairs.
 function renamed_options(kw)
     old_online = haskey(kw, :ice)
     old_mode = get(kw, :do_hamming_filter_z, nothing) === :ice
@@ -48,14 +49,14 @@ function renamed_options(kw)
     end
     haskey(options, :do_hamming_filter_z) && (options[:do_hamming_filter_z] = renamed_mode(options[:do_hamming_filter_z]))
     old_reference && (options[:frequency_drift_reference] = renamed_reference(options[:frequency_drift_reference]))
-    return (; options...)
+    return pairs((; options...))
 end
 
 # The same for a function with an explicit `online` keyword: its value, and the rest of `kw`
 function renamed_options(online, kw)
     haskey(kw, :ice) || return online, renamed_options(kw)
     Base.depwarn("the keyword `ice` is deprecated, use `online`", :renamed_options)
-    return kw[:ice], renamed_options(Base.structdiff((; kw...), (; ice=nothing)))
+    return kw[:ice], renamed_options(pairs(Base.structdiff((; kw...), (; ice=nothing))))
 end
 
 # For a function whose only other keywords are its own

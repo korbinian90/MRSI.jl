@@ -117,37 +117,35 @@ function dft_z(kdata::AbstractArray{T,5}, kz, n_slices; weights=ones(length(kz))
 end
 
 """
-    csi = reconstruct_density_weighted(info::ScanInfo; z_weighting=:none, kw...)
+    csi = reconstruct_density_weighted(info::ScanInfo; i_rep=1, grid=nothing, z_weighting=:none, kw...)
 
-Reconstruct one density-weighted scan: the in-plane steps are unchanged (each
-circle is FOV-shifted, density-compensated and DFT'd as usual), only the
-accumulation and the slice transform differ. Returns `(nx, ny, n_part, n_fid, n_channels)`.
+Reconstruct one repetition of a density-weighted scan: the in-plane steps are unchanged (each circle is FOV-shifted,
+density-compensated and DFT'd as usual, with `density_weighted_options`), only the accumulation, by measured kz, and
+the slice transform differ. `grid` is an `allocate_volume` with the circles already added, as `Reconstruction` collects
+them. Returns `(nx, ny, n_part, n_fid, n_channels)`.
 """
-function reconstruct_density_weighted(info::ScanInfo; datatype=ComplexF32, mmap=:auto, i_rep=1,
-        z_weighting=:none, effective_area=false, do_hamming_filter=protocol_kspace_window(info) in (:hamming, :hann),
-        do_hamming_filter_z=false, kw...)
+function reconstruct_density_weighted(info::ScanInfo; i_rep=1, grid=nothing, z_weighting=:none, kw...)
+    if isnothing(grid)
+        options = density_weighted_options(info; kw...)
+        grid = allocate_volume(info; options...)
+        circles = reduce(vcat, last(sort_into_density_weighted_circles(info, i_rep)))
+        accumulate_into_grid!(grid.data, [slice!(grid, c) for c in circles], circles) do circle
+            reconstruct(circle; options...)
+        end
+    end
+    return reconstruct(info; grid, z_weighting)
+end
+
+# The options of the per-circle step of a density-weighted scan. `online` only selects the 1/n_points_on_circle
+# normalisation here (what the online reconstruction applies); the opt-in effective-area path needs the measured radii
+# instead. With the default no radius list is used at all, which is what lets the online reconstruction reproduce this
+# weighting from a single circle's readout header.
+function density_weighted_options(info::ScanInfo; effective_area=false,
+        do_hamming_filter=protocol_kspace_window(info) in (:hamming, :hann), do_hamming_filter_z=false, kw...)
     check_fov_shift_rotation(get(kw, :fov_shift_rotation, :siemens))
     check_kspace_window(get(kw, :kspace_window, default_kspace_window(info)))
-    if do_hamming_filter_z !== false
+    do_hamming_filter_z === false ||
         @warn "do_hamming_filter_z is not applicable to a density-weighted acquisition (the sampling density is the apodization); disabling it"
-    end
-
-    kz, circle_groups = sort_into_density_weighted_circles(info, i_rep)
-    sz = (info[:n_frequency], info[:n_frequency], length(kz), info[:n_fid], get_channel_size(info, kw))
-    kz_data, mapped = allocate_image(sz, datatype, mmap)
-
-    circles = [circle for group in circle_groups for circle in group]
-    slices = [i for (i, group) in enumerate(circle_groups) for _ in group]
-
-    # `online` only selects the 1/n_points_on_circle normalisation here (what the online
-    # reconstruction applies); the opt-in effective-area path needs the measured radii instead.
-    # With the default no radius list is used at all, which is what lets the online
-    # reconstruction reproduce this weighting from a single circle's readout header.
-    accumulate_into_grid!(kz_data, slices, circles) do circle
-        reconstruct(circle; datatype, online=!effective_area, effective_area,
-                    do_hamming_filter, do_hamming_filter_z=false, kw...)
-    end
-    sync_mapped!(kz_data, mapped)
-
-    return dft_z(kz_data, kz, info[:n_part]; weights=z_density_weights(kz, z_weighting))
+    return Dict{Symbol,Any}(kw..., :online => !effective_area, :effective_area => effective_area,
+                            :do_hamming_filter => do_hamming_filter, :do_hamming_filter_z => false, :density_weighted => true)
 end

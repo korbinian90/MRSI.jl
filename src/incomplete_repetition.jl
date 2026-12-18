@@ -29,19 +29,25 @@ function circle_adcs(info::ScanInfo, n_slots, n_ave)
         haskey(adcs, k) || (adcs[k] = zeros(Int, n_TI_max, n_ave); first_header[k] = h)
         adcs[k][h[:TI], h[:ave]] += 1
     end
-    # The TIs of a circle are in its headers; older builds leave them out, then the most any repetition acquired count
-    acquired_TIs = Dict{NTuple{2,Int},Int}()
-    for h in headers
-        k = key(h)[2:3]
-        acquired_TIs[k] = max(get(acquired_TIs, k, 0), h[:TI])
-    end
+    acquired = acquired_TIs(headers)
     function n_TI(k)
         declared = first_header[k][:n_TI]
-        return declared > 0 ? declared : acquired_TIs[k[2:3]]
+        return declared > 0 ? declared : acquired[(first_header[k][:SEG], k[3])]
     end
     needed(k) = adcs_needed(first_header[k], info, n_TI(k))
     complete(k) = all(>=(needed(k)), adcs[k][1:n_TI(k), :])
     return (; key, adcs, n_TI, needed, complete)
+end
+
+# The TIs of a circle are in its headers; older builds leave them out, then the most any repetition acquired count,
+# keyed (partition, circle)
+function acquired_TIs(headers)
+    acquired = Dict{NTuple{2,Int},Int}()
+    for h in headers
+        k = (h[:SEG], h[:circle])
+        acquired[k] = max(get(acquired, k, 0), h[:TI])
+    end
+    return acquired
 end
 
 """

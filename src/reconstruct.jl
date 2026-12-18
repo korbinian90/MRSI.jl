@@ -61,17 +61,8 @@ function override_larmor_frequency!(scan_info::MeasurementInfo, larmor_frequency
     return scan_info
 end
 
-# What a stream reconstruction finished before the stream ended, each part checked to be what the whole
-# measurement gives: the channel mixing matrix and frequency drift of `handle_prescans`, the prescan images, and per
-# repetition the MRSI grid (see `reconstruct(::ScanInfo)`)
-Base.@kwdef struct EarlyResults
-    channel_mixing_matrix::Any = nothing
-    frequency_drift::Any = nothing
-    prescan::Any = nothing
-    grids::Dict{Int,Any} = Dict{Int,Any}()
-end
-
-function handle_prescans(scan_info::MeasurementInfo, early=EarlyResults(); frequency_drift_correction=FREQUENCY_DRIFT_DEFAULTS.correction, n_compressed_coils=:from_dat, do_noise_decorrelation=:auto, old_headers=false, kw...)
+# The channel mixing matrix and, with `estimate_drift`, the frequency drift of all drift readouts
+function handle_prescans(scan_info::MeasurementInfo; estimate_drift=true, frequency_drift_correction=FREQUENCY_DRIFT_DEFAULTS.correction, n_compressed_coils=:from_dat, do_noise_decorrelation=:auto, old_headers=false, kw...)
     kw = Dict{Symbol,Any}(kw...) # required to modify kw
     haskey(kw, :frequency_drift_reference) && (kw[:frequency_drift_reference] = renamed_reference(kw[:frequency_drift_reference]))
     kw[:frequency_drift_correction] = frequency_drift_correction # stays in kw, where the provenance reads the options used
@@ -79,24 +70,22 @@ function handle_prescans(scan_info::MeasurementInfo, early=EarlyResults(); frequ
         estimator=get(kw, :frequency_drift_estimator, FREQUENCY_DRIFT_DEFAULTS.estimator),
         reference=get(kw, :frequency_drift_reference, FREQUENCY_DRIFT_DEFAULTS.reference))
 
-    if haskey(scan_info, :freqdrift) && !isnothing(frequency_drift_correction)
+    if estimate_drift && haskey(scan_info, :freqdrift) && !isnothing(frequency_drift_correction)
         @info "Using frequency drift correction: $frequency_drift_correction"
-        kw[:frequency_drift] = isnothing(early.frequency_drift) ?
-            (frequency_drift_correction, get_frequency_drift_with_positions(scan_info; kw...)) : early.frequency_drift
-    else
+        kw[:frequency_drift] = (frequency_drift_correction, get_frequency_drift_with_positions(scan_info; kw...))
+    elseif estimate_drift
         @info "No frequency drift correction"
     end
 
     if !haskey(kw, :channel_mixing_matrix)
-        kw[:channel_mixing_matrix] = isnothing(early.channel_mixing_matrix) ?
-            coil_compression_and_noise_decorrelation(scan_info, n_compressed_coils, do_noise_decorrelation, old_headers) :
-            early.channel_mixing_matrix
+        kw[:channel_mixing_matrix] =
+            coil_compression_and_noise_decorrelation(scan_info, n_compressed_coils, do_noise_decorrelation, old_headers)
     end
 
     return kw
 end
 
-function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=true, ref_point_for_combine=5, combine_method=:musical, coil_reference=:auto, coil_weights=nothing, zero_fill=false, brain_mask=nothing, do_B0_correction=false, do_hamming_filter_z=true, kspace_window=default_kspace_window(scan_info), mrsi_grid=nothing, kw...)
+function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=true, ref_point_for_combine=5, combine_method=:musical, coil_reference=:auto, coil_weights=nothing, zero_fill=false, brain_mask=nothing, do_B0_correction=false, do_hamming_filter_z=true, kspace_window=default_kspace_window(scan_info), mrsi_grid=nothing, refscan=nothing, kw...)
     # The reference scan is optional: a short water-reference acquisition can be
     # measured without one.
     has_refscan = haskey(scan_info, :reference)
@@ -107,7 +96,9 @@ function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=t
     weight_source === :prescan && !has_refscan && reference_scan_expected(scan_info) &&
         @warn "The protocol announces a reference scan that was not acquired: the prescan is the coil reference"
 
-    refscan = has_refscan ? reconstruct(scan_info[:reference]; i_rep, do_hamming_filter_z, kspace_window, kw...) : nothing
+    if has_refscan && isnothing(refscan)
+        refscan = reconstruct(scan_info[:reference]; i_rep, do_hamming_filter_z, kspace_window, kw...)
+    end
     csi = reconstruct(scan_info[:mrsi]; i_rep, grid=mrsi_grid, do_hamming_filter_z, kspace_window, kw...)
 
     if !isnothing(lipid_decon)
@@ -144,12 +135,12 @@ function reconstruct_repetition(scan_info, i_rep; lipid_decon=nothing, combine=t
         B0_correction_fids!(csi, B0, scan_info[:mrsi][:dwelltime])
     end
 
-    if zero_fill
-        filled_size = (size(csi)[1:3]..., scan_info[:mrsi][:vec_size], size(csi, 5))
-        csi = PaddedView(0, csi, filled_size[1:ndims(csi)])
-    end
+    zero_fill && (csi = zero_filled(csi, scan_info[:mrsi]))
     return csi
 end
+
+# The FIDs zero-filled to the spectral points of the protocol
+zero_filled(csi, info) = PaddedView(0, csi, (size(csi)[1:3]..., info[:vec_size], size(csi)[5:end]...))
 
 function resolved_coil_weight_source(scan_info, combine, coil_weights, coil_reference, n_channels)
     source = coil_weight_source(scan_info, combine == true, !isnothing(coil_weights), coil_reference, n_channels)
@@ -158,30 +149,31 @@ function resolved_coil_weight_source(scan_info, combine, coil_weights, coil_refe
 end
 
 """
-    reconstruct(info::ScanInfo; i_rep=1, grid=nothing, kw...)
+    reconstruct(info::ScanInfo; i_rep=1, grid=nothing, z_weighting=:none, kw...)
 
-One repetition of a scan. `grid` holds the repetition's circles already added by `add_circles!` into an
-`allocate_grid`, as a stream reconstruction collects them while the scan runs.
+One repetition of a scan. `grid` is the repetition's `allocate_volume` with its circles already added, as
+`Reconstruction` collects them. Along z the FFT, or for a density-weighted volume the non-uniform DFT over its
+measured kz (`z_weighting`, see `z_density_weights`).
 """
-function reconstruct(info::ScanInfo; i_rep=1, grid=nothing, kw...)
+function reconstruct(info::ScanInfo; i_rep=1, grid=nothing, z_weighting=:none, kw...)
     kw = renamed_options(kw)
     check_fov_shift_rotation(get(kw, :fov_shift_rotation, :siemens))
     check_kspace_window(get(kw, :kspace_window, :hamming))
     if isnothing(grid)
-        grid = allocate_grid(info; kw...)
-        add_circles!(first(grid), sort_into_circles(info, i_rep); kw...)
+        grid = allocate_volume(info; kw...)
+        add_circles!(grid.data, sort_into_circles(info, i_rep); kw...)
     end
-    csi, mapped = grid
-    fft_slice_dim!(csi)
-    sync_mapped!(csi, mapped)
+    if !isnothing(grid.kz)
+        sync_mapped!(grid.data, grid.mapped)
+        order = sortperm(grid.kz)
+        kz = grid.kz[order]
+        return dft_z(view(grid.data, :, :, order, :, :), kz, info[:n_part]; weights=z_density_weights(kz, z_weighting))
+    end
+    fft_slice_dim!(grid.data)
+    sync_mapped!(grid.data, grid.mapped)
 
-    return csi
+    return grid.data
 end
-
-# The image of one repetition before the slice FFT, with its memory map (see `allocate_image`)
-allocate_grid(info::ScanInfo; datatype=ComplexF32, mmap=:auto, kw...) =
-    allocate_image((info[:n_frequency], info[:n_frequency], info[:n_part], info[:n_fid], get_channel_size(info, kw)),
-                   datatype, mmap)
 
 """
     add_circles!(grid, circles; datatype=ComplexF32, show_progress=true, kw...)
@@ -230,7 +222,7 @@ function accumulate_into_grid!(reconstruct_circle, target, slices, circles;
 
         ProgressMeter.update!(progress, chunk_stop)
     end
-    finish!(progress)
+    ProgressMeter.finish!(progress)
     return target
 end
 
@@ -283,49 +275,124 @@ function reconstruct_uncombined(scan_info::MeasurementInfo; scans=[:mrsi, :refer
 end
 
 # The prescan goes to FIRE without the Hamming windows, as on the scanner; they only shape the MRSI data.
-unfiltered_prescan_kw(kw) = merge(kw, Dict{Symbol,Any}(:do_hamming_filter => false, :do_hamming_filter_z => false))
+unfiltered_prescan_kw(kw) = merge(kw, Dict{Symbol,Any}(:do_hamming_filter => false, :do_hamming_filter_z => false,
+                                                         :density_weighted => false))
 
-reconstruct_online(scan_info::MeasurementInfo; kw...) = reconstruct_online(scan_info, EarlyResults(); kw...)
+function reconstruct_online(scan_info::MeasurementInfo; provenance=nothing, hash_input=false, kw...)
+    r, setup = start_online(scan_info; kw...)
+    try
+        foreach(h -> push!(r, h), imaging_readouts(scan_info))
+        return finish_online!(r, setup, scan_info; provenance, hash_input)
+    finally
+        stop!(r)
+    end
+end
 
-function reconstruct_online(scan_info::MeasurementInfo, early::EarlyResults; prescan=true,
-        provenance=nothing, hash_input=false, larmor_frequency=nothing, kw...)
+# The `Reconstruction` of `reconstruct_online` from the measurement as it is at its first readout after the noise
+# and prescan readouts; its first work are the prescan images, which `on_result` gets at once
+function start_online(scan_info::MeasurementInfo; prescan=true, larmor_frequency=nothing, gyromagnetic_ratio=:auto,
+                      n_fid=nothing, denoise=false, on_result=nothing, kw...)
+    denoise === false || tmppca_loaded() || error(TMPPCA_NOT_LOADED)
+    override_nucleus!(scan_info, gyromagnetic_ratio, n_fid)
     online, kw = online_options(scan_info; larmor_frequency, kw...)
     # handle_prescans consumes these, but the record and the replay need them
     prescan_options = (; (k => kw[k] for k in (:n_compressed_coils, :do_noise_decorrelation, :old_headers) if haskey(kw, k))...)
-    kw = handle_prescans(scan_info, early; kw...)
-
-    reco_scans = Dict{Symbol, Any}()
+    # a matrix the caller supplies is a setting, one handle_prescans computes is data
+    computed = haskey(kw, :channel_mixing_matrix) ? (;) : (; channel_mixing_matrix=0)
+    kw = handle_prescans(scan_info; estimate_drift=false, kw...)
+    circle_options = merge(kw, Dict{Symbol,Any}(:online => online,
+        :kspace_window => get(kw, :kspace_window, default_kspace_window(scan_info))))
+    # denoising takes all repetitions together: the MRSI values then come at the end, zero-filled after it
+    tail_kw = denoise === false ? kw : merge(kw, Dict{Symbol,Any}(:zero_fill => false))
+    tail(info, i_rep, volumes) = online_repetition(info, i_rep, online, tail_kw, volumes)
+    deliver = denoise === false || isnothing(on_result) ? on_result : (key, i, value) -> key === :mrsi || on_result(key, i, value)
+    r = Reconstruction(scan_info, circle_options, tail; on_result=deliver)
+    images = Ref{Any}(nothing)
     if haskey(scan_info, :prescan) && prescan
-        reco_scans[:prescan] = isnothing(early.prescan) ? prescan_images(scan_info, online, kw) : early.prescan
+        enqueue!(r, function ()
+            images[] = prescan_images(scan_info, online, kw)
+            isnothing(on_result) || foreach(((i, image),) -> on_result(:prescan, i, image), pairs(images[]))
+        end)
     end
+    # explicit keywords, not in kw; the record and the replay need them
+    explicit = (; (k => v for (k, v) in pairs((; larmor_frequency, gyromagnetic_ratio, n_fid, denoise))
+                   if !(isnothing(v) || v === :auto || v === false))..., (prescan ? (;) : (; prescan))...)
+    return r, (; online, kw, prescan_options, computed, explicit, denoise, on_result, images)
+end
+
+# The nucleus and FID points the caller states, over those of the measurement; the radii it holds follow the
+# gyromagnetic ratio
+function override_nucleus!(scan_info, gyromagnetic_ratio, n_fid)
+    main = scan_info[:mrsi]
+    if gyromagnetic_ratio !== :auto && gyromagnetic_ratio != MRSI.gyromagnetic_ratio(main)
+        scan_info[:gyromagnetic_ratio] = gyromagnetic_ratio
+        haskey(main.individual, :radii) && (main[:radii] = read_radii(main))
+    end
+    isnothing(n_fid) || (main[:n_fid] = n_fid)
+end
+
+# The result of `reconstruct_online` once all readouts of `scan_info` are in
+function finish_online!(r::Reconstruction, setup, scan_info::MeasurementInfo; provenance=nothing, hash_input=false)
+    results = finish!(r; keep=(scan, i_rep) -> i_rep <= scan_info[scan][:n_rep])
+    # the partitions of a density-weighted scan are its measured kz, which have no layout to report
+    get(setup.kw, :density_weighted, false) ||
+        foreach(scan -> haskey(scan_info, scan) && report_circle_layout!(scan_info[scan]), (:reference, :mrsi))
+    reco_scans = Dict{Symbol,Any}()
+    isnothing(setup.images[]) || (reco_scans[:prescan] = setup.images[])
     # combine_patrefscan takes an RSOS over channels and discards the phase, so
     # the uncombined scans are kept as well: B0 estimation needs the phase.
     # The reference scan is optional, so both keys stay absent without one.
-    if haskey(scan_info, :reference)
-        references = [reconstruct(scan_info[:reference]; i_rep, online, kw...) for i_rep in 1:scan_info[:reference][:n_rep]]
-        reco_scans[:reference_uncombined] = references
-        reco_scans[:reference] = combine_patrefscan.(references)
-    else
+    haskey(scan_info, :reference) || !reference_scan_expected(scan_info) ||
         @warn "No reference scan in this measurement: no reference scan is returned"
+    for key in (:reference_uncombined, :reference, :mrsi)
+        values = [results[i][key] for i in sort!(collect(keys(results))) if haskey(results[i], key)]
+        isempty(values) || (reco_scans[key] = values)
     end
-    reco_scans[:mrsi] = [reconstruct_repetition(scan_info, i_rep; online, mrsi_grid=get(early.grids, i_rep, nothing), kw...)
-                         for i_rep in 1:scan_info[:mrsi][:n_rep]]
+    haskey(reco_scans, :mrsi) || error("No MRSI circle holds the ADCs of its $(scan_info[:mrsi][:n_fid]) FID points")
+
+    (; online, kw, prescan_options, computed, explicit, denoise) = setup
+    denoise_record = nothing
+    if denoise !== false
+        reps = sort!([i for (i, entries) in results if haskey(entries, :mrsi)])
+        mrsi = denoise_reconstruction(reco_scans[:mrsi], denoise)
+        # the tensor modes are those of the denoised FIDs, not of the zero-filled output
+        isnothing(provenance) || (denoise_record = denoise_provenance(mrsi, denoise))
+        get(kw, :zero_fill, false) && (mrsi = [zero_filled(csi, scan_info[:mrsi]) for csi in mrsi])
+        reco_scans[:mrsi] = mrsi
+        isnothing(setup.on_result) || foreach(((i, csi),) -> setup.on_result(:mrsi, i, csi), zip(reps, mrsi))
+    end
 
     if !isnothing(provenance)
         # kw has already been through handle_prescans, so drop the two entries that
         # are computed data rather than settings
-        passed = merge(Base.structdiff(NamedTuple(kw), (; frequency_drift=0, channel_mixing_matrix=0)), prescan_options)
-        # An explicit keyword, so it is not in kw; the replay needs it.
-        isnothing(larmor_frequency) || (passed = merge(passed, (; larmor_frequency)))
-        plan = reconstruction_plan(:online, scan_info; online, data_channels=get_channel_size(scan_info[:mrsi], kw), passed...)
+        passed = merge(Base.structdiff(NamedTuple(kw), computed), prescan_options, explicit)
+        settings = Base.structdiff(passed, (; gyromagnetic_ratio=0, n_fid=0, denoise=0, prescan=0))
+        plan = with_denoise_options(reconstruction_plan(:online, scan_info; online,
+                                        data_channels=get_channel_size(scan_info[:mrsi], kw), settings...), denoise_record)
         record = online_provenance(plan, scan_info, reco_scans[:mrsi];
-            call=reproduce_block("reconstruct_online", replay_source(scan_info), merge((; online), passed)),
+            call=reproduce_block("reconstruct_online", replay_source(scan_info), merge((; online), passed);
+                                 denoised=!isnothing(denoise_record)),
             hash_input)
         write_provenance(provenance, record)
         reco_scans[:provenance] = record
     end
 
     return reco_scans
+end
+
+# The values of one repetition from its volumes: the reference scan's, uncombined and combined, and the MRSI scan's
+function online_repetition(scan_info, i_rep, online, kw, volumes)
+    entries = Dict{Symbol,Any}()
+    refscan = nothing
+    if haskey(volumes, :reference)
+        refscan = reconstruct(scan_info[:reference]; i_rep, grid=volumes[:reference], online, kw...)
+        entries[:reference_uncombined] = refscan
+        entries[:reference] = combine_patrefscan(refscan)
+    end
+    if haskey(volumes, :mrsi)
+        entries[:mrsi] = reconstruct_repetition(scan_info, i_rep; online, mrsi_grid=volumes[:mrsi], refscan, kw...)
+    end
+    return entries
 end
 
 # The prescan images, one per repetition. Acquired before the first drift readout, so there is no drift to correct.
@@ -339,20 +406,27 @@ prescan_images(scan_info, online, kw) =
 The options of `reconstruct_online` for this measurement: the caller's, and where the caller does not choose, the
 protocol's. Fails before any data is read when several channels have no coil reference.
 """
-function online_options(scan_info::MeasurementInfo; online=true, larmor_frequency=nothing, kw...)
+function online_options(scan_info::MeasurementInfo; online=true, larmor_frequency=nothing, reference_pending=false,
+                        density_weighted=:auto, kw...)
     online, kw = renamed_options(online, kw)
-    is_density_weighted(scan_info[:mrsi]) &&
-        error("This scan is density weighted: `reconstruct_online` transforms equidistant partitions only")
+    haskey(kw, :gradient_delay) && throw(ArgumentError("gradient_delay was renamed to gradient_delay_us"))
+    get(kw, :gradient_delay_us, nothing) === :protocol && (kw = Base.structdiff((; kw...), (; gradient_delay_us=0)))
     override_larmor_frequency!(scan_info, larmor_frequency)
+    kw = Dict{Symbol,Any}(pairs(kw)...)
+    # the caller's choice of the partition sampling stays in kw, for the record and the replay
+    density_weighted === :auto || (kw[:density_weighted] = Bool(density_weighted))
+    # density weighted (from the protocol, see `is_density_weighted`): in plane as usual, along z the DFT over the
+    # measured kz; with `effective_area` the radii of the acquired circles
+    if density_weighted === :auto ? is_density_weighted(scan_info[:mrsi]) : density_weighted
+        kw = density_weighted_options(scan_info[:mrsi]; kw...)
+        online = pop!(kw, :online)
+        online || (scan_info[:mrsi][:radii] = read_radii(scan_info[:mrsi], n_circles_acquired(scan_info[:mrsi])))
+    end
     # The protocol's correction switches are the defaults, where the caller
     # does not choose: frequency offset, frequency drift and gradient delay.
-    kw = Dict{Symbol,Any}(kw...)
     if !haskey(kw, :frequency_drift_correction) && !scan_info[:protocol_do_freq_drift_correction]
         kw[:frequency_drift_correction] = nothing
     end
-    # requested by the protocol, or by the caller, without a drift readout to fit
-    !isnothing(get(kw, :frequency_drift_correction, :protocol)) && !haskey(scan_info, :freqdrift) &&
-        @warn "Frequency drift correction requested, but no drift readouts arrived: no drift correction"
     if !haskey(kw, :do_freq_cor) && !scan_info[:protocol_do_freq_offset_correction]
         kw[:do_freq_cor] = false
     end
@@ -367,149 +441,26 @@ function online_options(scan_info::MeasurementInfo; online=true, larmor_frequenc
         kw[:combine] = default_combine(scan_info; kw...)
         warn_no_combination(scan_info, kw[:combine], data_channels(scan_info; kw...))
     end
-    # fail before the drift fit and the coil compression when several channels have no coil reference
-    resolved_coil_weight_source(scan_info, kw[:combine], get(kw, :coil_weights, nothing), get(kw, :coil_reference, :auto),
-                                data_channels(scan_info; kw...))
+    # fail before the coil compression when several channels have no coil reference; in a stream, a reference scan
+    # the protocol announces may still come
+    reference_pending && reference_scan_expected(scan_info) ||
+        resolved_coil_weight_source(scan_info, kw[:combine], get(kw, :coil_weights, nothing),
+                                    get(kw, :coil_reference, :auto), data_channels(scan_info; kw...))
     return online, kw
 end
 
 """
-    reco = reconstruct_deuterium(scan_info; n_fid=nothing, gyromagnetic_ratio=:auto, density_weighted=:auto,
-                                 gradient_delay_us=:protocol, datatype=ComplexF32, mmap=false, kw...)
+    reco = reconstruct_deuterium(scan_info; kw...)
 
-Reconstruct a CRT-MRSI measurement of a nucleus other than 1H, such as 2H (DMI) or 31P
-(`reconstruct_deuterium(filename; ...)` for a raw file). Every nucleus takes the same steps: those of
-the online reconstruction (FOV shift, density compensation, in-plane DFT, slice FFT), with the
-gyromagnetic ratio of the nucleus scaling the k-space radii, for protocols that (a) have no reference
-scan, so the channels are kept separate, (b) may not state their FID points (so `n_fid` is derived
-from the ADC data), and (c) have no frequency drift correction. 1H data are taken too, for testing.
-
-Returns `Dict(:mrsi => csi_list)` with one `csi` of shape `(nx, ny, nz, n_fid, n_channels)`
-per repetition, matching `reconstruct_online`'s `:mrsi` entry so it is a drop-in
-sibling. A single-repetition file therefore gives a one-element list. With `provenance` the record is also
-returned as `:provenance`.
-
-Density-weighted acquisitions (non-uniform partition sampling, selected in the
-protocol, see `is_density_weighted`) are dispatched to
-`reconstruct_density_weighted`.
-
-- `n_fid=nothing` (default) takes the FID length of the measurement info, which the raw
-  file reader derives from the ADC data where the protocol leaves it unset; pass an integer to override.
-- `strict=false` (default, read with the measurement) leaves out circles the acquisition did not
-  finish and zero-fills an incomplete last repetition, with a warning; `true` raises instead. After
-  a stop or failure (no regular end) the unfinished last repetition is dropped with a warning.
-- `old_headers=:auto` (default, raw files) detects the header layout from the data; `false`
-  forces the newer layout, `true` the older one.
-- `gyromagnetic_ratio=:auto` (default) preserves the nucleus gyromagnetic ratio
-  auto-detected from the protocol (e.g. 6.536 for 2H, 17.235 for 31P, or 42.577 for 1H phantom tests);
-  pass an explicit number to override.
-- `density_weighted=:auto` (default) takes density-weighted partition sampling from
-  the protocol's density selection, or from its circle count where it states its
-  k-space window; pass `true` or `false` to override.
-- `gradient_delay_us=:protocol` (default) applies the gradient delay calibration unless
-  the protocol switches it off, as the online reconstruction does. `[0,0,0]` disables it; pass a complex
-  vector to apply your own.
-- `do_freq_cor=true` (default) applies the frequency-offset correction;
-- `do_noise_decorrelation=:auto` (default) noise-decorrelates with the noise scan where the
-  measurement has one, and `n_compressed_coils=:from_dat` compresses as the protocol asks, both
-  as the online reconstruction does; see `reconstruct`.
-- `denoise=false` (default) skips denoising, so the output stays comparable with
-  the online reconstruction, which does not denoise. `denoise=true`
-  applies tensor MP-PCA with the settings of the MATLAB reference MRSI_Reconstruction.m
-  (a `nx/4` cubic patch, modes `{t, rep, xy, z}`, all repetitions denoised
-  together); pass a NamedTuple to override any `denoise_tmppca` keyword.
-  Denoising needs the package TensorMPPCA loaded next to MRSI.
+Deprecated: `reconstruct_online` reconstructs every nucleus, with the defaults of the protocol. This keeps the former
+defaults of nuclei other than 1H (channels kept apart, frequency offset correction on, no frequency drift
+correction, no prescan images) and returns `Dict(:mrsi => csi_list)`.
 """
-function reconstruct_deuterium(scan_info::MeasurementInfo;
-        gyromagnetic_ratio = :auto,
-        density_weighted = :auto,
-        n_fid = nothing,
-        gradient_delay_us = :protocol,
-        gradient_delay = nothing,
-        online = true,
-        do_freq_cor = true,
-        n_compressed_coils = :from_dat,
-        do_noise_decorrelation = :auto,
-        zero_fill = false,
-        denoise = false,
-        provenance = nothing,
-        hash_input = false,
-        kw...)
-    online, kw = renamed_options(online, kw)
-
-    denoise === false || tmppca_loaded() || error(TMPPCA_NOT_LOADED)
-    main_scan = scan_info[:mrsi]
-
-    # The radii scale with the gyromagnetic ratio, which measurement_info detects from the protocol;
-    # an explicit one replaces it and the radii are recomputed.
-    if gyromagnetic_ratio !== :auto && gyromagnetic_ratio != MRSI.gyromagnetic_ratio(main_scan)
-        scan_info[:gyromagnetic_ratio] = gyromagnetic_ratio
-        main_scan[:radii] = read_radii(main_scan)
-    end
-
-    isnothing(n_fid) || (main_scan[:n_fid] = n_fid)
-    isnothing(gradient_delay) || throw(ArgumentError("gradient_delay was renamed to gradient_delay_us"))
-    if gradient_delay_us === :protocol
-        gradient_delay_us = scan_info[:protocol_do_grad_delay_correction] ? GRADIENT_DELAY_US : NO_GRADIENT_DELAY_US
-    end
-
-    # Noise decorrelation and coil compression as on the 1H path, and as the online reconstruction applies them
-    # to every nucleus. No drift readouts, so no frequency drift correction.
-    channel_mixing_matrix = get(kw, :channel_mixing_matrix) do
-        coil_compression_and_noise_decorrelation(scan_info, n_compressed_coils, do_noise_decorrelation)
-    end
-    shared = (; do_fov_shift=true, do_freq_cor, gradient_delay_us, channel_mixing_matrix, frequency_drift=nothing)
-
-    is_dw = density_weighted === :auto ? is_density_weighted(main_scan) : Bool(density_weighted)
-    if is_dw
-        # The nominal n_frequency/2 circles and the analytic circles-per-partition
-        # layout do not hold here, so the radii have to cover every acquired circle.
-        main_scan[:radii] = read_radii(main_scan, n_circles_acquired(main_scan))
-    end
-
-    csi_list = map(1:main_scan[:n_rep]) do i_rep
-        if is_dw
-            reconstruct_density_weighted(main_scan; i_rep, shared..., kw...)
-        else
-            reconstruct(main_scan; i_rep, online, shared..., kw...)
-        end
-    end
-
-    # denoise the acquired FIDs, before any spectral zero fill
-    csi_list = denoise_reconstruction(csi_list, denoise)
-    # the record's tensor modes are those of the denoised FIDs, not of the zero-filled output
-    denoise_record = isnothing(provenance) ? nothing : denoise_provenance(csi_list, denoise)
-
-    if zero_fill
-        csi_list = map(csi_list) do csi
-            filled_size = (size(csi)[1:3]..., main_scan[:vec_size], size(csi, 5))
-            PaddedView(0, csi, filled_size[1:ndims(csi)])
-        end
-    end
-
-    reco = Dict{Symbol,Any}(:mrsi => csi_list)
-    if !isnothing(provenance)
-        plan = with_denoise_options(
-            reconstruction_plan(:deuterium, scan_info; online, do_freq_cor, do_noise_decorrelation,
-                data_channels=get_channel_size(main_scan, shared),
-                gradient_delay_us, zero_fill, density_weighted=is_dw, kw...),
-            denoise_record)
-        kw_call = merge((; online, do_freq_cor, gradient_delay_us, zero_fill, denoise),
-                        gyromagnetic_ratio === :auto ? (;) : (; gyromagnetic_ratio),
-                        density_weighted === :auto ? (;) : (; density_weighted),
-                        isnothing(n_fid) ? (;) : (; n_fid),
-                        n_compressed_coils === :from_dat ? (;) : (; n_compressed_coils),
-                        do_noise_decorrelation === :auto ? (;) : (; do_noise_decorrelation),
-                        NamedTuple(kw))
-        record = deuterium_provenance(plan, scan_info, csi_list;
-            call=reproduce_block("reconstruct_deuterium", replay_source(scan_info), kw_call;
-                denoised=!isnothing(plan.denoise_options)),
-            hash_input)
-        write_provenance(provenance, record)
-        reco[:provenance] = record
-    end
-
-    return reco
+function reconstruct_deuterium(scan_info::MeasurementInfo; combine=false, do_freq_cor=true,
+                               frequency_drift_correction=nothing, prescan=false, kw...)
+    Base.depwarn("reconstruct_deuterium is deprecated, use reconstruct_online", :reconstruct_deuterium)
+    reco = reconstruct_online(scan_info; combine, do_freq_cor, frequency_drift_correction, prescan, kw...)
+    return Dict{Symbol,Any}(:mrsi => reco[:mrsi])
 end
 
 """
@@ -537,23 +488,23 @@ end
 provenance record resolves its numbers through here rather than restating them."""
 function denoise_options(csi, denoise::NamedTuple)
     patch = size(csi, 1) ÷ 4   # shape recommended by Christensen et al. 2023, doi:10.1002/mrm.29817
-    defaults = (; window=(patch, patch, patch), indices=[[4], [5], [1, 2], [3]])
+    defaults = (; window=min.((patch, patch, patch), size(csi)[1:3]), indices=[[4], [5], [1, 2], [3]])
     return merge(defaults, denoise)
 end
 
 denoise_reconstruction(csi_list::AbstractVector, denoise::Bool) =
     denoise ? denoise_reconstruction(csi_list, (;)) : csi_list
 function denoise_reconstruction(csi_list::AbstractVector, denoise::NamedTuple)
-    length(csi_list) == 1 && return [denoise_reconstruction(only(csi_list), denoise)]
+    length(csi_list) == 1 && ndims(only(csi_list)) == 5 && return [denoise_reconstruction(only(csi_list), denoise)]
 
     volume = size(first(csi_list))
     all(==(volume) ∘ size, csi_list) || error("repetitions differ in size, cannot denoise them together")
 
-    stacked = cat(csi_list...; dims=6)   # (nx, ny, nz, n_fid, n_channels, n_rep)
-    merged = reshape(stacked, volume[1:4]..., :)
+    # a combined volume has no channel axis: (nx, ny, nz, n_fid, n_channels * n_rep) either way
+    merged = reshape(cat(csi_list...; dims=length(volume) + 1), volume[1:4]..., :)
     denoised = reshape(denoise_reconstruction(merged, denoise), volume..., length(csi_list))
 
-    return [copy(selectdim(denoised, 6, i)) for i in eachindex(csi_list)]
+    return [copy(selectdim(denoised, length(volume) + 1, i)) for i in eachindex(csi_list)]
 end
 
 """

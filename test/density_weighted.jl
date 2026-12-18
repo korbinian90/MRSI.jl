@@ -158,7 +158,9 @@ end
     @test_throws ArgumentError MRSI.reconstruct_density_weighted(info; fov_shift_rotation=:bogus)
 end
 
-@testitem "density weighted: reconstruct_online refuses the scan" setup = [KSpaceWindowSlot] begin
+@testitem "density weighted: reconstruct_online transforms along z by the measured kz" setup = [KSpaceWindowSlot] begin
     weighted = changed(; protocol_n_circles=9, density_selection=0)
-    @test_throws r"density weighted" reconstruct_online(weighted)
+    csi = reconstruct_online(weighted; combine=false)[:mrsi][1]
+    @test size(csi, 3) == weighted[:mrsi][:n_part]
+    @test csi != reconstruct_online(weighted; combine=false, density_weighted=false)[:mrsi][1]
 end

@@ -45,11 +45,13 @@ Dependencies install automatically, a few minutes the first time.
 Optional, to write `.mat` files: `pkg> add MAT`
 
 There are no releases yet, so this follows the `main` branch. To pick up a newer
-version later:
+version later, update both packages together:
 
 ```julia-repl
-(@v1.11) pkg> update MRSI
+(@v1.11) pkg> update MRSI MRSITwix
 ```
+
+Changes that need edits to existing scripts are listed in [NEWS.md](../../NEWS.md).
 
 
 ## 3. Reconstruct
@@ -247,9 +249,10 @@ https://code.visualstudio.com/docs/languages/julia
 
 ## 8. If something goes wrong
 
-- **`reconstruct_deuterium` not defined** - `using MRSI, MRSITwix` was not run, or step 2
-  installed into a different environment than the one you started. A `MethodError` for a file name: MRSITwix is
-  not loaded.
+- **`reconstruct_deuterium` or `read_scan_info` not defined, or a `MethodError` for a file name** -
+  `using MRSI, MRSITwix` was not run, MRSITwix is not installed (step 2), or step 2 installed into a
+  different environment than the one you started. Scripts written before 2026-12-04 need the changes in
+  [NEWS.md](../../NEWS.md).
 - **Reconstruction looks like noise** - check the `density weighted` line matches
   what you acquired, and that `FID points` is what you expect. That number comes
   from `alICEProgramPara[7]` (entry 6 when counted from 0, as in the raw data header) and falls
