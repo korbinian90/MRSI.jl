@@ -293,11 +293,24 @@ end
     result, calls, messages = delivered(stream(stopped; parameters=stop); strict=true)
     @test length(result[:mrsi]) == 1 && length(result[:reference]) == 1 && keys_of(calls) == per_repetition(1)
     @test any(m -> occursin("reference repetition 2: the measurement stopped in it, left out", m), messages)
+    # density weighted, also a stop after the reference's first complete circle
+    k = findfirst(r -> r.type === :reference, rest)
+    after_first = vcat(readouts, rest[1:findlast(r -> r.type === :reference && (r.partition, r.circle) == (rest[k].partition, rest[k].circle), rest)])
+    streamed, batch = both(stream(after_first; parameters=stop); strict=true, density_weighted=true)
+    @test streamed == batch && length(batch[:reference]) == 1
+    result, calls, messages = delivered(stream(after_first; parameters=stop); strict=true, density_weighted=true)
+    @test keys_of(calls) == per_repetition(1)
+    @test any(m -> occursin("reference repetition 2: the measurement stopped in it, left out", m), messages)
 
     # a last repetition whose circles all lack ADCs keeps its place when the measurement ended regularly
     short = vcat(readouts, filter(r -> !(r.type === :mrsi && r.adc == 1), rest))
     streamed, batch = both(stream(short))
     @test streamed == batch && length(batch[:mrsi]) == 2 && iszero(batch[:mrsi][2])
+    # also one without any MRSI readout, which strict raises
+    no_mrsi = stream(vcat(readouts, filter(r -> r.type !== :mrsi, rest)))
+    streamed, batch = both(no_mrsi)
+    @test streamed == batch && length(batch[:mrsi]) == 2 && iszero(batch[:mrsi][2]) && length(batch[:reference]) == 2
+    @test_throws r"mrsi: repetitions \[2\] have no complete circle" quiet(() -> reconstruct_stream(IOBuffer(no_mrsi); strict=true))
 
     # a circle one repetition lacks, which a later one holds: seen in a file
     absent = filter(r -> !(r.type === :mrsi && r.repetition == 1 && r.circle == 3), two_repetitions)

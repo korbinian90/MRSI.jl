@@ -349,6 +349,9 @@ function finish_online!(r::Reconstruction, setup, scan_info::MeasurementInfo; pr
         isempty(values) || (reco_scans[key] = values)
     end
     haskey(reco_scans, :mrsi) || error("No MRSI circle holds the ADCs of its $(scan_info[:mrsi][:n_fid]) FID points")
+    # a regularly ended measurement holds the repetitions of either circle scan, also one without MRSI readouts
+    get(scan_info[:mrsi].general, :ended_regularly, true) && haskey(scan_info, :reference) &&
+        (scan_info[:mrsi][:n_rep] = max(scan_info[:mrsi][:n_rep], scan_info[:reference][:n_rep]))
     reps = sort!([i for (i, entries) in results if haskey(entries, :mrsi)])
     absent = setdiff(1:scan_info[:mrsi][:n_rep], reps)
     isempty(absent) || incomplete!(r, "mrsi: repetitions $absent have no complete circle, zero-filled")

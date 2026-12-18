@@ -129,7 +129,7 @@ function end_repetition!(r::Reconstruction, keep=(scan, i_rep) -> true)
 end
 
 # What the repetition, where it holds the scan, lacks: circles that hold readouts but not all ADCs, and circles of the
-# layout so far (`acquired_circles`) it did not acquire
+# layout so far (`acquired_circles`; density weighted: of the first repetition) it did not acquire
 function lacking(r::Reconstruction, scan, density_weighted)
     info = r.info[scan]
     headers = [h for h in info[:headers] if h[:REP] == r.repetition]
@@ -138,7 +138,14 @@ function lacking(r::Reconstruction, scan, density_weighted)
     left_out = sort!(collect(setdiff(Set((scan, r.repetition, h.partition, h.circle) for h in headers), r.taken)))
     isempty(left_out) || push!(problems, "$(length(left_out)) circles lack ADCs, left out " *
                                          "(SEG/circle $(join(("$(k[3])/$(k[4])" for k in left_out), ", ")))")
-    density_weighted && return problems
+    if density_weighted
+        # measured kz have no layout: the circles of the scan's first repetition are the measure
+        first_rep = minimum(h -> h[:REP], info[:headers])
+        n_first = length(unique((h.partition, h.circle) for h in info[:headers] if h[:REP] == first_rep))
+        n_here = length(unique((h.partition, h.circle) for h in headers))
+        n_here < n_first && push!(problems, "$n_here of the $n_first circles of repetition $first_rep acquired")
+        return problems
+    end
     present = Set((part_from_one(h, info), h[:circle]) for h in headers)
     absent = ["SEG $(partition_label(p, info)): $(sort!([c for c in circles if (p, c) ∉ present]))"
               for (p, circles) in enumerate(acquired_circles(info)) if any(c -> (p, c) ∉ present, circles)]
