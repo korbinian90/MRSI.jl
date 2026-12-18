@@ -107,20 +107,21 @@ function end_repetition!(r::Reconstruction, keep=(scan, i_rep) -> true)
             is_complete(readouts, info, get(get!(() -> acquired_TIs(info[:headers]), acquired, key[1]), key[3:4], 0)) &&
             (push!(r.taken, key); enqueue!(r, circle(info, readouts)))
     end
-    # the repetition a stop interrupted: its MRSI readouts are dropped (`apply_incomplete_repetition!`), its
-    # reference is kept if complete
-    stopped = haskey(r.info.scanInfos, :mrsi) && !keep(:mrsi, r.repetition) &&
-              !get(r.info[:mrsi].general, :ended_regularly, true)
+    # the repetition a stop interrupted is not held to `strict`; where its MRSI readouts are dropped
+    # (`apply_incomplete_repetition!`), its reference is kept only if complete
+    # (the last repetition of either circle scan: a stop within the reference leaves the MRSI one short)
+    stops = [get(r.info[s].individual, :stopped_repetition, 0) for s in (:mrsi, :reference) if haskey(r.info.scanInfos, s)]
+    stopped = haskey(r.info.scanInfos, :mrsi) && maximum(stops) == r.repetition
     dropped = Symbol[]
     for scan in (:reference, :mrsi)
         haskey(r.info.scanInfos, scan) && keep(scan, r.repetition) || continue
         problems = lacking(r, scan, density_weighted)
         isempty(problems) && continue
-        if stopped
+        if stopped && !keep(:mrsi, r.repetition)
             push!(dropped, scan)
             @warn "$scan repetition $(r.repetition): the measurement stopped in it, left out"
         else
-            foreach(p -> incomplete!(r, "$scan repetition $(r.repetition): $p"), problems)
+            foreach(p -> incomplete!(r, "$scan repetition $(r.repetition): $p"; stopped), problems)
         end
     end
     empty!(r.taken)
@@ -145,8 +146,8 @@ function lacking(r::Reconstruction, scan, density_weighted)
     return problems
 end
 
-# Incomplete data: a warning, with `strict` an error
-incomplete!(r::Reconstruction, message) = get(r.options, :strict, false) ? error(message) : @warn(message)
+# Incomplete data: a warning, with `strict` an error unless a stop cut it short
+incomplete!(r::Reconstruction, message; stopped=false) = get(r.options, :strict, false) && !stopped ? error(message) : @warn(message)
 
 # An error of the worker is raised as itself, not as the failure of its task
 enqueue!(r::Reconstruction, item) = rethrow_cause(() -> put!(r.work, item))

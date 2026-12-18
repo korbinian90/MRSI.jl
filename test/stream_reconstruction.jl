@@ -302,4 +302,14 @@ end
     # a circle one repetition lacks, which a later one holds: seen in a file
     absent = filter(r -> !(r.type === :mrsi && r.repetition == 1 && r.circle == 3), two_repetitions)
     @test_logs (:warn, "mrsi repetition 1: circles not acquired, continuing without them: SEG 0: [3]") match_mode=:any reconstruct_online(MRSI.read_mrd(IOBuffer(stream(absent))))
+
+    # a cylindrical acquisition (8 circles on each of 3 partitions) stopped once it holds the spherical layout's 2, 8 and
+    # 2: kept, its absent circles a warning, also with strict
+    cylinder(rs) = vcat(filter(r -> r.type !== :mrsi, rs), [with(r; partition=p) for p in -1:1 for r in rs if r.type === :mrsi])
+    cut = filter(r -> !(r.type === :mrsi && r.partition == 1 && r.circle > 2), cylinder(rest))
+    bytes = stream(vcat(cylinder(readouts), cut); parameters=merge(stop, Dict(:n_part => 3)))
+    streamed, batch = both(bytes; strict=true)
+    @test streamed == batch && length(batch[:mrsi]) == 2
+    _, _, messages = delivered(bytes; strict=true)
+    @test any(m -> occursin("mrsi repetition 2: circles not acquired, continuing without them: SEG 1: [3, 4, 5, 6, 7, 8]", m), messages)
 end
