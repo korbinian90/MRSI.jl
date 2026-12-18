@@ -301,6 +301,15 @@ end
     result, calls, messages = delivered(stream(after_first; parameters=stop); strict=true, density_weighted=true)
     @test keys_of(calls) == per_repetition(1)
     @test any(m -> occursin("reference repetition 2: the measurement stopped in it, left out", m), messages)
+    # a stop before the last circle's second TI drops the reference, one after its first readout keeps it
+    last_TI = findfirst(r -> r.type === :reference && r.circle == c && r.TI == 2, rest)
+    for density_weighted in (false, true), (n, kept) in ((last_TI - 1, false), (last_TI, true))
+        bytes = stream(vcat(readouts, rest[1:n]); parameters=stop)
+        streamed, batch = both(bytes; strict=true, density_weighted)
+        @test streamed == batch && length(batch[:reference]) == 1 + kept && length(batch[:mrsi]) == 1
+        _, calls, _ = delivered(bytes; strict=true, density_weighted)
+        @test keys_of(calls) == vcat(per_repetition(1), kept ? [(:reference_uncombined, 2), (:reference, 2)] : [])
+    end
 
     # a last repetition whose circles all lack ADCs keeps its place when the measurement ended regularly
     short = vcat(readouts, filter(r -> !(r.type === :mrsi && r.adc == 1), rest))
