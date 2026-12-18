@@ -352,3 +352,18 @@ end
     @test MRSITwix.round_to_raster(725_000) == 730_000
     @test MRSITwix.round_to_raster(360_000) == 360_000
 end
+
+@testitem "protocol echo time, repetition time and flip angle" begin
+    using MRSITwix
+    file = "$(@__DIR__)/data/test.dat"
+    info = read_scan_info(file)
+    @test (info[:echo_time], info[:repetition_time], info[:flip_angle]) == (1.3, 600.0, 42.0)
+
+    # a value the protocol does not state, or states as 0, is left out
+    twix = MRSITwix.read_twix_protocol(file)
+    @test MRSITwix.protocol_contrast(twix) == Dict(:echo_time => 1.3, :repetition_time => 600.0, :flip_angle => 42.0)
+    delete!(twix["MeasYaps"], "alTE")
+    twix["MeasYaps"]["alTR"] = [0]
+    delete!(twix["MeasYaps"], "adFlipAngleDegree")
+    @test isempty(MRSITwix.protocol_contrast(twix))
+end

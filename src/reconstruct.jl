@@ -369,10 +369,12 @@ function finish_online!(r::Reconstruction, setup, scan_info::MeasurementInfo; pr
         settings = Base.structdiff(passed, (; gyromagnetic_ratio=0, n_fid=0, denoise=0, prescan=0))
         plan = with_denoise_options(reconstruction_plan(:online, scan_info; online,
                                         data_channels=get_channel_size(scan_info[:mrsi], kw), settings...), denoise_record)
-        write_provenance(provenance, online_provenance(plan, scan_info, reco_scans[:mrsi];
+        record = online_provenance(plan, scan_info, reco_scans[:mrsi];
             call=reproduce_block("reconstruct_online", replay_source(scan_info), merge((; online), passed);
                                  denoised=!isnothing(denoise_record)),
-            hash_input))
+            hash_input)
+        write_provenance(provenance, record)
+        reco_scans[:provenance] = record
     end
 
     return reco_scans

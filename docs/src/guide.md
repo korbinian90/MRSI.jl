@@ -36,6 +36,31 @@ savenii(abs.(image), "path-to-file/mag.nii")
 savenii(angle.(image), "path-to-file/phase.nii")
 ```
 
+As NIfTI-MRS, with [NIfTI.jl](https://github.com/JuliaNeuroscience/NIfTI.jl) 0.6.4 or newer, which MRSI.jl uses
+only when it is loaded:
+
+```julia
+import Pkg; Pkg.add("NIfTI")
+using NIfTI
+reco = reconstruct_deuterium(info; provenance="reco_provenance.json")
+save_nifti_mrs("meas_mrs.nii.gz", reco[:mrsi], info; provenance=reco[:provenance], bids=true)
+```
+
+The file is NIfTI-1 with the NIfTI-MRS header extension (JSON, extension code 44). `csi` is `(x, y, z, FID)` or
+`(x, y, z, FID, coil)`, or a vector of such volumes: the repetitions, stacked along a further dimension tagged
+`DIM_MEAS` (the coil dimension is `DIM_COIL`; a single coil is dropped). The geometry is one RAS affine for qform and
+sform, built from the patient-frame (LPS) affine of `build_patient_affine` with the first two axes negated, the time
+step is the dwell in seconds. The extension has the nucleus, spectrometer frequency and its chemical shift reference
+(1H 4.7, 2H 4.8, 31P 0.0 ppm; the nucleus is written as in `23NA`), spectral width, echo and repetition time and flip angle where the protocol states them,
+and with `provenance` the `ProcessingApplied` list; the rest of the record, without the call that reproduces it, is in an `MRSI.jl` object of the extension.
+`bids=true` also writes the BIDS sidecar next to the file (it needs the echo time); its matrix and voxel size are those of the acquisition, not of the output grid.
+
+The FIDs are written as they are: the default reconstruction (`conj_in_beginning=true`) returns them in the NIfTI-MRS
+orientation, where the spectrum is `fftshift(fft(conj(fid)))` on the axis `ppm = shift + f / MHz`. The
+conjugation shapes the spatial orientation too, so FIDs of a reconstruction with `conj_in_beginning=false` are not
+accepted: `save_nifti_mrs` throws when the `provenance` record lists the conjugation as not applied, and without a
+record it is up to the caller.
+
 As a MAT file, with [MATLAB.jl](https://github.com/JuliaInterop/MATLAB.jl), which finds and uses an
 installed MATLAB:
 
