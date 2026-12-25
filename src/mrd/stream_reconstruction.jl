@@ -1,14 +1,17 @@
 """
-    reconstruct_stream(io; spill_file=tempname(), on_result=nothing, kw...)
+    reconstruct_stream(io; spill_file=tempname(), on_info=Returns(nothing), on_result=nothing, kw...)
 
 Reconstruct an MRD stream (docs/acquisition_schema.md) while it arrives, with the options of `reconstruct_online`, and
 return what `reconstruct_online(read_mrd(io; kw...); kw...)` returns: both feed the same readouts to one
 `Reconstruction`. `on_result(key, i, value)` gets each value of the result once it is final: the prescan images at the
 first readout after the noise and prescan readouts, each repetition when the next one begins, the last at the end.
+`on_info(info)` gets the `MeasurementInfo` before the first work, when a scan or a repetition begins and at the end:
+the latest one holds all readouts of the repetitions delivered so far.
 The samples are kept in `spill_file`, which is removed at the end. With `online=false` the radii come from the headers
 of the whole measurement, so all of it is reconstructed at the end.
 """
-function reconstruct_stream(io::IO; spill_file=tempname(), on_result=nothing, provenance=nothing, hash_input=false, kw...)
+function reconstruct_stream(io::IO; spill_file=tempname(), on_info=Returns(nothing), on_result=nothing, provenance=nothing,
+                            hash_input=false, kw...)
     r, setup = nothing, nothing
     # the radii of the headers of the whole measurement: without `online` or with `effective_area`
     online = first(renamed_options(get(kw, :online, true), kw)) && !get(kw, :effective_area, false)
@@ -28,13 +31,17 @@ function reconstruct_stream(io::IO; spill_file=tempname(), on_result=nothing, pr
                     # its warnings come again with the info of the whole measurement
                     info = quietly(() -> early_info(parameters, filter(h -> expected(h, parameters), readouts);
                                                     filename=spill_file, kw...))
+                    on_info(info)
                     r, setup = start_online(info; on_result, reference_pending=true, kw...)
                 end
                 h.type in (:noise, :prescan) && return # late: not used, as `measurement_info` warns
                 flush(spill) # the work reads the samples
                 # the first readout of a scan or a repetition: the repetitions before it are complete
-                haskey(r.info.scanInfos, h.type) && h.repetition <= r.repetition ||
-                    update!(r, so_far(r.info, parameters, readouts))
+                if !haskey(r.info.scanInfos, h.type) || h.repetition > r.repetition
+                    info = so_far(r.info, parameters, readouts)
+                    on_info(info)
+                    update!(r, info)
+                end
                 push!(r, h)
             end)
         end
@@ -43,6 +50,7 @@ function reconstruct_stream(io::IO; spill_file=tempname(), on_result=nothing, pr
             get(kw, :strict, false) ? error(message) : @warn(message)
         end
         final = measurement_info(parameters, filter(h -> expected(h, parameters), readouts); filename=spill_file, kw...)
+        on_info(final)
         isnothing(r) && return reconstruct_online(final; on_result, provenance, hash_input, kw...)
         quietly() do
             override_larmor_frequency!(final, get(kw, :larmor_frequency, nothing))
@@ -78,8 +86,9 @@ function so_far(info, parameters, readouts)
             (scans[type] = scan_info(info[:mrsi].general, parameters, type, filter(h -> expected(h, parameters), readouts)); continue)
         # the scan as the setup left it (such as a stated n_fid), with the headers so far; its layout is reported once
         before = info[type]
-        headers = Dict{Symbol,Any}(:headers => filter(r -> r.type === type && expected(r, parameters), readouts))
-        scans[type] = ScanInfo(before.general, merge(before.individual, headers), before.layout_reported)
+        headers = filter(r -> r.type === type && expected(r, parameters), readouts)
+        so_far = Dict{Symbol,Any}(:headers => headers, :n_rep => last(headers).repetition)
+        scans[type] = ScanInfo(before.general, merge(before.individual, so_far), before.layout_reported)
     end
     return MeasurementInfo(scans)
 end

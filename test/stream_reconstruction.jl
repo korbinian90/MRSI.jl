@@ -82,6 +82,23 @@ end
     @test !isfile(spill)
 end
 
+@testitem "stream reconstruction: on_info gets the measurement of each repetition ahead of its values" setup = [StreamVariants] begin
+    bytes = stream(two_repetitions)
+    batch = MRSI.read_mrd(IOBuffer(bytes))
+    held(info, scan, rep) = count(h -> h[:REP] == rep, info[scan][:headers])
+    infos, at_delivery = MRSI.MeasurementInfo[], Dict{Int,MRSI.MeasurementInfo}()
+    on_result(key, i, _) = key === :mrsi && (at_delivery[i] = infos[end])
+    with_logger(() -> reconstruct_stream(IOBuffer(bytes); on_info=info -> push!(infos, info), on_result), NullLogger())
+    # the noise is in ahead of the first work
+    @test held(first(infos), :noise, 1) == held(batch, :noise, 1) && first(infos)[:mrsi][:n_fid] == batch[:mrsi][:n_fid]
+    @test all(held(at_delivery[i], scan, i) == held(batch, scan, i) > 0 for i in 1:2, scan in (:reference, :mrsi))
+    # the plan of the reconstruction can be made at the first repetition
+    @test all(MRSI.reconstruction_plan(:online, at_delivery[i]) isa MRSI.ReconstructionPlan for i in 1:2)
+    @test last(infos)[:mrsi][:n_rep] == 2
+    # one that throws ends the reconstruction before any work
+    @test_throws "refused" reconstruct_stream(IOBuffer(bytes); on_info=_ -> error("refused"), on_result=(_...) -> error("work"))
+end
+
 @testitem "stream reconstruction: a stop in the second repetition keeps the first" setup = [StreamVariants] begin
     stopped = stream(two_repetitions[1:end-5]; parameters=merge(parameters, Dict(:ended_regularly => false)))
     streamed, calls = delivered(stopped)
