@@ -1,5 +1,5 @@
 """
-    reconstruct_stream(io; spill_file=tempname(), on_info=Returns(nothing), on_result=nothing, kw...)
+    reconstruct_stream(io; spill_file=tempname(), on_info=Returns(nothing), on_result=nothing, collect=true, kw...)
 
 Reconstruct an MRD stream (docs/acquisition_schema.md) while it arrives, with the options of `reconstruct_online`, and
 return what `reconstruct_online(read_mrd(io; kw...); kw...)` returns: both feed the same readouts to one
@@ -7,11 +7,13 @@ return what `reconstruct_online(read_mrd(io; kw...); kw...)` returns: both feed 
 first readout after the noise and prescan readouts, each repetition when the next one begins, the last at the end.
 `on_info(info)` gets the `MeasurementInfo` before the first work, when a scan or a repetition begins and at the end:
 the latest one holds all readouts of the repetitions delivered so far.
+With `collect=false` a repetition is released once `on_result` took it, and the result is empty.
 The samples are kept in `spill_file`, which is removed at the end. With `online=false` the radii come from the headers
 of the whole measurement, so all of it is reconstructed at the end.
 """
-function reconstruct_stream(io::IO; spill_file=tempname(), on_info=Returns(nothing), on_result=nothing, provenance=nothing,
-                            hash_input=false, kw...)
+function reconstruct_stream(io::IO; spill_file=tempname(), on_info=Returns(nothing), on_result=nothing, collect=true,
+                            provenance=nothing, hash_input=false, kw...)
+    collect || check_needs_no_result(; provenance, kw...)
     r, setup = nothing, nothing
     # the radii of the headers of the whole measurement: without `online` or with `effective_area`
     online = first(renamed_options(get(kw, :online, true), kw)) && !get(kw, :effective_area, false)
@@ -32,7 +34,7 @@ function reconstruct_stream(io::IO; spill_file=tempname(), on_info=Returns(nothi
                     info = quietly(() -> early_info(parameters, filter(h -> expected(h, parameters), readouts);
                                                     filename=spill_file, kw...))
                     on_info(info)
-                    r, setup = start_online(info; on_result, reference_pending=true, kw...)
+                    r, setup = start_online(info; on_result, collect, reference_pending=true, kw...)
                 end
                 h.type in (:noise, :prescan) && return # late: not used, as `measurement_info` warns
                 flush(spill) # the work reads the samples
@@ -51,7 +53,7 @@ function reconstruct_stream(io::IO; spill_file=tempname(), on_info=Returns(nothi
         end
         final = measurement_info(parameters, filter(h -> expected(h, parameters), readouts); filename=spill_file, kw...)
         on_info(final)
-        isnothing(r) && return reconstruct_online(final; on_result, provenance, hash_input, kw...)
+        isnothing(r) && return reconstruct_online(final; on_result, collect, provenance, hash_input, kw...)
         quietly() do
             override_larmor_frequency!(final, get(kw, :larmor_frequency, nothing))
             override_nucleus!(final, get(kw, :gyromagnetic_ratio, :auto), get(kw, :n_fid, nothing))

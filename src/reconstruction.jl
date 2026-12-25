@@ -1,17 +1,19 @@
 """
-    r = Reconstruction(info, options, tail; on_result=nothing)
+    r = Reconstruction(info, options, tail; on_result=nothing, collect=true)
 
 One measurement, reconstructed as its readouts arrive: `push!(r, readout)` for each MRSI, reference and drift readout
 in acquisition order, then `finish!(r)`. A circle is transformed with the per-circle `options` once all its ADCs are
 in and added into its repetition's volume. When the next repetition begins, `tail(info, i_rep, volumes)` makes the
 repetition's values from its volumes, and `on_result(key, i_rep, value)` gets each of them. A caller whose
-measurement grows as it arrives (a stream) hands each newer state to `update!`. Design: `docs/reconstruction_design.md`.
+measurement grows as it arrives (a stream) hands each newer state to `update!`. With `collect=false` the results hold
+`nothing` in place of the values, which `on_result` got. Design: `docs/reconstruction_design.md`.
 """
 mutable struct Reconstruction
     info::MeasurementInfo  # the caller's; the worker's comes through `work`
     const options::Dict{Symbol,Any}
     const tail::Function
     const on_result::Any
+    const collect::Bool
     const open::Dict{Tuple{Symbol,Int,Int,Int},Vector{Readout}}  # circles still arriving: (scan, repetition, partition, circle)
     const taken::Set{Tuple{Symbol,Int,Int,Int}}  # circles of the current repetition given to the work
     const work::Channel{Any}
@@ -26,8 +28,8 @@ mutable struct Reconstruction
     const waiting::Vector{Circle}
 end
 
-function Reconstruction(info::MeasurementInfo, options, tail; on_result=nothing)
-    r = Reconstruction(info, Dict{Symbol,Any}(options), tail, on_result, Dict(), Set(), Channel{Any}(Inf), nothing, 0,
+function Reconstruction(info::MeasurementInfo, options, tail; on_result=nothing, collect=true)
+    r = Reconstruction(info, Dict{Symbol,Any}(options), tail, on_result, collect, Dict(), Set(), Channel{Any}(Inf), nothing, 0,
                        Dict(), Dict(), Readout[], [], nothing, Circle[])
     r.worker = Threads.@spawn work!(r, info)
     bind(r.work, r.worker)
@@ -246,10 +248,12 @@ function make_repetition!(r::Reconstruction, info, i_rep, keep)
     filter!(p -> p.first[2] != i_rep, r.volumes)
     isempty(volumes) && return
     entries = r.results[i_rep] = r.tail(info, i_rep, volumes)
-    isnothing(r.on_result) && return
-    for key in RESULT_ORDER
-        haskey(entries, key) && r.on_result(key, i_rep, entries[key])
+    if !isnothing(r.on_result)
+        for key in RESULT_ORDER
+            haskey(entries, key) && r.on_result(key, i_rep, entries[key])
+        end
     end
+    r.collect || map!(Returns(nothing), values(entries))
 end
 
 """
