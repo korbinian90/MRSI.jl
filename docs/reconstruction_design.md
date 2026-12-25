@@ -54,7 +54,8 @@ the headers of the whole measurement, so a stream is then reconstructed at its e
 
 `on_result` gets the prescan images after the setup, then per repetition `:reference_uncombined`, `:reference` and
 `:mrsi`. An error in `on_result` ends the reconstruction; what a lost connection means is the caller's decision. With
-denoising, which works on all repetitions together, the repetitions come at the end.
+denoising, which works on all repetitions together, the repetitions come at the end. With `collect=false` the core keeps no
+value that `on_result` got, so the memory does not grow with the repetitions.
 
 ## One pipeline for every nucleus
 

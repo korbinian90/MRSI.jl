@@ -278,8 +278,9 @@ end
 unfiltered_prescan_kw(kw) = merge(kw, Dict{Symbol,Any}(:do_hamming_filter => false, :do_hamming_filter_z => false,
                                                          :density_weighted => false))
 
-function reconstruct_online(scan_info::MeasurementInfo; provenance=nothing, hash_input=false, kw...)
-    r, setup = start_online(scan_info; kw...)
+function reconstruct_online(scan_info::MeasurementInfo; provenance=nothing, hash_input=false, collect=true, kw...)
+    collect || check_needs_no_result(; provenance, kw...)
+    r, setup = start_online(scan_info; collect, kw...)
     try
         foreach(h -> push!(r, h), imaging_readouts(scan_info))
         return finish_online!(r, setup, scan_info; provenance, hash_input)
@@ -288,10 +289,17 @@ function reconstruct_online(scan_info::MeasurementInfo; provenance=nothing, hash
     end
 end
 
+# What works on the whole result and so not with `collect=false`
+function check_needs_no_result(; provenance=nothing, denoise=false, _...)
+    isnothing(provenance) || throw(ArgumentError("the provenance record needs collect=true"))
+    denoise === false || throw(ArgumentError("denoising takes all repetitions together, so it needs collect=true"))
+    return nothing
+end
+
 # The `Reconstruction` of `reconstruct_online` from the measurement as it is at its first readout after the noise
 # and prescan readouts; its first work are the prescan images, which `on_result` gets at once
 function start_online(scan_info::MeasurementInfo; prescan=true, larmor_frequency=nothing, gyromagnetic_ratio=:auto,
-                      n_fid=nothing, denoise=false, on_result=nothing, kw...)
+                      n_fid=nothing, denoise=false, on_result=nothing, collect=true, kw...)
     denoise === false || tmppca_loaded() || error(TMPPCA_NOT_LOADED)
     override_nucleus!(scan_info, gyromagnetic_ratio, n_fid)
     online, kw = online_options(scan_info; larmor_frequency, kw...)
@@ -306,18 +314,19 @@ function start_online(scan_info::MeasurementInfo; prescan=true, larmor_frequency
     tail_kw = denoise === false ? kw : merge(kw, Dict{Symbol,Any}(:zero_fill => false))
     tail(info, i_rep, volumes) = online_repetition(info, i_rep, online, tail_kw, volumes)
     deliver = denoise === false || isnothing(on_result) ? on_result : (key, i, value) -> key === :mrsi || on_result(key, i, value)
-    r = Reconstruction(scan_info, circle_options, tail; on_result=deliver)
+    r = Reconstruction(scan_info, circle_options, tail; on_result=deliver, collect)
     images = Ref{Any}(nothing)
     if haskey(scan_info, :prescan) && prescan
         enqueue!(r, function ()
             images[] = prescan_images(scan_info, online, kw)
             isnothing(on_result) || foreach(((i, image),) -> on_result(:prescan, i, image), pairs(images[]))
+            collect || (images[] = nothing)
         end)
     end
     # explicit keywords, not in kw; the record and the replay need them
     explicit = (; (k => v for (k, v) in pairs((; larmor_frequency, gyromagnetic_ratio, n_fid, denoise))
                    if !(isnothing(v) || v === :auto || v === false))..., (prescan ? (;) : (; prescan))...)
-    return r, (; online, kw, prescan_options, computed, explicit, denoise, on_result, images)
+    return r, (; online, kw, prescan_options, computed, explicit, denoise, on_result, collect, images)
 end
 
 # The nucleus and FID points the caller states, over those of the measurement; the radii it holds follow the
@@ -355,6 +364,7 @@ function finish_online!(r::Reconstruction, setup, scan_info::MeasurementInfo; pr
     reps = sort!([i for (i, entries) in results if haskey(entries, :mrsi)])
     absent = setdiff(1:scan_info[:mrsi][:n_rep], reps)
     isempty(absent) || incomplete!(r, "mrsi: repetitions $absent have no complete circle, zero-filled")
+    setup.collect || return Dict{Symbol,Any}()
 
     (; online, kw, prescan_options, computed, explicit, denoise) = setup
     denoise_record = nothing

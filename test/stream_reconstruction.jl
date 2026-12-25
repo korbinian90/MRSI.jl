@@ -68,6 +68,20 @@ end
     larmor = parameters[:larmor_frequency] + 1000
     @test ==(both(bytes; larmor_frequency=larmor)...)
 
+    # nothing is kept of what was delivered
+    released, taken, _ = delivered(bytes; collect=false)
+    @test isempty(released) && taken == calls
+    freed = WeakRef[]
+    with_logger(NullLogger()) do
+        reconstruct_stream(IOBuffer(bytes); collect=false, on_result=function (key, i, value)
+            key === :mrsi || return
+            i == 1 && push!(freed, WeakRef(value))
+            i == 2 && (GC.gc(); @test isnothing(freed[1].value))
+        end)
+    end
+    @test_throws ArgumentError reconstruct_stream(IOBuffer(bytes); collect=false, provenance=tempname())
+    @test_throws ArgumentError reconstruct_stream(IOBuffer(bytes); collect=false, denoise=true)
+
     # the first repetition is delivered once the first readout of the second has arrived
     pipe, spill, first_delivered = Base.BufferStream(), tempname(), Threads.Atomic{Bool}(false)
     # the stream up to that readout: as long as the stream of those readouts, without its close message
